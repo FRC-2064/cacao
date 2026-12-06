@@ -1,7 +1,7 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { theme } from '$lib/theme';
-  import { M3Modal, M3Input, ThemePicker, initialsOf } from '@frc2064/ui';
+  import { M3Modal, M3Input, ThemePicker, Avatar, Card, StatusPill } from '@frc2064/ui';
   import { firstNameProblem } from '../../../../convex/personNames';
   import { goto } from '$app/navigation';
   import { LogOut, ShieldQuestion } from 'lucide-svelte';
@@ -94,21 +94,16 @@
 
 <M3Modal bind:open {onclose} title="Profile" description="Your details and appearance">
   <div class="space-y-6">
-    <div class="flex items-center gap-3">
-      <span
-        class="type-title-lg grid h-14 w-14 shrink-0 place-items-center rounded-full"
-        style="background: var(--color-primary); color: var(--color-on-primary)"
-      >
-        {initialsOf(cacao.currentUser.displayName)}
-      </span>
+    <div class="flex items-center gap-3.5">
+      <Avatar name={cacao.currentUser.displayName} size="lg" tone="primary" />
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <h3 class="type-title truncate">{cacao.currentUser.displayName}</h3>
-          <span class="chip chip-sm shrink-0">
+          <StatusPill tone="primary" size="sm" class="shrink-0">
             {roleLabel[cacao.currentUser.role] ?? cacao.currentUser.role}
-          </span>
+          </StatusPill>
         </div>
-        <p class="type-body truncate" style="color: var(--color-on-surface-variant)">
+        <p class="type-body-sm truncate" style="color: var(--color-on-surface-variant)">
           {cacao.isSignedIn ? 'Signed in with Google' : 'Not signed in'}
         </p>
       </div>
@@ -119,13 +114,13 @@
            nothing else; a name enters the database here, at the moment they
            ask to be able to change the team's records. `users.updateOwnProfile`
            is gated on `requireWriter` so this is the only door. -->
-      <div class="panel space-y-4">
+      <Card variant="recessed" padding="md" class="space-y-4">
         <div>
-          <h4 class="type-title-sm flex items-center gap-2">
-            <ShieldQuestion size={16} />
+          <h4 class="type-title flex items-center gap-2">
+            <ShieldQuestion size={16} aria-hidden="true" />
             <span>Ask for edit access</span>
           </h4>
-          <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+          <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
             {#if cacao.currentUser.requested}
               Your request is with the mentors. You can update the name on it below.
             {:else}
@@ -168,7 +163,7 @@
         >
           {cacao.currentUser.requested ? 'Update my request' : 'Request edit access'}
         </button>
-      </div>
+      </Card>
     {:else if cacao.isSignedIn}
       <div class="space-y-4">
         <div class="grid gap-4 sm:grid-cols-2">
@@ -208,14 +203,14 @@
 
     <div>
       <span class="field-label mb-2 block">Appearance</span>
-      <ThemePicker {theme} />
+      <ThemePicker {theme} class="segmented-full !bg-[var(--color-surface)]" />
     </div>
 
     <div class="flex justify-end pt-1">
       {#if cacao.isSignedIn}
         <button
           type="button"
-          class="btn btn-outlined"
+          class="btn btn-tonal"
           onclick={() => {
             cacao.logout();
             onclose();

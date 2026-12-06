@@ -1,7 +1,20 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { GRANT_OUTCOMES, GRANT_OUTCOME_META, TONE_VAR, type Grant, type GrantOutcome } from '$lib/types';
-  import { M3Modal, M3Input } from '@frc2064/ui';
+  import {
+    GRANT_OUTCOMES,
+    GRANT_OUTCOME_META,
+    toneToStatusTone,
+    type Grant,
+    type GrantOutcome
+  } from '$lib/types';
+  import {
+    M3Modal,
+    M3Input,
+    Card,
+    SegmentedList,
+    SegmentedRow,
+    StatusPill
+  } from '@frc2064/ui';
   import { todayISO } from '$lib/finance/dates';
   import { Check } from 'lucide-svelte';
 
@@ -64,47 +77,41 @@
       submit();
     }}
   >
-    <div class="space-y-2">
-      {#each GRANT_OUTCOMES as id}
+    <SegmentedList ariaLabel="Grant outcome">
+      {#each GRANT_OUTCOMES as id (id)}
         {@const meta = GRANT_OUTCOME_META[id]}
         {@const selected = outcome === id}
-        <button
-          type="button"
-          class="flex w-full items-start gap-3 p-3 text-left"
-          style={`border-radius: var(--shape-m); border: 1px solid ${
-            selected ? TONE_VAR[meta.tone] : 'var(--color-outline-variant)'
-          }; background: ${selected ? 'var(--color-surface-container)' : 'transparent'}`}
-          aria-pressed={selected}
+        <SegmentedRow
+          interactive
+          {selected}
+          class={selected ? '' : '!bg-[var(--color-surface)]'}
           onclick={() => (outcome = id)}
         >
-          <span
-            class="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full"
-            style={`border: 2px solid ${selected ? TONE_VAR[meta.tone] : 'var(--color-outline)'}; background: ${
-              selected ? TONE_VAR[meta.tone] : 'transparent'
-            }`}
-          >
+          <div class="flex items-start gap-3">
+            <div class="min-w-0 flex-1">
+              <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
+                {meta.label}
+              </StatusPill>
+              <p
+                class="type-body-sm mt-1.5"
+                style={selected ? 'color: inherit; opacity: 0.85' : 'color: var(--color-on-surface-variant)'}
+              >
+                {meta.note}
+              </p>
+            </div>
             {#if selected}
-              <Check size={12} style="color: var(--color-surface)" />
+              <Check size={18} class="mt-0.5 shrink-0" aria-hidden="true" />
             {/if}
-          </span>
-          <span class="min-w-0">
-            <span class="type-label block">{meta.label}</span>
-            <span class="type-body-sm block" style="color: var(--color-on-surface-variant)">
-              {meta.note}
-            </span>
-          </span>
-        </button>
+          </div>
+        </SegmentedRow>
       {/each}
-    </div>
+    </SegmentedList>
 
     {#if outcome === 'awarded'}
       <!-- Awards rarely match the ask, and a cheque logged weeks late belongs
            in the month it arrived -- both drive the deposit this creates. -->
-      <div
-        class="space-y-4 p-4"
-        style="border-radius: var(--shape-m); background: var(--color-surface-container)"
-      >
-        <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
+      <Card variant="recessed" padding="md" class="space-y-4">
+        <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
           This records a deposit into the Region 15 account.
         </p>
         <div class="grid gap-4 sm:grid-cols-2">
@@ -117,7 +124,7 @@
           />
           <M3Input label="Date received" type="date" bind:value={date} required />
         </div>
-      </div>
+      </Card>
     {/if}
 
     <div class="flex justify-end gap-2">

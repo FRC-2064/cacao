@@ -1,11 +1,17 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { TeamInfoField } from '$lib/types';
-  import { PageHeader, M3Modal, M3Input } from '@frc2064/ui';
-  import { Plus, Copy, Check, Pencil, Trash2, ChevronUp, ChevronDown } from 'lucide-svelte';
-  import { fly, scale } from 'svelte/transition';
+  import {
+    PageHeader,
+    M3Modal,
+    M3Input,
+    SegmentedList,
+    SegmentedRow,
+    EmptyState
+  } from '@frc2064/ui';
+  import { Plus, Copy, Check, Pencil, Trash2, ChevronUp, ChevronDown, Info } from 'lucide-svelte';
   import { flip } from 'svelte/animate';
-  import { listItem } from '@frc2064/ui/motion';
+  import { listRow } from '@frc2064/ui/motion';
 
   const fields = $derived(cacao.orderedTeamInfo);
   const isAdmin = $derived(cacao.currentUser.role === 'admin');
@@ -90,78 +96,105 @@
   {/snippet}
 </PageHeader>
 
-<div class="card-elevated divide-y" style="border-color: var(--color-outline-variant)">
-  {#each fields as field, i (field._id)}
-    <div
-      class="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 sm:flex-nowrap"
-      animate:flip={listItem.flip}
-      in:fly={listItem.in}
-      out:scale={listItem.out}
-    >
-      <div class="w-full min-w-0 sm:w-56 sm:shrink-0">
-        <p class="type-label" style="color: var(--color-on-surface-variant)">{field.label}</p>
-      </div>
-
-      <p class="type-body min-w-0 flex-1 break-words">{field.value}</p>
-
-      <div class="ml-auto flex shrink-0 items-center gap-1">
-        <button
-          type="button"
-          class="icon-btn icon-btn-sm"
-          title={`Copy ${field.label}`}
-          onclick={() => copy(field)}
-        >
-          {#if copiedId === field._id}
-            <Check size={16} style="color: var(--color-success)" />
-          {:else}
-            <Copy size={16} />
-          {/if}
+{#if fields.length === 0}
+  <EmptyState
+    icon={Info}
+    title="No team info yet"
+    description="Add the EIN, address, and anything else grant applications ask for."
+  >
+    {#snippet action()}
+      {#if isAdmin}
+        <button type="button" class="btn btn-tonal" onclick={openAdd}>
+          <Plus size={18} />
+          <span>Add field</span>
         </button>
+      {/if}
+    {/snippet}
+  </EmptyState>
+{:else}
+  <SegmentedList ariaLabel="Team info fields">
+    {#each fields as field, i (field._id)}
+      <div animate:flip={listRow.flip} role="listitem">
+        <SegmentedRow>
+          <div class="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-4">
+            <p class="type-label sm:w-56 sm:shrink-0" style="color: var(--color-on-surface-variant)">
+              {field.label}
+            </p>
+            <p class="type-body min-w-0 flex-1 break-words">{field.value}</p>
+          </div>
 
-        {#if isAdmin}
-          <button
-            type="button"
-            class="icon-btn icon-btn-sm"
-            title="Move up"
-            disabled={i === 0}
-            onclick={() => cacao.moveTeamInfoField(field._id, -1)}
-          >
-            <ChevronUp size={16} />
-          </button>
-          <button
-            type="button"
-            class="icon-btn icon-btn-sm"
-            title="Move down"
-            disabled={i === fields.length - 1}
-            onclick={() => cacao.moveTeamInfoField(field._id, 1)}
-          >
-            <ChevronDown size={16} />
-          </button>
-          <button
-            type="button"
-            class="icon-btn icon-btn-sm"
-            title={`Edit ${field.label}`}
-            onclick={() => openEdit(field)}
-          >
-            <Pencil size={16} />
-          </button>
-          <button
-            type="button"
-            class="icon-btn icon-btn-sm"
-            title={`Remove ${field.label}`}
-            onclick={() => remove(field)}
-          >
-            <Trash2 size={16} style="color: var(--color-error)" />
-          </button>
-        {/if}
+          {#snippet trailing()}
+            <div class="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                class="icon-btn icon-btn-sm"
+                aria-label={`Copy ${field.label}`}
+                title={`Copy ${field.label}`}
+                onclick={() => copy(field)}
+              >
+                {#if copiedId === field._id}
+                  <Check size={16} style="color: var(--color-success)" />
+                {:else}
+                  <Copy size={16} />
+                {/if}
+              </button>
+
+              {#if isAdmin}
+                <button
+                  type="button"
+                  class="icon-btn icon-btn-sm"
+                  aria-label={`Move ${field.label} up`}
+                  title="Move up"
+                  disabled={i === 0}
+                  onclick={() => cacao.moveTeamInfoField(field._id, -1)}
+                >
+                  <ChevronUp size={16} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn icon-btn-sm"
+                  aria-label={`Move ${field.label} down`}
+                  title="Move down"
+                  disabled={i === fields.length - 1}
+                  onclick={() => cacao.moveTeamInfoField(field._id, 1)}
+                >
+                  <ChevronDown size={16} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn icon-btn-sm"
+                  aria-label={`Edit ${field.label}`}
+                  title={`Edit ${field.label}`}
+                  onclick={() => openEdit(field)}
+                >
+                  <Pencil size={16} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn icon-btn-sm"
+                  aria-label={`Remove ${field.label}`}
+                  title={`Remove ${field.label}`}
+                  onclick={() => remove(field)}
+                >
+                  <Trash2 size={16} style="color: var(--color-error)" />
+                </button>
+              {/if}
+            </div>
+          {/snippet}
+        </SegmentedRow>
       </div>
-    </div>
-  {:else}
-    <p class="type-body p-12 text-center" style="color: var(--color-on-surface-variant)">
-      No team info yet. Add the EIN, address and anything else applications ask for.
-    </p>
-  {/each}
-</div>
+    {/each}
+
+    {#snippet footerAction()}
+      {#if isAdmin}
+        <button type="button" class="btn btn-surface w-full" onclick={openAdd}>
+          <Plus size={18} />
+          <span>Add field</span>
+        </button>
+      {/if}
+    {/snippet}
+  </SegmentedList>
+{/if}
 
 <M3Modal
   open={isAdding || editing !== null}

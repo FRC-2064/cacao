@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ExpenseCategory } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select, SegmentedToggle, type SegmentedOption } from '@frc2064/ui';
+  import { M3Modal, M3Input, M3Select, M3Textarea, SegmentedToggle, type SegmentedOption } from '@frc2064/ui';
   import { Plus, ShoppingCart, UserCheck } from 'lucide-svelte';
   import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
   import { defaultSeasonId, seasonLabelFor } from '$lib/components/finance/seasons';
@@ -134,7 +134,7 @@
       options={requestTypeOptions}
       value={requestType}
       onchange={(v) => (requestType = v as 'purchase' | 'reimbursement')}
-      class="segmented-full"
+      class="segmented-full !bg-[var(--color-surface)]"
       ariaLabel="Request type"
     />
   </div>
@@ -211,20 +211,15 @@
       </select>
     </div>
 
-    <div class="field">
-      <label for="new_exp_notes_text" class="field-label">
-        {requestType === 'reimbursement' ? 'Reason / Details of Purchase' : 'Notes & Justification'}
-      </label>
-      <textarea
-        id="new_exp_notes_text"
-        bind:value={notes}
-        rows={2}
-        placeholder={requestType === 'reimbursement'
-          ? 'e.g. Emergency hardware bought at local store for competition intake repair...'
-          : 'Why is this purchase required? (e.g. Needed for practice robot intake testing)...'}
-        class="textarea-input"
-      ></textarea>
-    </div>
+    <M3Textarea
+      id="new_exp_notes_text"
+      label={requestType === 'reimbursement' ? 'Reason / details of purchase' : 'Notes & justification'}
+      bind:value={notes}
+      rows={2}
+      placeholder={requestType === 'reimbursement'
+        ? 'e.g. Emergency hardware bought at local store for competition intake repair...'
+        : 'Why is this purchase required? (e.g. Needed for practice robot intake testing)...'}
+    />
 
     {#if formError}
       <p class="field-error" role="alert">{formError}</p>

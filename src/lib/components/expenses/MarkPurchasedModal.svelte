@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Expense, PaymentMethod, CarrierType, DeliveryStatus } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select } from '@frc2064/ui';
-  import { ShoppingCart, CreditCard, Truck, Check, Receipt } from 'lucide-svelte';
+  import { M3Modal, M3Input, M3Select, Card, StatusPill } from '@frc2064/ui';
+  import { ShoppingCart } from 'lucide-svelte';
   import { ACCOUNT_META, suggestAccountForPaymentMethod } from '$lib/finance/categories';
   import { todayISO } from '$lib/finance/dates';
   import type { ExpenseAccount } from '$lib/types';
@@ -117,11 +117,11 @@
   >
     <form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }} class="space-y-4">
       <!-- Item Summary & Price Markdown Comparison -->
-      <div class="panel space-y-2.5">
+      <Card variant="recessed" padding="md" class="space-y-2.5">
         <div class="flex items-start justify-between gap-3">
           <div>
             <h3 class="type-title">{expense.title}</h3>
-            <p class="type-body" style="color: var(--color-on-surface-variant)">
+            <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
               {expense.vendor} · {expense.category}
             </p>
           </div>
@@ -142,21 +142,21 @@
 
           <div class="flex flex-col justify-center">
             {#if savings > 0}
-              <div class="chip w-full justify-start">
-                <span class="type-label type-num">Saved ${savings.toFixed(2)}</span>
-              </div>
+              <StatusPill tone="success" class="w-full justify-start type-num">
+                Saved ${savings.toFixed(2)}
+              </StatusPill>
             {:else if savings < 0}
-              <div class="chip w-full justify-start">
-                <span class="type-label type-num">+${Math.abs(savings).toFixed(2)} over</span>
-              </div>
+              <StatusPill tone="warning" class="w-full justify-start type-num">
+                +${Math.abs(savings).toFixed(2)} over
+              </StatusPill>
             {:else}
-              <div class="chip w-full justify-start">
-                <span>Matches exact request estimate</span>
-              </div>
+              <StatusPill tone="neutral-canvas" class="w-full justify-start">
+                Matches exact request estimate
+              </StatusPill>
             {/if}
           </div>
         </div>
-      </div>
+      </Card>
 
       <!-- Payment Method & Purchaser -->
       <div class="grid gap-3 sm:grid-cols-2">
@@ -213,9 +213,9 @@
       </div>
 
       <!-- Shipping Carrier, Tracking # & Delivery Status -->
-      <div class="panel space-y-3">
+      <Card variant="recessed" padding="md" class="space-y-3">
         <span class="field-label block">
-          Fulfillment & Shipping Tracking
+          Fulfillment &amp; shipping tracking
         </span>
 
         <div class="grid gap-3 sm:grid-cols-2">
@@ -227,7 +227,7 @@
           <M3Input label="Expected Delivery Date" type="date" bind:value={expectedDeliveryDate} />
           <M3Select label="Delivery Status" bind:value={deliveryStatus as any} options={deliveryStatusOptions} />
         </div>
-      </div>
+      </Card>
 
       <!-- Footer Buttons -->
       <div class="flex items-center justify-end gap-2 pt-2">

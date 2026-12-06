@@ -2,26 +2,33 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { goto } from '$app/navigation';
   import { signIn, isAuthEnabled } from '$lib/auth/google.svelte';
+  import { Card, StatusPill, Avatar } from '@frc2064/ui';
+  import wordmark from '@frc2064/ui/assets/wordmark.png';
   import { ArrowRight, LogOut, LogIn, Eye } from 'lucide-svelte';
 
   const signedIn = $derived(cacao.isSignedIn);
 
+  const roleLabel: Record<string, string> = {
+    admin: 'Mentor',
+    student: 'Student',
+    viewer: 'Viewer'
+  };
 </script>
 
 <svelte:head>
-  <title>Sign In · 2064 Panther Project</title>
+  <title>Sign in · 2064 Panther Project</title>
 </svelte:head>
 
 <div class="mx-auto flex min-h-[75vh] max-w-md flex-col justify-center py-6">
-  <div class="card-elevated overflow-hidden p-6 sm:p-8">
+  <Card padding="lg" class="overflow-hidden sm:p-8">
     <div class="mb-6 flex flex-col items-center text-center">
       <img
-        src="/brand/wordmark.png"
+        src={wordmark}
         alt="2064 Panther Project"
         class="mb-3 h-10 w-auto object-contain"
       />
-      <p class="type-body text-sm" style="color: var(--color-on-surface-variant)">
-        Robotics Financials &amp; Grants Portal
+      <p class="type-body" style="color: var(--color-on-surface-variant)">
+        Robotics financials &amp; grants portal
       </p>
     </div>
 
@@ -31,18 +38,21 @@
       </p>
     {:else if signedIn}
       <div class="space-y-5">
-        <div class="panel p-4 text-center">
+        <Card variant="recessed" padding="md" class="flex flex-col items-center text-center">
+          <Avatar name={cacao.currentUser.displayName} size="lg" tone="primary" class="mb-2.5" />
           <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
             Currently signed in as
           </p>
-          <h2 class="type-title-lg mt-1">{cacao.currentUser.displayName}</h2>
-          <span class="chip chip-sm mt-2 capitalize">{cacao.currentUser.role}</span>
-        </div>
+          <h1 class="type-title-lg mt-1">{cacao.currentUser.displayName}</h1>
+          <StatusPill tone="primary" size="sm" class="mt-2">
+            {roleLabel[cacao.currentUser.role] ?? cacao.currentUser.role}
+          </StatusPill>
+        </Card>
 
-        <div class="grid gap-2 sm:grid-cols-2">
+        <div class="grid gap-2.5 sm:grid-cols-2">
           <button
             type="button"
-            class="btn btn-filled flex items-center justify-center gap-2"
+            class="btn btn-filled w-full"
             onclick={() => goto('/dashboard')}
           >
             <span>Open workspace</span>
@@ -50,7 +60,7 @@
           </button>
           <button
             type="button"
-            class="btn btn-outlined flex items-center justify-center gap-2"
+            class="btn btn-tonal w-full"
             onclick={() => cacao.logout()}
           >
             <LogOut size={16} />
@@ -59,13 +69,13 @@
         </div>
       </div>
     {:else if isAuthEnabled}
-      <div class="space-y-4 text-center">
-        <p class="type-body" style="color: var(--color-on-surface-variant)">
-          Sign in with your Google account.
+      <div class="space-y-3 text-center">
+        <p class="type-body mb-1" style="color: var(--color-on-surface-variant)">
+          Sign in with your Google account to request or edit team records.
         </p>
         <button
           type="button"
-          class="btn btn-filled w-full justify-center py-2.5 text-base"
+          class="btn btn-filled btn-lg w-full"
           onclick={() => signIn()}
         >
           <LogIn size={18} />
@@ -75,11 +85,11 @@
              unlock here -- signing in is only how you get to edit them. -->
         <button
           type="button"
-          class="btn btn-text w-full justify-center"
+          class="btn btn-tonal w-full"
           onclick={() => goto('/dashboard')}
         >
           <Eye size={16} />
-          <span>Just looking? Browse without signing in</span>
+          <span>Browse without signing in</span>
         </button>
       </div>
     {:else}
@@ -87,5 +97,5 @@
         Sign-in is not configured for this deployment.
       </p>
     {/if}
-  </div>
+  </Card>
 </div>

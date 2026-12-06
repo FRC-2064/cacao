@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Sponsor, AnnualOutreachRecord } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select } from '@frc2064/ui';
+  import { M3Modal, M3Input, M3Select, M3Textarea } from '@frc2064/ui';
   import { Send } from 'lucide-svelte';
 
   interface Props {
@@ -77,16 +77,13 @@
         bind:value={amount}
       />
 
-      <div class="field">
-        <label for="outreach_notes_text" class="field-label">Communication notes</label>
-        <textarea
-          id="outreach_notes_text"
-          bind:value={notes}
-          rows={3}
-          placeholder="Details of the discussion, who reached out, meeting date…"
-          class="textarea-input"
-        ></textarea>
-      </div>
+      <M3Textarea
+        id="outreach_notes_text"
+        label="Communication notes"
+        bind:value={notes}
+        rows={3}
+        placeholder="Details of the discussion, who reached out, meeting date…"
+      />
 
       <div class="flex items-center justify-end gap-2 pt-2">
         <button type="button" class="btn btn-text" onclick={onclose}>Cancel</button>

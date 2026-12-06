@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { GrantStatus, Priority, DeadlineType } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select } from '@frc2064/ui';
+  import { M3Modal, M3Input, M3Select, Card, StatusPill } from '@frc2064/ui';
   import { seasonIdOptions, defaultSeasonId } from '$lib/components/finance/seasons';
   import { Plus, X } from 'lucide-svelte';
 
@@ -156,14 +156,14 @@
       <M3Select label="Status" bind:value={status} options={statusOptions} />
     </div>
 
-    <div class="panel grid gap-3 sm:grid-cols-2">
+    <Card variant="recessed" padding="md" class="grid gap-3 sm:grid-cols-2">
       <M3Select label="Schedule" bind:value={deadlineType} options={deadlineTypeOptions} />
       {#if deadlineType === 'fixed'}
         <M3Input label="Deadline" type="date" bind:value={deadline} />
       {:else}
         <M3Input label="Schedule note" placeholder="e.g. All year long" bind:value={deadlineNote} />
       {/if}
-    </div>
+    </Card>
 
     <div class="grid gap-3 sm:grid-cols-2">
       <M3Select label="Assignee" bind:value={assigneeId} options={assigneeOptions} />
@@ -184,17 +184,18 @@
       <span class="field-label mb-2 block">Requirements checklist</span>
       <div class="mb-2 flex flex-wrap gap-1.5">
         {#each requirements as req (req.id)}
-          <span class="chip">
-            {req.title}
+          <StatusPill tone="neutral-canvas">
+            <span>{req.title}</span>
             <button
               type="button"
               onclick={() => removeRequirement(req.id)}
               class="-mr-1.5 grid h-5 w-5 shrink-0 place-items-center rounded-full opacity-70 hover:opacity-100"
+              aria-label={`Remove ${req.title}`}
               title={`Remove ${req.title}`}
             >
               <X size={13} />
             </button>
-          </span>
+          </StatusPill>
         {/each}
       </div>
 

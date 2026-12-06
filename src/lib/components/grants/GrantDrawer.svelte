@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Grant, RequirementItem } from '$lib/types';
   import { cacao, type GrantEdit } from '$lib/stores/cacaoStore.svelte';
-  import { M3Drawer, M3Input, M3Select } from '@frc2064/ui';
+  import { M3Drawer, M3Input, M3Select, M3Textarea, Card, Checkbox } from '@frc2064/ui';
   import { seasonIdOptions } from '$lib/components/finance/seasons';
-  import { Check, Plus, Trash2, Save, Flag } from 'lucide-svelte';
+  import { Plus, Trash2, Save, Flag } from 'lucide-svelte';
 
   interface Props {
     grant: Grant | null;
@@ -15,12 +15,6 @@
 
   let { grant, open = $bindable(false), onclose, onfinish }: Props = $props();
 
-  /**
-   * The placeholder the drawer holds before a grant is handed to it. Both
-   * season spellings are blank: `seasonId` is what the mutation takes and
-   * `season` is the `YYYY-YYYY` label the ledger filters on, and inventing
-   * either one here would file a grant under a season nobody chose.
-   */
   const emptyGrant: GrantEdit = {
     _id: '',
     title: '',
@@ -46,12 +40,6 @@
   let draft = $state<GrantEdit>({ ...emptyGrant });
   let newRequirementInput = $state('');
 
-  /**
-   * Optional string fields arrive as `undefined`, but the form inputs bind to
-   * props that declare a `''` fallback — Svelte rejects binding undefined to
-   * those. So the editor works on a fully-populated copy, and `handleSave`
-   * converts empty strings back to undefined on the way out.
-   */
   $effect(() => {
     if (!grant) return;
     const copy: Grant = JSON.parse(JSON.stringify(grant));
@@ -59,10 +47,6 @@
       ...copy,
       deadline: copy.deadline ?? '',
       deadlineNote: copy.deadlineNote ?? '',
-      // The assignee picker rides on the id, which `grants.list` emits beside
-      // the resolved name for signed-in members only. A stranger gets neither
-      // and sees an unassigned-looking picker, which is the whole point of
-      // withholding it -- but a stranger cannot save from here either.
       assigneeId: copy.assigneeId ?? '',
       docUrl: copy.docUrl ?? '',
       portalUrl: copy.portalUrl ?? '',
@@ -70,24 +54,17 @@
     };
   });
 
-  /** Empty string means "not set" for every optional field on a Grant. */
   function blankToUndefined(value?: string) {
     const trimmed = value?.trim();
     return trimmed ? trimmed : undefined;
   }
 
-  /**
-   * Pipeline stages only. An outcome is not something you pick from a dropdown
-   * -- recording an award also has to create the deposit -- so it goes through
-   * "Finish grant" instead.
-   */
   const statusOptions = [
     { value: 'backlog', label: 'Backlog' },
     { value: 'drafting', label: 'Drafting' },
     { value: 'awaiting_approval', label: 'Awaiting mentor review' },
     { value: 'submitted', label: 'Submitted' }
   ];
-
 
   const deadlineTypeOptions = [
     { value: 'fixed', label: 'Specific target date' },
@@ -111,9 +88,6 @@
       deadline: draft.deadlineType === 'fixed' ? blankToUndefined(draft.deadline) : undefined,
       deadlineNote: draft.deadlineType === 'fixed' ? undefined : blankToUndefined(draft.deadlineNote),
       assigneeId: blankToUndefined(draft.assigneeId),
-      // Kept in step with the id the picker just set, so the card behind the
-      // drawer does not go on showing the previous assignee until the next
-      // snapshot lands. The server resolves the authoritative value.
       assigneeName: cacao.users.find((u) => u._id === draft.assigneeId)?.displayName,
       season: cacao.seasons.find((s) => s._id === draft.seasonId)?.label ?? draft.season,
       docUrl: blankToUndefined(draft.docUrl),
@@ -161,9 +135,9 @@
     description={`${draft.funder} · Season ${draft.season}`}
   >
     {#snippet children()}
-      <div class="panel">
+      <Card padding="md">
         <M3Select label="Status" bind:value={draft.status} options={statusOptions} />
-      </div>
+      </Card>
 
       <div class="space-y-3">
         <M3Input
@@ -183,8 +157,10 @@
         </div>
       </div>
 
-      <div class="panel">
-        <span class="panel-title">Deadline schedule</span>
+      <Card padding="md" class="space-y-3">
+        <h3 class="type-label" style="color: var(--color-on-surface-variant)">
+          Deadline schedule
+        </h3>
         <div class="grid gap-3 sm:grid-cols-2">
           <M3Select
             label="Schedule type"
@@ -201,15 +177,17 @@
             />
           {/if}
         </div>
-      </div>
+      </Card>
 
       <div class="grid gap-3 sm:grid-cols-2">
         <M3Select label="Assignee" bind:value={draft.assigneeId} options={assigneeOptions} />
         <M3Select label="Season" bind:value={draft.seasonId} options={seasonOptions} />
       </div>
 
-      <div class="panel">
-        <span class="panel-title">External links</span>
+      <Card padding="md" class="space-y-3">
+        <h3 class="type-label" style="color: var(--color-on-surface-variant)">
+          External links
+        </h3>
         <div class="space-y-3">
           <M3Input
             label="Draft doc URL"
@@ -224,11 +202,11 @@
             bind:value={draft.portalUrl}
           />
         </div>
-      </div>
+      </Card>
 
-      <div>
-        <div class="mb-2 flex items-baseline justify-between">
-          <span class="field-label">Requirements</span>
+      <Card padding="md" class="space-y-3">
+        <div class="flex items-baseline justify-between">
+          <h3 class="type-label" style="color: var(--color-on-surface-variant)">Requirements</h3>
           <span class="type-label-sm type-num" style="color: var(--color-on-surface-variant)">
             {doneCount}/{draft.requirements.length} done
           </span>
@@ -236,30 +214,19 @@
 
         <div class="space-y-1">
           {#each draft.requirements as req (req.id)}
-            <div class="group flex items-center gap-1">
-              <button
-                type="button"
-                class="list-row flex-1"
-                aria-pressed={req.done}
-                onclick={() => handleToggleReq(req.id)}
-              >
-                <span
-                  class="grid h-5 w-5 shrink-0 place-items-center"
-                  style={`border-radius: var(--shape-xs); ${
-                    req.done
-                      ? 'background: var(--color-primary); color: var(--color-on-primary);'
-                      : 'border: 2px solid var(--color-outline);'
-                  }`}
-                >
-                  {#if req.done}<Check size={14} />{/if}
-                </span>
-                <span class={req.done ? 'line-through opacity-60' : ''}>{req.title}</span>
-              </button>
+            <div class="group flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-[var(--color-surface-container-high)]">
+              <Checkbox
+                checked={req.done}
+                onchange={() => handleToggleReq(req.id)}
+                label={req.title}
+                class={req.done ? 'flex-1 line-through opacity-60' : 'flex-1'}
+              />
 
               <button
                 type="button"
                 onclick={() => handleRemoveReq(req.id)}
                 class="icon-btn icon-btn-sm shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                aria-label={`Remove requirement ${req.title}`}
                 title="Remove requirement"
               >
                 <Trash2 size={16} />
@@ -291,18 +258,15 @@
             </button>
           </form>
         </div>
-      </div>
+      </Card>
 
-      <div class="field">
-        <label for="drawer_notes_text" class="field-label">Team notes</label>
-        <textarea
-          id="drawer_notes_text"
-          bind:value={draft.notes}
-          rows={3}
-          placeholder="Key tips for the application…"
-          class="textarea-input"
-        ></textarea>
-      </div>
+      <M3Textarea
+        id="drawer_notes_text"
+        label="Team notes"
+        bind:value={draft.notes}
+        rows={3}
+        placeholder="Key tips for the application…"
+      />
     {/snippet}
 
     {#snippet footer()}

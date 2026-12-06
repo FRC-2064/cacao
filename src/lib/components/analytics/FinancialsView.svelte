@@ -68,14 +68,18 @@
        would read as though it also governs the balance strip above. -->
   <div class="flex items-center justify-center">
     <div class="relative flex items-center">
-      <Calendar size={16} class="pointer-events-none absolute left-3" style="color: var(--color-primary)" />
+      <Calendar
+        size={16}
+        class="pointer-events-none absolute left-3.5"
+        style="color: var(--color-primary)"
+        aria-hidden="true"
+      />
       <select
         bind:value={selectedYearSeason}
-        class="select-input cursor-pointer rounded-full py-2 pl-9 pr-8 text-sm font-medium"
-        style="background: var(--color-surface-container); border: 1px solid var(--color-outline-variant);"
+        class="select-input select-inline type-label cursor-pointer pl-9 pr-8"
         aria-label="Filter finances by season"
       >
-        {#each availableSeasons as opt}
+        {#each availableSeasons as opt (opt.value)}
           <option value={opt.value}>{opt.label}</option>
         {/each}
       </select>

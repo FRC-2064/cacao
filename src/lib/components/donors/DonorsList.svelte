@@ -7,11 +7,19 @@
     type DonorTotals,
     type GiftSource
   } from '$lib/finance/donors';
-  import { PageHeader, M3Input } from '@frc2064/ui';
-  import { Download, RefreshCw, ChevronRight } from 'lucide-svelte';
-  import { fade, fly, scale } from 'svelte/transition';
-  import { flip } from 'svelte/animate';
-  import { listItem, listRow } from '@frc2064/ui/motion';
+  import {
+    PageHeader,
+    FilterBar,
+    Banner,
+    DataGrid,
+    StatusPill,
+    Avatar,
+    EmptyState,
+    type DataGridColumn,
+    type FilterOption,
+    type StatusTone
+  } from '@frc2064/ui';
+  import { Download, RefreshCw, ChevronDown, HeartHandshake } from 'lucide-svelte';
 
   const ALL = 'all' as const;
 
@@ -19,14 +27,34 @@
   let query = $state('');
   let expandedKey = $state<string | null>(null);
   let dismissed = $state<string[]>([]);
+  let sortBy = $state<string | undefined>('total');
+  let sortDir = $state<'asc' | 'desc'>('desc');
 
   const years = $derived(cacao.donorTaxYears());
   const data = $derived(cacao.donorData(selectedYear));
 
-  const donors = $derived.by(() => {
+  const yearOptions: FilterOption[] = $derived([
+    ...years.map((year) => ({ value: String(year), label: String(year) })),
+    { value: ALL, label: 'All time' }
+  ]);
+
+  const filteredDonors = $derived.by(() => {
     const q = query.trim().toLowerCase();
     if (!q) return data.donors;
     return data.donors.filter((d) => d.displayName.toLowerCase().includes(q));
+  });
+
+  const donors = $derived.by(() => {
+    const list = [...filteredDonors];
+    const dir = sortDir === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      if (sortBy === 'displayName') return dir * a.displayName.localeCompare(b.displayName);
+      if (sortBy === 'gifts') return dir * (a.gifts.length - b.gifts.length);
+      if (sortBy === 'cashTotal') return dir * (a.cashTotal - b.cashTotal);
+      if (sortBy === 'inKindTotal') return dir * (a.inKindTotal - b.inKindTotal);
+      return dir * (a.total - b.total);
+    });
+    return list;
   });
 
   const pairKey = (keys: [string, string]) => [...keys].sort().join('|');
@@ -46,6 +74,21 @@
     check: 'Check',
     in_kind: 'In-kind'
   };
+
+  const SOURCE_TONES: Record<GiftSource, StatusTone> = {
+    hcb: 'info',
+    check: 'teal',
+    in_kind: 'violet'
+  };
+
+  const columns: DataGridColumn[] = [
+    { key: 'displayName', label: 'Donor', sortable: true },
+    { key: 'gifts', label: 'Gifts', align: 'right', sortable: true },
+    { key: 'cashTotal', label: 'Cash', align: 'right', sortable: true },
+    { key: 'inKindTotal', label: 'In-kind', align: 'right', sortable: true },
+    { key: 'total', label: 'Total', align: 'right', sortable: true },
+    { key: 'actions', label: 'Export', align: 'right' }
+  ];
 
   /**
    * The two list tabs each hand-roll a `downloadCSV(headers, rows, name)`
@@ -73,10 +116,6 @@
     downloadCsvText(`${slugify(donor.displayName)}_${periodLabel}.csv`, giftsToCsv(donor, periodLabel));
     cacao.showToast(`Exported giving for ${donor.displayName}`);
   }
-
-  function toggle(key: string) {
-    expandedKey = expandedKey === key ? null : key;
-  }
 </script>
 
 <PageHeader
@@ -86,14 +125,14 @@
   {#snippet actions()}
     <button
       type="button"
-      class="btn btn-outlined"
+      class="btn btn-tonal"
       disabled={cacao.isHcbSyncing}
       onclick={() => cacao.syncHackClubBank(true)}
     >
       <RefreshCw size={18} class={cacao.isHcbSyncing ? 'animate-spin' : ''} />
       <span>Sync bank</span>
     </button>
-    <button type="button" class="btn btn-outlined" disabled={donors.length === 0} onclick={exportAll}>
+    <button type="button" class="btn btn-tonal" disabled={donors.length === 0} onclick={exportAll}>
       <Download size={18} />
       <span>Export CSV</span>
     </button>
@@ -101,245 +140,150 @@
 </PageHeader>
 
 <div class="space-y-5">
-  <div class="space-y-2">
-    <div class="flex flex-wrap items-center gap-1.5">
-      {#each years as year (year)}
-        <button
-          type="button"
-          aria-pressed={selectedYear === year}
-          onclick={() => (selectedYear = year)}
-          class="filter-chip"
-        >
-          <span class="type-num">{year}</span>
-        </button>
-      {/each}
-      <button
-        type="button"
-        aria-pressed={selectedYear === ALL}
-        onclick={() => (selectedYear = ALL)}
-        class="filter-chip"
-      >
-        All time
-      </button>
-    </div>
+  <FilterBar
+    options={yearOptions}
+    value={selectedYear === ALL ? ALL : String(selectedYear)}
+    onchange={(v) => (selectedYear = v === ALL ? ALL : Number(v))}
+    bind:search={query}
+    showSearch
+    searchPlaceholder="Search donors by name…"
+  />
 
-    <M3Input label="Find a donor" bind:value={query} placeholder="Search by name" class="max-w-xs" />
-  </div>
-
-  <p class="type-body" style="color: var(--color-on-surface-variant)">
+  <Banner tone="info">
     {CSV_CAVEAT}
-  </p>
+  </Banner>
 
   {#if suggestions.length > 0}
-    <div class="card-elevated p-4 space-y-2">
-      <p class="type-label">Possible duplicates</p>
-      {#each suggestions as suggestion (pairKey(suggestion.keys))}
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <span class="type-body">
-            "{suggestion.displayNames[0]}" and "{suggestion.displayNames[1]}" look like the same
-            person.
-          </span>
-          <button
-            type="button"
-            class="btn btn-outlined btn-sm"
-            onclick={() => (dismissed = [...dismissed, pairKey(suggestion.keys)])}
-          >
-            Dismiss
-          </button>
-        </div>
-      {/each}
-      <p class="type-body" style="color: var(--color-on-surface-variant)">
-        These are only suggestions — nothing has been combined. To merge them, rename one on its
-        original deposit or expense so both spellings match.
-      </p>
-    </div>
+    <Banner tone="warning" title="Possible duplicates">
+      <div class="mt-2 space-y-2">
+        {#each suggestions as suggestion (pairKey(suggestion.keys))}
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="type-body-sm">
+              “{suggestion.displayNames[0]}” and “{suggestion.displayNames[1]}” look like the same
+              person.
+            </span>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              onclick={() => (dismissed = [...dismissed, pairKey(suggestion.keys)])}
+            >
+              Dismiss
+            </button>
+          </div>
+        {/each}
+        <p class="type-body-sm opacity-85">
+          These are only suggestions — nothing has been combined. To merge them, rename one on its
+          original deposit or expense so both spellings match.
+        </p>
+      </div>
+    </Banner>
   {/if}
 
-  {#snippet emptyMessage()}
-    {#if query.trim()}
-      No donor matches "{query.trim()}".
-    {:else}
-      No donations recorded for {periodLabel}. Donations sync from Hack Club Bank — add a donor
-      name to a deposit, or mark an expense as donated, to include it here.
-    {/if}
-  {/snippet}
-
-  <!-- Narrow screens: the six-column table scrolled sideways with nothing to
-       say the remaining columns existed, so it becomes a card list — matching
-       the Expenses and Deposits tabs. Tapping a card opens that donor's gifts
-       in place, which is the same disclosure the table row does. -->
-  <div class="space-y-3 md:hidden">
-    {#each donors as donor (donor.key)}
-      {@const open = expandedKey === donor.key}
-      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events, a11y_no_noninteractive_tabindex -->
-      <div
-        class="card-elevated card-interactive p-4"
-        animate:flip={listItem.flip}
-        in:fly={listItem.in}
-        out:scale={listItem.out}
-        role="button"
-        tabindex="0"
-        aria-expanded={open}
-        onclick={() => toggle(donor.key)}
-        onkeydown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            toggle(donor.key);
-          }
-        }}
-      >
-        <div class="mb-1 flex items-start justify-between gap-2">
-          <span class="type-label-sm truncate" style="color: var(--color-on-surface-variant)">
-            {donor.gifts.length}
-            {donor.gifts.length === 1 ? 'gift' : 'gifts'}
-          </span>
-          {#if donor.isAnonymous}
-            <span class="chip chip-sm shrink-0" title="Every anonymous gift, added together">
-              Anonymous
-            </span>
-          {/if}
-        </div>
-
-        <h3 class="type-title mb-1 line-clamp-2">{donor.displayName}</h3>
-        <p class="type-title-lg type-num mb-3">{money(donor.total)}</p>
-
-        <dl class="type-label-sm grid grid-cols-2 gap-x-4 gap-y-1.5">
-          <div class="flex justify-between gap-2">
-            <dt style="color: var(--color-on-surface-variant)">Cash</dt>
-            <dd class="type-num truncate">{money(donor.cashTotal)}</dd>
-          </div>
-          <div class="flex justify-between gap-2">
-            <dt style="color: var(--color-on-surface-variant)">In-kind</dt>
-            <dd class="type-num truncate">{money(donor.inKindTotal)}</dd>
-          </div>
-        </dl>
-
-        {#if open}
-          <ul class="mt-3 divide-y" style="border-color: var(--color-outline-variant)">
-            {#each donor.gifts as gift (gift.id)}
-              <li class="type-label-sm flex items-center gap-3 py-2">
-                <span class="type-num shrink-0" style="color: var(--color-on-surface-variant)">
-                  {gift.date}
-                </span>
-                <span class="min-w-0 flex-1 truncate">{SOURCE_LABELS[gift.source]}</span>
-                <span class="type-num shrink-0">{money(gift.amount)}</span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-
-        <div class="mt-3 flex items-center justify-between gap-2">
-          <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
-            {open ? 'Tap to collapse' : 'Tap for gifts'}
-          </span>
-          <button
-            type="button"
-            class="btn btn-outlined btn-sm"
-            onclick={(e) => {
-              e.stopPropagation();
-              exportOne(donor);
-            }}
-          >
-            <Download size={16} />
-            <span>Export</span>
-          </button>
-        </div>
-      </div>
-    {/each}
-
-    {#if donors.length === 0}
-      <div class="card-elevated p-6 text-center" style="color: var(--color-on-surface-variant)">
-        {@render emptyMessage()}
-      </div>
-    {/if}
-  </div>
-
-  <div class="card-elevated hidden overflow-hidden md:block">
-    <div class="overflow-x-auto">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Donor</th>
-            <th class="text-right">Gifts</th>
-            <th class="text-right">Cash</th>
-            <th class="text-right">In-kind</th>
-            <th class="text-right">Total</th>
-            <th class="text-right">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each donors as donor (donor.key)}
-            <tr
-              class="row-interactive"
-              in:fade={listRow.in}
-              out:fade={listRow.out}
-              onclick={() => toggle(donor.key)}
-            >
-              <td>
-                <button
-                  type="button"
-                  class="flex items-center gap-1.5 text-left"
-                  aria-expanded={expandedKey === donor.key}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    toggle(donor.key);
-                  }}
-                >
-                  <ChevronRight
-                    size={16}
-                    class={expandedKey === donor.key ? 'rotate-90 transition-transform' : 'transition-transform'}
-                  />
-                  <span>{donor.displayName}</span>
-                </button>
-              </td>
-              <td class="text-right type-num">{donor.gifts.length}</td>
-              <td class="text-right type-num">{money(donor.cashTotal)}</td>
-              <td class="text-right type-num">{money(donor.inKindTotal)}</td>
-              <td class="text-right type-num">{money(donor.total)}</td>
-              <td class="text-right">
-                <button
-                  type="button"
-                  class="btn btn-outlined btn-sm"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    exportOne(donor);
-                  }}
-                >
-                  <Download size={16} />
-                  <span>Export</span>
-                </button>
-              </td>
-            </tr>
-
-            {#if expandedKey === donor.key}
-              <tr>
-                <td colspan="6" class="py-0">
-                  <ul class="divide-y" style="border-color: var(--color-outline-variant)">
-                    {#each donor.gifts as gift (gift.id)}
-                      <li class="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
-                        <span class="type-num" style="color: var(--color-on-surface-variant)">
-                          {gift.date}
-                        </span>
-                        <span class="type-label">{SOURCE_LABELS[gift.source]}</span>
-                        <span class="type-body min-w-0 flex-1 truncate">{gift.description}</span>
-                        <span class="type-num">{money(gift.amount)}</span>
-                      </li>
-                    {/each}
-                  </ul>
-                </td>
-              </tr>
+  <DataGrid
+    {columns}
+    rows={donors}
+    rowKey={(d) => d.key}
+    gridTemplate="minmax(0, 2fr) 68px 110px 110px 120px 104px"
+    bind:sortBy
+    bind:sortDir
+    bind:expandedKey
+    interactive
+    ariaLabel="Donor giving totals"
+  >
+    {#snippet row(donor, { expanded })}
+      <div class="flex min-w-0 items-center gap-3">
+        <ChevronDown
+          size={16}
+          aria-hidden="true"
+          class={`shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
+          style="color: var(--color-on-surface-variant)"
+        />
+        <Avatar
+          name={donor.displayName}
+          size="sm"
+          tone={donor.isAnonymous ? 'neutral' : 'teal'}
+        />
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="type-title truncate">{donor.displayName}</span>
+            {#if donor.isAnonymous}
+              <StatusPill size="sm" title="Every anonymous gift, added together">
+                Anonymous
+              </StatusPill>
             {/if}
-          {/each}
+          </div>
+          <span class="type-body-sm type-num md:hidden" style="color: var(--color-on-surface-variant)">
+            {donor.gifts.length} {donor.gifts.length === 1 ? 'gift' : 'gifts'} ·
+            {expanded ? 'Tap to collapse' : 'Tap for gifts'}
+          </span>
+        </div>
+      </div>
 
-          {#if donors.length === 0}
-            <tr>
-              <td colspan="6" class="py-12 text-center" style="color: var(--color-on-surface-variant)">
-                {@render emptyMessage()}
-              </td>
-            </tr>
-          {/if}
-        </tbody>
-      </table>
-    </div>
-  </div>
+      <span class="hidden type-body type-num md:block md:text-right" style="color: var(--color-on-surface-variant)">
+        {donor.gifts.length}
+      </span>
+
+      <div class="flex items-center justify-between gap-2 md:block md:text-right">
+        <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Cash</span>
+        <span class="type-body type-num">{money(donor.cashTotal)}</span>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 md:block md:text-right">
+        <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">In-kind</span>
+        <span class="type-body type-num">{money(donor.inKindTotal)}</span>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 md:block md:text-right">
+        <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Total</span>
+        <span class="type-title type-num">{money(donor.total)}</span>
+      </div>
+
+      <div class="flex justify-end">
+        <button
+          type="button"
+          class="btn btn-tonal btn-sm"
+          onclick={() => exportOne(donor)}
+        >
+          <Download size={15} />
+          <span>Export</span>
+        </button>
+      </div>
+    {/snippet}
+
+    {#snippet detail(donor)}
+      <div class="space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
+            Itemized gifts ({donor.gifts.length})
+          </span>
+        </div>
+        <ul class="space-y-2">
+          {#each donor.gifts as gift (gift.id)}
+            <li class="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span class="type-body-sm type-num shrink-0" style="color: var(--color-on-surface-variant)">
+                {gift.date}
+              </span>
+              <StatusPill tone={SOURCE_TONES[gift.source]} size="sm">
+                {SOURCE_LABELS[gift.source]}
+              </StatusPill>
+              <span class="type-body-sm min-w-0 flex-1 truncate">{gift.description}</span>
+              <span class="type-label type-num shrink-0">{money(gift.amount)}</span>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/snippet}
+
+    {#snippet empty()}
+      <EmptyState
+        icon={HeartHandshake}
+        title={query.trim()
+          ? `No donor matches “${query.trim()}”`
+          : `No donations recorded for ${periodLabel}`}
+        description={query.trim()
+          ? 'Try searching for a different spelling or switch to All time.'
+          : 'Donations sync from Hack Club Bank — add a donor name to a deposit, or mark an expense as donated, to include it here.'}
+      />
+    {/snippet}
+  </DataGrid>
 </div>

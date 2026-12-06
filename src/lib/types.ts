@@ -381,8 +381,20 @@ export interface AuditLog {
   actorName: string;
 }
 
+import type { StatusTone } from '@frc2064/ui';
+
 /** M3 color role a status maps onto. Keeps view code free of raw colors. */
-export type Tone = 'neutral' | 'primary' | 'secondary' | 'tertiary' | 'success' | 'error';
+export type Tone =
+  | 'neutral'
+  | 'primary'
+  | 'secondary'
+  | 'tertiary'
+  | 'warning'
+  | 'info'
+  | 'success'
+  | 'error'
+  | 'teal'
+  | 'violet';
 
 export interface ColumnDefinition {
   /** Board columns are pipeline stages only; outcomes are not draggable. */
@@ -432,9 +444,13 @@ export const TONE_VAR: Record<Tone, string> = {
   neutral: 'var(--color-outline)',
   primary: 'var(--color-primary)',
   secondary: 'var(--color-secondary)',
-  tertiary: 'var(--color-tertiary)',
+  tertiary: 'var(--color-warning)',
+  warning: 'var(--color-warning)',
+  info: 'var(--color-info)',
   success: 'var(--color-success)',
-  error: 'var(--color-error)'
+  error: 'var(--color-error)',
+  teal: 'var(--color-teal)',
+  violet: 'var(--color-violet)'
 };
 
 /**
@@ -449,15 +465,24 @@ export const GRANT_STATUS_META = {
   )
 } as Record<GrantStatus, { label: string; tone: Tone }>;
 
-/** Chip class for a tone, matching the `.chip-*` variants in app.css. */
+/** Chip class for a tone, matching the `.chip-*` variants in `@frc2064/ui`. */
 export const TONE_CHIP: Record<Tone, string> = {
   neutral: '',
   primary: 'chip-primary',
   secondary: 'chip-secondary',
-  tertiary: 'chip-tertiary',
+  tertiary: 'chip-warning',
+  warning: 'chip-warning',
+  info: 'chip-info',
   success: 'chip-success',
-  error: 'chip-error'
+  error: 'chip-error',
+  teal: 'chip-teal',
+  violet: 'chip-violet'
 };
+
+/** Maps Cacao's `Tone` union cleanly to `@frc2064/ui`'s `StatusPill` `StatusTone`. */
+export function toneToStatusTone(tone: Tone): StatusTone {
+  return tone === 'tertiary' ? 'warning' : tone;
+}
 
 // ── Expense & Purchase Request Types ────────────────────────────────────────
 

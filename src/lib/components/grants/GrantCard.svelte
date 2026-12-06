@@ -1,7 +1,7 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { type Grant } from '$lib/types';
-  import { initialsOf } from '@frc2064/ui';
+  import { Avatar, StatusPill } from '@frc2064/ui';
   import { Calendar, FileText, ExternalLink, Check } from 'lucide-svelte';
 
   interface Props {
@@ -28,7 +28,6 @@
     return { label: grant.deadline, urgent: false };
   });
 
-
   function handleDragStart(e: DragEvent) {
     if (isViewer) return;
     if (e.dataTransfer) {
@@ -48,12 +47,15 @@
     if (!isViewer) onclick();
   }}
   onkeydown={(e) => {
-    if (!isViewer && (e.key === 'Enter' || e.key === ' ')) onclick();
+    if (!isViewer && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      onclick();
+    }
   }}
-  class={`card-elevated p-4 text-left select-none ${isViewer ? '' : 'card-interactive'}`}
+  class={`card p-4 text-left select-none ${isViewer ? '' : 'card-interactive'}`}
 >
   <div class="mb-1">
-    <span class="type-label-sm truncate" style="color: var(--color-on-surface-variant)">
+    <span class="type-label-sm block truncate" style="color: var(--color-on-surface-variant)">
       {grant.funder}
     </span>
   </div>
@@ -87,14 +89,14 @@
   {/if}
 
   <div class="flex items-center justify-between gap-2">
-    <span class={`chip chip-sm ${deadlineInfo.urgent ? 'chip-error' : ''}`}>
-      {#if allDone && !deadlineInfo.urgent}
-        <Check size={13} />
-      {:else}
-        <Calendar size={13} />
-      {/if}
-      <span>{deadlineInfo.label}</span>
-    </span>
+    <StatusPill
+      tone={deadlineInfo.urgent ? 'error' : allDone ? 'success' : 'neutral'}
+      size="sm"
+      icon={allDone && !deadlineInfo.urgent ? Check : Calendar}
+      class="type-num"
+    >
+      {deadlineInfo.label}
+    </StatusPill>
 
     <div class="flex shrink-0 items-center gap-0.5">
       {#if grant.docUrl}
@@ -103,6 +105,7 @@
           target="_blank"
           rel="noopener noreferrer"
           onclick={(e) => e.stopPropagation()}
+          aria-label={`Open draft doc for ${grant.title}`}
           title="Open draft doc"
           class="icon-btn icon-btn-sm"
         >
@@ -116,6 +119,7 @@
           target="_blank"
           rel="noopener noreferrer"
           onclick={(e) => e.stopPropagation()}
+          aria-label={`Open submission portal for ${grant.title}`}
           title="Open submission portal"
           class="icon-btn icon-btn-sm"
         >
@@ -124,13 +128,12 @@
       {/if}
 
       {#if grant.assigneeName}
-        <span
-          title={`Assigned to ${grant.assigneeName}`}
-          class="type-label-sm ml-1 grid h-7 w-7 shrink-0 place-items-center rounded-full"
-          style="background: var(--color-secondary-container); color: var(--color-on-secondary-container)"
-        >
-          {initialsOf(grant.assigneeName)}
-        </span>
+        <Avatar
+          name={grant.assigneeName}
+          size="sm"
+          tone="primary"
+          class="ml-1"
+        />
       {/if}
     </div>
   </div>

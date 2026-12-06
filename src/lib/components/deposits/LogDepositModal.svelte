@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { IncomeDeposit, IncomeCategory, DepositAccount } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select } from '@frc2064/ui';
+  import { M3Modal, M3Input, M3Select, M3Textarea } from '@frc2064/ui';
   import DonorNameInput from '$lib/components/donors/DonorNameInput.svelte';
   import { defaultSeasonId, seasonLabelFor, seasonIdOptions } from '$lib/components/finance/seasons';
   import { Plus } from 'lucide-svelte';
@@ -207,18 +207,13 @@
       />
 
       <!-- Notes -->
-      <div class="field">
-        <label for="deposit_notes" class="field-label">
-          Notes & Event Details
-        </label>
-        <textarea
-          id="deposit_notes"
-          bind:value={notes}
-          rows={2}
-          placeholder="e.g. 20% proceeds from dinner rush, 14,000 cans redeemed..."
-          class="textarea-input"
-        ></textarea>
-      </div>
+      <M3Textarea
+        id="deposit_notes"
+        label="Notes & event details"
+        bind:value={notes}
+        rows={2}
+        placeholder="e.g. 20% proceeds from dinner rush, 14,000 cans redeemed..."
+      />
 
       <!-- Footer Actions -->
       {#if formError}

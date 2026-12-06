@@ -1,11 +1,10 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import type { Expense, PaymentMethod, Tone } from '$lib/types';
+  import { toneToStatusTone, type Expense, type PaymentMethod, type Tone } from '$lib/types';
   import { buildLedger, nonSpendExpenseEntry, type LedgerEntry } from '$lib/finance/ledger';
   import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
   import CategorizeTransactionModal from '$lib/components/finance/CategorizeTransactionModal.svelte';
   import DateRangeFilter from '$lib/components/finance/DateRangeFilter.svelte';
-  import FilterPopover from '$lib/components/finance/FilterPopover.svelte';
   import {
     dateRangeFor,
     formatDay,
@@ -16,7 +15,16 @@
   import ExpenseModal from './ExpenseModal.svelte';
   import AddExpenseModal from './AddExpenseModal.svelte';
   import MarkPurchasedModal from './MarkPurchasedModal.svelte';
-  import { PageHeader } from '@frc2064/ui';
+  import {
+    PageHeader,
+    FilterBar,
+    FilterPopover,
+    DataGrid,
+    StatusPill,
+    EmptyState,
+    type DataGridColumn,
+    type FilterOption
+  } from '@frc2064/ui';
   import {
     Plus,
     Download,
@@ -36,9 +44,6 @@
     Tag,
     CircleAlert
   } from 'lucide-svelte';
-  import { fade, fly, scale } from 'svelte/transition';
-  import { flip } from 'svelte/animate';
-  import { listItem, listRow } from '@frc2064/ui/motion';
 
   let selectedExpenseForEdit = $state<Expense | null>(null);
   let selectedExpenseForPurchase = $state<Expense | null>(null);
@@ -51,6 +56,9 @@
   let datePreset = $state<DateRangePreset>('all');
   let customStart = $state('');
   let customEnd = $state('');
+
+  let sortBy = $state<string | undefined>('date');
+  let sortDir = $state<'asc' | 'desc'>('desc');
 
   const dateRange = $derived(dateRangeFor(datePreset, { start: customStart, end: customEnd }, todayISO()));
 
@@ -102,6 +110,18 @@
     )
   );
 
+  const expensesById = $derived(new Map(cacao.expenses.map((e) => [e._id, e])));
+
+  function findExpense(row: LedgerEntry): Expense | undefined {
+    if (row.source !== 'logged' || !row.expense?._id) return undefined;
+    return expensesById.get(row.expense._id);
+  }
+
+  function displayAmountFor(row: LedgerEntry): number {
+    const exp = findExpense(row);
+    return exp ? (exp.finalPaidAmount ?? exp.amount) : row.amount;
+  }
+
   const rows = $derived.by(() => {
     let list = outEntries;
     if (sourceFilter !== 'all') list = list.filter((e) => e.source === sourceFilter);
@@ -113,6 +133,17 @@
     }
     if (categoryFilter !== 'all') list = list.filter((e) => e.category === categoryFilter);
     if (dateRange) list = list.filter((e) => withinDateRange(e.date, dateRange));
+    return list;
+  });
+
+  const sortedRows = $derived.by(() => {
+    const list = [...rows];
+    const dir = sortDir === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      if (sortBy === 'title') return dir * a.title.localeCompare(b.title);
+      if (sortBy === 'amount') return dir * (displayAmountFor(a) - displayAmountFor(b));
+      return dir * a.date.localeCompare(b.date);
+    });
     return list;
   });
 
@@ -152,13 +183,42 @@
     label: EXPENSE_CATEGORY_META[id].label
   }));
 
-  const statusFilters = [
-    { id: 'all', label: 'All' },
-    { id: 'pending_approval', label: 'Pending review' },
-    { id: 'approved', label: 'Approved' },
-    { id: 'purchased', label: 'Purchased' },
-    { id: 'reimbursed', label: 'Reimbursed' },
-    { id: 'donated', label: 'Donated' }
+  const statusFilterOptions: FilterOption[] = $derived([
+    { value: 'all', label: 'All', count: cacao.expenses.length },
+    {
+      value: 'pending_approval',
+      label: 'Pending review',
+      count: cacao.expenses.filter((e) => e.status === 'pending_approval').length
+    },
+    {
+      value: 'approved',
+      label: 'Approved',
+      count: cacao.expenses.filter((e) => e.status === 'approved').length
+    },
+    {
+      value: 'purchased',
+      label: 'Purchased',
+      count: cacao.expenses.filter((e) => e.status === 'purchased').length
+    },
+    {
+      value: 'reimbursed',
+      label: 'Reimbursed',
+      count: cacao.expenses.filter((e) => e.status === 'reimbursed').length
+    },
+    {
+      value: 'donated',
+      label: 'Donated',
+      count: cacao.expenses.filter((e) => e.status === 'donated').length
+    }
+  ]);
+
+  const columns: DataGridColumn[] = [
+    { key: 'date', label: 'Date', sortable: true },
+    { key: 'title', label: 'Item & supplier', sortable: true },
+    { key: 'amount', label: 'Paid / estimate', align: 'right', sortable: true },
+    { key: 'category', label: 'Category', hideBelowMd: true },
+    { key: 'status', label: 'Status' },
+    { key: 'actions', label: 'Actions', align: 'right' }
   ];
 
   // Narrowed to exactly what this reads. A ledger entry's `expense` is a
@@ -167,13 +227,13 @@
   function statusMeta(exp: Pick<Expense, 'status' | 'paymentMethod'>): { label: string; tone: Tone } {
     switch (exp.status) {
       case 'pending_approval':
-        return { label: 'Pending review', tone: 'tertiary' };
+        return { label: 'Pending review', tone: 'warning' };
       case 'approved':
         return exp.paymentMethod === 'personal_reimbursement'
           ? { label: 'Approved (to repay)', tone: 'primary' }
           : { label: 'Approved to buy', tone: 'primary' };
       case 'purchased':
-        return { label: 'Purchased', tone: 'secondary' };
+        return { label: 'Purchased', tone: 'info' };
       case 'reimbursed':
         return { label: 'Reimbursed', tone: 'success' };
       case 'donated':
@@ -225,9 +285,9 @@
     return (cacao.grants.find((g) => g._id === linkedGrantId)?.title ?? '').replace(/"/g, '""');
   }
 
-  function downloadCSV(headers: string[], rows: (string | number)[][], filename: string) {
+  function downloadCSV(headers: string[], csvRows: (string | number)[][], filename: string) {
     const csv =
-      'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      'data:text/csv;charset=utf-8,' + [headers.join(','), ...csvRows.map((r) => r.join(','))].join('\n');
     const link = document.createElement('a');
     link.setAttribute('href', encodeURI(csv));
     link.setAttribute('download', filename);
@@ -286,14 +346,14 @@
   {#snippet actions()}
     <button
       type="button"
-      class="btn btn-outlined"
+      class="btn btn-tonal"
       disabled={cacao.isHcbSyncing}
       onclick={() => cacao.syncHackClubBank(true)}
     >
       <RefreshCw size={18} class={cacao.isHcbSyncing ? 'animate-spin' : ''} />
       <span>Sync bank</span>
     </button>
-    <button type="button" class="btn btn-outlined" onclick={exportExpensesCSV}>
+    <button type="button" class="btn btn-tonal" onclick={exportExpensesCSV}>
       <Download size={18} />
       <span>Export CSV</span>
     </button>
@@ -312,616 +372,353 @@
 
 <div class="space-y-5">
   <!-- Status is the filter people actually reach for, so it stays a visible
-       row. Category, source and date used to sit beside it as two more rows of
-       chips, which put seventeen of them above the table. -->
-  <div class="flex flex-wrap items-start justify-between gap-2">
-    <div class="flex flex-wrap items-center gap-1.5">
-      {#each statusFilters as st}
-        {@const count =
-          st.id === 'all'
-            ? cacao.expenses.length
-            : cacao.expenses.filter((e) => e.status === st.id).length}
-        <button
-          type="button"
-          aria-pressed={statusFilter === st.id}
-          onclick={() => (statusFilter = st.id)}
-          class="filter-chip"
-        >
-          {st.label}
-          <span class="type-num opacity-70">{count}</span>
-        </button>
-      {/each}
-
-      <!-- Work still to do, so it sits with the primary filters rather than
-           inside the popover, and disappears once there is none. -->
+       row. Category, source and date live inside FilterPopover. -->
+  <FilterBar options={statusFilterOptions} bind:value={statusFilter}>
+    {#snippet trailing()}
       {#if uncategorizedCount > 0}
+        {@const activeUncat = categoryFilter === 'uncategorized'}
         <button
           type="button"
-          aria-pressed={categoryFilter === 'uncategorized'}
-          onclick={() =>
-            (categoryFilter = categoryFilter === 'uncategorized' ? 'all' : 'uncategorized')}
+          aria-pressed={activeUncat}
+          onclick={() => (categoryFilter = activeUncat ? 'all' : 'uncategorized')}
           class="filter-chip"
-          style="color: var(--color-tertiary)"
+          style={activeUncat
+            ? 'background: var(--color-warning-container); color: var(--color-on-warning-container);'
+            : undefined}
           title="Bank charges with no category yet"
         >
-          <CircleAlert size={14} />
+          <CircleAlert size={15} aria-hidden="true" />
           <span>Needs category</span>
-          <span class="type-num opacity-70">{uncategorizedCount}</span>
+          <span
+            class="type-num inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] leading-[18px] font-semibold"
+            style={activeUncat
+              ? 'background: color-mix(in srgb, var(--color-on-warning-container) 14%, transparent); color: inherit;'
+              : 'background: var(--color-warning-container); color: var(--color-on-warning-container);'}
+          >
+            {uncategorizedCount}
+          </span>
         </button>
       {/if}
-    </div>
 
-    <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
-      <div>
-        <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Category</p>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-pressed={categoryFilter === 'all'}
-            onclick={() => (categoryFilter = 'all')}
-            class="filter-chip"
-          >
-            All
-          </button>
-          {#each expenseCategories as cat}
-            {@const count = outEntries.filter((e) => e.category === cat.id).length}
-            {#if count > 0}
-              <button
-                type="button"
-                aria-pressed={categoryFilter === cat.id}
-                onclick={() => (categoryFilter = cat.id)}
-                class="filter-chip"
-              >
-                {cat.label}
-                <span class="type-num opacity-70">{count}</span>
-              </button>
-            {/if}
-          {/each}
+      <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
+        <div>
+          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Category</p>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={categoryFilter === 'all'}
+              onclick={() => (categoryFilter = 'all')}
+              class="filter-chip"
+            >
+              All
+            </button>
+            {#each expenseCategories as cat (cat.id)}
+              {@const count = outEntries.filter((e) => e.category === cat.id).length}
+              {#if count > 0}
+                <button
+                  type="button"
+                  aria-pressed={categoryFilter === cat.id}
+                  onclick={() => (categoryFilter = cat.id)}
+                  class="filter-chip"
+                >
+                  <span>{cat.label}</span>
+                  <span class="type-num opacity-70">{count}</span>
+                </button>
+              {/if}
+            {/each}
+          </div>
         </div>
-      </div>
 
-      <div>
-        <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Source</p>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-pressed={sourceFilter === 'all'}
-            onclick={() => (sourceFilter = 'all')}
-            class="filter-chip"
-          >
-            All
-          </button>
-          <button
-            type="button"
-            aria-pressed={sourceFilter === 'logged'}
-            onclick={() => (sourceFilter = 'logged')}
-            class="filter-chip"
-          >
-            Logged
-            <span class="type-num opacity-70">
-              {outEntries.filter((e) => e.source === 'logged').length}
-            </span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={sourceFilter === 'hcb'}
-            onclick={() => (sourceFilter = 'hcb')}
-            class="filter-chip"
-          >
-            Bank only
-            <span class="type-num opacity-70">
-              {outEntries.filter((e) => e.source === 'hcb').length}
-            </span>
-          </button>
+        <div>
+          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Source</p>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={sourceFilter === 'all'}
+              onclick={() => (sourceFilter = 'all')}
+              class="filter-chip"
+            >
+              All
+            </button>
+            <button
+              type="button"
+              aria-pressed={sourceFilter === 'logged'}
+              onclick={() => (sourceFilter = 'logged')}
+              class="filter-chip"
+            >
+              <span>Logged</span>
+              <span class="type-num opacity-70">
+                {outEntries.filter((e) => e.source === 'logged').length}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={sourceFilter === 'hcb'}
+              onclick={() => (sourceFilter = 'hcb')}
+              class="filter-chip"
+            >
+              <span>Bank only</span>
+              <span class="type-num opacity-70">
+                {outEntries.filter((e) => e.source === 'hcb').length}
+              </span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      <div>
-        <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Date</p>
-        <DateRangeFilter
-          bind:preset={datePreset}
-          bind:customStart
-          bind:customEnd
-          matchCount={rows.length}
-          ariaLabel="Filter expenses by date"
-        />
-      </div>
-    </FilterPopover>
-  </div>
+        <div>
+          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Date</p>
+          <DateRangeFilter
+            bind:preset={datePreset}
+            bind:customStart
+            bind:customEnd
+            matchCount={rows.length}
+            ariaLabel="Filter expenses by date"
+          />
+        </div>
+      </FilterPopover>
+    {/snippet}
+  </FilterBar>
 
-  <!-- Narrow screens: a seven-column table forced horizontal scrolling with no
-       affordance saying the remaining columns existed, so it becomes a card
-       list — the same treatment the grants tab already uses. -->
-  <div class="space-y-3 md:hidden">
-    {#each rows as row (row.id)}
-      {@const exp =
-        row.source === 'logged'
-          ? cacao.expenses.find((e) => e._id === row.expense?._id)
-          : undefined}
+  <DataGrid
+    {columns}
+    rows={sortedRows}
+    rowKey={(r) => r.id}
+    gridTemplate="104px minmax(0, 2fr) 128px minmax(0, 0.95fr) 170px auto"
+    bind:sortBy
+    bind:sortDir
+    interactive={(r) => r.source === 'logged' && !isViewer && Boolean(findExpense(r))}
+    onrowclick={(r) => {
+      const exp = findExpense(r);
+      if (r.source === 'logged' && !isViewer && exp) selectedExpenseForEdit = exp;
+    }}
+    ariaLabel="Expense requests and bank charges"
+  >
+    {#snippet row(entry)}
+      {@const exp = findExpense(entry)}
       {@const meta = exp ? statusMeta(exp) : null}
       {@const pay = exp ? paymentMeta(exp.paymentMethod) : null}
       {@const trackingUrl = exp ? getTrackingUrl(exp.carrier, exp.trackingNumber) : null}
-      {@const displayAmount = exp ? (exp.finalPaidAmount ?? exp.amount) : row.amount}
+      {@const displayAmount = displayAmountFor(entry)}
       {@const hasDiscount = exp ? exp.finalPaidAmount != null && exp.finalPaidAmount < exp.amount : false}
-      {@const interactive = row.source === 'logged' && !isViewer && exp !== undefined}
-      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events, a11y_no_noninteractive_tabindex -->
-      <div
-        class={`card-elevated p-4 ${interactive ? 'card-interactive' : ''}`}
-        animate:flip={listItem.flip}
-        in:fly={listItem.in}
-        out:scale={listItem.out}
-        role={interactive ? 'button' : undefined}
-        tabindex={interactive ? 0 : undefined}
-        onclick={() => {
-          if (interactive && exp) selectedExpenseForEdit = exp;
-        }}
-        onkeydown={(e) => {
-          if (interactive && exp && (e.key === 'Enter' || e.key === ' ')) selectedExpenseForEdit = exp;
-        }}
-      >
-        <div class="mb-1 flex items-start justify-between gap-2">
-          <span class="type-label-sm truncate" style="color: var(--color-on-surface-variant)">
-            {#if exp}
-              {exp.vendor}{exp.orderNumber ? ` · ${exp.orderNumber}` : ''}
-            {:else}
-              Hack Club Bank
+      {@const categoryLabel =
+        EXPENSE_CATEGORY_META[entry.category as keyof typeof EXPENSE_CATEGORY_META]?.label ??
+        entry.category}
+
+      <div class="flex items-center justify-between gap-2 md:block">
+        <span class="type-body-sm type-num whitespace-nowrap" style="color: var(--color-on-surface-variant)">
+          {formatDay(entry.date)}
+        </span>
+        <span
+          class="type-body-sm truncate md:hidden"
+          style="color: var(--color-on-surface-subtle)"
+        >
+          {categoryLabel}
+        </span>
+      </div>
+
+      <div class="min-w-0">
+        <p class="type-title truncate">{entry.title}</p>
+        <p
+          class="type-body-sm mt-0.5 flex items-center gap-1.5 truncate"
+          style="color: var(--color-on-surface-variant)"
+        >
+          {#if exp}
+            {#if pay}
+              <span class="flex shrink-0" title={`Paid by ${pay.label}`}>
+                <pay.icon size={13} aria-hidden="true" />
+              </span>
             {/if}
-          </span>
-          {#if row.source === 'hcb'}
-            <span class="chip chip-sm shrink-0" title="On the bank feed, never logged here">
-              <Landmark size={11} />
-              Bank only
+            <span class="truncate">
+              {exp.vendor}{exp.orderNumber ? ` · ${exp.orderNumber}` : ''}{exp.purchaserName
+                ? ` · ${exp.purchaserName.split(' ')[0]}`
+                : ''}
             </span>
+          {:else}
+            <span class="flex shrink-0" title="Bank charge">
+              <Landmark size={13} aria-hidden="true" />
+            </span>
+            <span class="truncate">Hack Club Bank</span>
+          {/if}
+        </p>
+      </div>
+
+      <div class="md:text-right">
+        <span class="type-title type-num">${displayAmount.toFixed(2)}</span>
+        {#if hasDiscount && exp}
+          <span class="type-body-sm type-num ml-1.5 line-through opacity-60">
+            ${exp.amount.toFixed(2)}
+          </span>
+          <span class="type-label-sm type-num block" style="color: var(--color-success)">
+            Saved ${(exp.amount - displayAmount).toFixed(2)}
+          </span>
+        {/if}
+      </div>
+
+      <span class="hidden truncate md:block type-body-sm" style="color: var(--color-on-surface-variant)">
+        {categoryLabel}
+      </span>
+
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-1.5">
+          {#if entry.source === 'hcb'}
+            <StatusPill tone="neutral" size="sm" icon={Landmark} title="On the bank feed, never logged here">
+              Bank only
+            </StatusPill>
           {:else if meta}
-            <span class="chip chip-sm shrink-0">{meta.label}</span>
+            <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
+              {meta.label}
+            </StatusPill>
+            {#if entry.hcbTransactionId}
+              <StatusPill
+                tone="success"
+                size="sm"
+                title="Logged here and confirmed against the bank"
+              >
+                Cleared
+              </StatusPill>
+            {/if}
           {/if}
         </div>
 
-        <h3 class="type-title mb-1 line-clamp-2">{row.title}</h3>
-
-        <p class={`type-title-lg type-num ${hasDiscount ? 'mb-0.5' : 'mb-3'}`}>
-          ${displayAmount.toFixed(2)}
-        </p>
-        {#if hasDiscount && exp}
-          <p class="type-label-sm mb-3">
-            <span class="type-num line-through opacity-60">${exp.amount.toFixed(2)}</span>
-            <span class="type-num ml-1.5" style="color: var(--color-success)">
-              Saved ${(exp.amount - displayAmount).toFixed(2)}
-            </span>
-          </p>
-        {/if}
-
-        <dl class="type-label-sm grid grid-cols-2 gap-x-4 gap-y-1.5">
-          <div class="col-span-2 flex items-center justify-between gap-2">
-            <dt style="color: var(--color-on-surface-variant)">Date</dt>
-            <dd class="type-num">{formatDay(row.date)}</dd>
-          </div>
-
-          <div class="col-span-2 flex items-center justify-between gap-2">
-            <dt style="color: var(--color-on-surface-variant)">Payment</dt>
-            <dd class="flex min-w-0 items-center gap-1.5">
-              {#if row.source === 'hcb'}
-                <span class="chip chip-sm">
-                  <Landmark size={13} />
-                  Bank charge
-                </span>
-              {:else if pay}
-                <span class="chip chip-sm">
-                  <pay.icon size={13} />
-                  {pay.label}
-                </span>
-                {#if exp?.purchaserName}
-                  <span class="truncate" style="color: var(--color-on-surface-variant)">
-                    by {exp.purchaserName.split(' ')[0]}
-                  </span>
-                {/if}
-              {:else}
-                <span style="color: var(--color-on-surface-variant)">—</span>
-              {/if}
-              {#if row.hcbTransactionId}
-                <span
-                  class="chip chip-sm chip-success"
-                  title="Logged here and confirmed against the bank"
-                >
-                  Cleared
-                </span>
-              {/if}
-            </dd>
-          </div>
-
-          <div class="flex justify-between gap-2">
-            <dt style="color: var(--color-on-surface-variant)">Category</dt>
-            <dd class="truncate">
-              {EXPENSE_CATEGORY_META[row.category as keyof typeof EXPENSE_CATEGORY_META]?.label ??
-                row.category}
-            </dd>
-          </div>
-
-          {#if exp?.status === 'purchased'}
-            <div class="col-span-2 flex items-center justify-between gap-2">
-              <dt style="color: var(--color-on-surface-variant)">Delivery</dt>
-              <dd class="flex items-center gap-1.5">
-                {#if exp.deliveryStatus === 'delivered'}
-                  <span class="inline-flex items-center gap-1" style="color: var(--color-success)">
-                    <PackageCheck size={13} /> In shop
-                  </span>
-                {:else if exp.deliveryStatus === 'shipped'}
-                  <span class="inline-flex items-center gap-1">
-                    <Truck size={13} /> In transit
-                  </span>
-                {:else}
-                  <span style="color: var(--color-on-surface-variant)">Processing</span>
-                {/if}
-
-                {#if trackingUrl}
-                  <a
-                    href={trackingUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onclick={(e) => e.stopPropagation()}
-                    class="underline"
-                    style="color: var(--color-primary)"
-                    title={`Track via ${exp.carrier || 'carrier'}`}
-                  >
-                    Track
-                  </a>
-                {/if}
-              </dd>
-            </div>
-          {/if}
-        </dl>
-
-        {#if exp}
-          <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-          <div
-            class="mt-3 flex flex-wrap items-center justify-end gap-1"
-            onclick={(e) => e.stopPropagation()}
-          >
-            {#if exp.status === 'pending_approval' && cacao.currentUser.role === 'admin'}
-              <button
-                type="button"
-                class="btn btn-filled btn-sm"
-                onclick={() => cacao.approveExpense(exp._id)}
-              >
-                Approve
-              </button>
+        {#if exp?.status === 'purchased'}
+          <div class="type-label-sm flex flex-wrap items-center gap-1.5">
+            {#if exp.deliveryStatus === 'delivered'}
+              <span class="inline-flex items-center gap-1" style="color: var(--color-success)">
+                <PackageCheck size={13} aria-hidden="true" /> In shop
+              </span>
+            {:else if exp.deliveryStatus === 'shipped'}
+              <span class="inline-flex items-center gap-1" style="color: var(--color-on-surface-variant)">
+                <Truck size={13} aria-hidden="true" /> In transit
+              </span>
+            {:else}
+              <span style="color: var(--color-on-surface-subtle)">Processing</span>
             {/if}
 
-            {#if exp.status === 'approved'}
-              {#if exp.paymentMethod === 'personal_reimbursement' && cacao.currentUser.role === 'admin'}
-                <button
-                  type="button"
-                  class="btn btn-tonal btn-sm"
-                  onclick={() => cacao.reimburseExpense(exp._id)}
-                  title="Mark student/mentor as reimbursed and paid back"
-                >
-                  <HandCoins size={16} />
-                  <span>Pay back</span>
-                </button>
-              {:else if exp.paymentMethod !== 'personal_reimbursement'}
-                <button
-                  type="button"
-                  class="btn btn-tonal btn-sm"
-                  onclick={() => (selectedExpenseForPurchase = exp)}
-                >
-                  <ShoppingCart size={16} />
-                  <span>Mark bought</span>
-                </button>
-              {/if}
-            {/if}
-
-            {#if exp.status === 'purchased' && exp.deliveryStatus !== 'delivered'}
-              <button
-                type="button"
-                class="btn btn-outlined btn-sm"
-                onclick={() => cacao.markExpenseDelivered(exp._id)}
-                title="Mark as received in the pit/shop"
-              >
-                <PackageCheck size={16} />
-                <span>Arrived</span>
-              </button>
-            {/if}
-
-            {#if exp.receiptUrl}
+            {#if trackingUrl}
               <a
-                href={exp.receiptUrl}
+                href={trackingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                class="btn btn-text btn-sm"
+                class="underline"
+                style="color: var(--color-primary)"
+                title={`Track via ${exp.carrier || 'carrier'}`}
               >
-                <Receipt size={16} />
-                <span>Receipt</span>
+                Track
               </a>
             {/if}
-
-            {#if exp.itemLink}
-              <a
-                href={exp.itemLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                class="btn btn-text btn-sm"
-              >
-                <ExternalLink size={16} />
-                <span>Product</span>
-              </a>
-            {/if}
-          </div>
-        {:else if !isViewer}
-          <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-          <div
-            class="mt-3 flex items-center justify-end gap-1"
-            onclick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              class={`btn btn-sm ${row.category === 'uncategorized' ? 'btn-filled' : 'btn-outlined'}`}
-              onclick={() => (entryToCategorize = row)}
-              title="File this bank charge under a category"
-            >
-              <Tag size={14} />
-              <span>{row.category === 'uncategorized' ? 'Categorize' : 'Change category'}</span>
-            </button>
           </div>
         {/if}
       </div>
-    {/each}
 
-    {#if rows.length === 0}
-      <p class="type-body py-12 text-center" style="color: var(--color-on-surface-variant)">
-        No expense requests match this filter.
-      </p>
-    {/if}
-  </div>
-
-  <div class="card-elevated hidden overflow-hidden md:block">
-    <div class="overflow-x-auto">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>Item & supplier</th>
-            <th>Paid / estimate</th>
-            <th>Category</th>
-            <th>Status</th>
-            <th class="text-right">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each rows as row (row.id)}
-            {@const exp =
-              row.source === 'logged'
-                ? cacao.expenses.find((e) => e._id === row.expense?._id)
-                : undefined}
-            {@const meta = exp ? statusMeta(exp) : null}
-            {@const pay = exp ? paymentMeta(exp.paymentMethod) : null}
-            {@const trackingUrl = exp ? getTrackingUrl(exp.carrier, exp.trackingNumber) : null}
-            {@const displayAmount = exp ? (exp.finalPaidAmount ?? exp.amount) : row.amount}
-            {@const hasDiscount = exp ? exp.finalPaidAmount != null && exp.finalPaidAmount < exp.amount : false}
-
-            <tr
-              class={row.source === 'hcb' || isViewer ? '' : 'row-interactive'}
-              animate:flip={listRow.flip}
-              in:fade={listRow.in}
-              out:fade={listRow.out}
-              onclick={() => {
-                if (row.source === 'logged' && !isViewer && exp) selectedExpenseForEdit = exp;
-              }}
+      <div class="flex flex-wrap items-center justify-end gap-1">
+        {#if exp}
+          {#if exp.status === 'pending_approval' && cacao.currentUser.role === 'admin'}
+            <button
+              type="button"
+              class="btn btn-filled btn-sm"
+              onclick={() => cacao.approveExpense(exp._id)}
             >
-              <td class="type-num whitespace-nowrap" style="color: var(--color-on-surface-variant)">
-                {formatDay(row.date)}
-              </td>
-
-              <!-- Supplier, order number and how it was paid all describe the
-                   same purchase, so they share the item cell as a subtitle
-                   rather than each claiming a column. Eight columns forced
-                   horizontal scrolling with no sign the rest were there. -->
-              <td class="max-w-sm">
-                <p class="type-label truncate">{row.title}</p>
-                <p class="type-label-sm mt-0.5 flex items-center gap-1.5 truncate" style="color: var(--color-on-surface-variant)">
-                  {#if exp}
-                    {#if pay}
-                      <span class="flex shrink-0" title={`Paid by ${pay.label}`}>
-                        <pay.icon size={13} />
-                      </span>
-                    {/if}
-                    <span class="truncate">
-                      {exp.vendor}{exp.orderNumber ? ` · ${exp.orderNumber}` : ''}{exp.purchaserName
-                        ? ` · ${exp.purchaserName.split(' ')[0]}`
-                        : ''}
-                    </span>
-                  {:else}
-                    <span class="flex shrink-0" title="Bank charge">
-                      <Landmark size={13} />
-                    </span>
-                    <span class="truncate">Hack Club Bank</span>
-                  {/if}
-                </p>
-              </td>
-
-              <td>
-                <span class="type-label type-num">${displayAmount.toFixed(2)}</span>
-                {#if hasDiscount && exp}
-                  <span class="type-label-sm type-num ml-1.5 line-through opacity-60">
-                    ${exp.amount.toFixed(2)}
-                  </span>
-                  <span
-                    class="type-label-sm type-num block"
-                    style="color: var(--color-success)"
-                  >
-                    Saved ${(exp.amount - displayAmount).toFixed(2)}
-                  </span>
-                {/if}
-              </td>
-
-              <td style="color: var(--color-on-surface-variant)">
-                {EXPENSE_CATEGORY_META[row.category as keyof typeof EXPENSE_CATEGORY_META]?.label ??
-                  row.category}
-              </td>
-
-              <td>
-                {#if row.source === 'hcb'}
-                  <span class="chip chip-sm" title="On the bank feed, never logged here">
-                    <Landmark size={11} />
-                    Bank only
-                  </span>
-                {:else if meta}
-                  <span class="chip chip-sm">{meta.label}</span>
-                  {#if row.hcbTransactionId}
-                    <span
-                      class="chip chip-sm chip-success ml-1"
-                      title="Logged here and confirmed against the bank"
-                    >
-                      Cleared
-                    </span>
-                  {/if}
-
-                  {#if exp?.status === 'purchased'}
-                    <span class="type-label-sm mt-1 flex items-center gap-1.5">
-                      {#if exp.deliveryStatus === 'delivered'}
-                        <span
-                          class="inline-flex items-center gap-1"
-                          style="color: var(--color-success)"
-                        >
-                          <PackageCheck size={13} /> In shop
-                        </span>
-                      {:else if exp.deliveryStatus === 'shipped'}
-                        <span class="inline-flex items-center gap-1">
-                          <Truck size={13} /> In transit
-                        </span>
-                      {:else}
-                        <span style="color: var(--color-on-surface-variant)">Processing</span>
-                      {/if}
-
-                      {#if trackingUrl}
-                        <a
-                          href={trackingUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onclick={(e) => e.stopPropagation()}
-                          class="underline"
-                          style="color: var(--color-primary)"
-                          title={`Track via ${exp.carrier || 'carrier'}`}
-                        >
-                          Track
-                        </a>
-                      {/if}
-                    </span>
-                  {/if}
-                {/if}
-              </td>
-
-              <td>
-                {#if exp}
-                  <!-- svelte-ignore a11y_click_events_have_key_events -->
-                  <!-- svelte-ignore a11y_no_static_element_interactions -->
-                  <div
-                    class="flex items-center justify-end gap-1"
-                    onclick={(e) => e.stopPropagation()}
-                  >
-                    {#if exp.status === 'pending_approval' && cacao.currentUser.role === 'admin'}
-                      <button
-                        type="button"
-                        class="btn btn-filled btn-sm"
-                        onclick={() => cacao.approveExpense(exp._id)}
-                      >
-                        Approve
-                      </button>
-                    {/if}
-
-                    {#if exp.status === 'approved'}
-                      {#if exp.paymentMethod === 'personal_reimbursement' && cacao.currentUser.role === 'admin'}
-                        <button
-                          type="button"
-                          class="btn btn-tonal btn-sm"
-                          onclick={() => cacao.reimburseExpense(exp._id)}
-                          title="Mark student/mentor as reimbursed and paid back"
-                        >
-                          <HandCoins size={16} />
-                          <span>Pay back</span>
-                        </button>
-                      {:else if exp.paymentMethod !== 'personal_reimbursement'}
-                        <button
-                          type="button"
-                          class="btn btn-tonal btn-sm"
-                          onclick={() => (selectedExpenseForPurchase = exp)}
-                        >
-                          <ShoppingCart size={16} />
-                          <span>Mark bought</span>
-                        </button>
-                      {/if}
-                    {/if}
-
-                    {#if exp.status === 'purchased' && exp.deliveryStatus !== 'delivered'}
-                      <button
-                        type="button"
-                        class="btn btn-outlined btn-sm"
-                        onclick={() => cacao.markExpenseDelivered(exp._id)}
-                        title="Mark as received in the pit/shop"
-                      >
-                        <PackageCheck size={16} />
-                        <span>Arrived</span>
-                      </button>
-                    {/if}
-
-                    {#if exp.receiptUrl}
-                      <a
-                        href={exp.receiptUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="icon-btn icon-btn-sm"
-                        title="View receipt"
-                      >
-                        <Receipt size={16} />
-                      </a>
-                    {/if}
-
-                    {#if exp.itemLink}
-                      <a
-                        href={exp.itemLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="icon-btn icon-btn-sm"
-                        title="Product page"
-                      >
-                        <ExternalLink size={16} />
-                      </a>
-                    {/if}
-                  </div>
-                {:else if !isViewer}
-                  <!-- svelte-ignore a11y_click_events_have_key_events -->
-                  <!-- svelte-ignore a11y_no_static_element_interactions -->
-                  <div
-                    class="flex items-center justify-end gap-1"
-                    onclick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      class={`btn btn-sm ${row.category === 'uncategorized' ? 'btn-filled' : 'btn-text'}`}
-                      onclick={() => (entryToCategorize = row)}
-                      title="File this bank charge under a category"
-                    >
-                      <Tag size={14} />
-                      <span>{row.category === 'uncategorized' ? 'Categorize' : 'Change'}</span>
-                    </button>
-                  </div>
-                {:else}
-                  <span style="color: var(--color-on-surface-variant)">—</span>
-                {/if}
-              </td>
-            </tr>
-          {/each}
-
-          {#if rows.length === 0}
-            <tr>
-              <td colspan="6" class="py-12 text-center" style="color: var(--color-on-surface-variant)">
-                No expense requests match this filter.
-              </td>
-            </tr>
+              Approve
+            </button>
           {/if}
-        </tbody>
-      </table>
-    </div>
-  </div>
+
+          {#if exp.status === 'approved'}
+            {#if exp.paymentMethod === 'personal_reimbursement' && cacao.currentUser.role === 'admin'}
+              <button
+                type="button"
+                class="btn btn-tonal btn-sm"
+                onclick={() => cacao.reimburseExpense(exp._id)}
+                title="Mark student/mentor as reimbursed and paid back"
+              >
+                <HandCoins size={15} />
+                <span>Pay back</span>
+              </button>
+            {:else if exp.paymentMethod !== 'personal_reimbursement'}
+              <button
+                type="button"
+                class="btn btn-tonal btn-sm"
+                onclick={() => (selectedExpenseForPurchase = exp)}
+              >
+                <ShoppingCart size={15} />
+                <span>Mark bought</span>
+              </button>
+            {/if}
+          {/if}
+
+          {#if exp.status === 'purchased' && exp.deliveryStatus !== 'delivered'}
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              onclick={() => cacao.markExpenseDelivered(exp._id)}
+              title="Mark as received in the pit/shop"
+            >
+              <PackageCheck size={15} />
+              <span>Arrived</span>
+            </button>
+          {/if}
+
+          {#if exp.receiptUrl}
+            <a
+              href={exp.receiptUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="icon-btn icon-btn-sm"
+              aria-label={`View receipt for ${exp.title}`}
+              title="View receipt"
+            >
+              <Receipt size={16} />
+            </a>
+          {/if}
+
+          {#if exp.itemLink}
+            <a
+              href={exp.itemLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="icon-btn icon-btn-sm"
+              aria-label={`Open product page for ${exp.title}`}
+              title="Product page"
+            >
+              <ExternalLink size={16} />
+            </a>
+          {/if}
+        {:else if !isViewer}
+          <button
+            type="button"
+            class={`btn btn-sm ${entry.category === 'uncategorized' ? 'btn-filled' : 'btn-tonal'}`}
+            onclick={() => (entryToCategorize = entry)}
+            title="File this bank charge under a category"
+          >
+            <Tag size={14} />
+            <span>{entry.category === 'uncategorized' ? 'Categorize' : 'Change'}</span>
+          </button>
+        {:else}
+          <span class="type-body-sm" style="color: var(--color-on-surface-subtle)">—</span>
+        {/if}
+      </div>
+    {/snippet}
+
+    {#snippet empty()}
+      <EmptyState
+        icon={Receipt}
+        title="No expense requests match this filter"
+        description="Try adjusting your filters or submit a new purchase request."
+      />
+    {/snippet}
+
+    {#snippet footerAction()}
+      {#if !isViewer}
+        <button
+          type="button"
+          class="btn btn-surface w-full"
+          onclick={() => (isAddExpenseModalOpen = true)}
+        >
+          <Plus size={18} />
+          <span>New request</span>
+        </button>
+      {/if}
+    {/snippet}
+  </DataGrid>
 </div>
 
 {#if selectedExpenseForEdit}

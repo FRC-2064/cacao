@@ -1,5 +1,7 @@
 <script lang="ts">
   import { layoutSankey, type SankeyCategory } from '$lib/finance/sankey';
+  import { Card, EmptyState } from '@frc2064/ui';
+  import { ArrowLeftRight } from 'lucide-svelte';
 
   interface Props {
     incoming: SankeyCategory[];
@@ -35,14 +37,15 @@
 </script>
 
 {#if isEmpty}
-  <div class="card-elevated p-10 text-center" style="color: var(--color-on-surface-variant)">
-    <p class="type-title-sm">No money recorded for {seasonLabel}</p>
-    <p class="type-body-sm mt-1">Log a deposit or an expense and the flow will appear here.</p>
-  </div>
+  <EmptyState
+    icon={ArrowLeftRight}
+    title={`No money recorded for ${seasonLabel}`}
+    description="Log a deposit or an expense and the flow will appear here."
+  />
 {:else}
   <!-- Below sm the diagram is unreadable, so the breakdown below the chart
        serves as both the mobile view and the accessible text equivalent. -->
-  <div class="card-elevated hidden p-4 sm:block">
+  <Card padding="md" class="hidden sm:block">
     <svg
       viewBox={`0 0 ${WIDTH} ${layout.contentHeight}`}
       class="h-auto w-full"
@@ -58,7 +61,7 @@
 
       <g transform={`translate(${PAD_X}, 0)`} aria-hidden="true">
         {#each layout.links as link (link.id)}
-          <path d={link.path} fill="none" stroke={link.color} stroke-width={link.width} opacity="0.35" />
+          <path d={link.path} fill="none" stroke={link.color} stroke-width={link.width} opacity="0.38" />
         {/each}
 
         {#each layout.nodes as node (node.id)}
@@ -68,7 +71,7 @@
             width={node.width}
             height={node.height}
             fill={node.color}
-            rx="2"
+            rx="3"
             stroke-dasharray={node.synthetic ? '3 2' : undefined}
             stroke={node.synthetic ? 'var(--color-on-surface-variant)' : undefined}
             stroke-width={node.synthetic ? 1 : undefined}
@@ -76,7 +79,7 @@
         {/each}
       </g>
 
-      <g aria-hidden="true" style="font-size: 12px">
+      <g aria-hidden="true" style="font-size: 12px; font-family: var(--font-sans)">
         {#each layout.nodes.filter((n) => n.column === 'in') as node (node.id)}
           {#if Math.abs(node.labelY - node.centerY) > 0.5}
             <line
@@ -95,7 +98,7 @@
             dominant-baseline="middle"
             fill="var(--color-on-surface)"
           >
-            <tspan font-weight="600" font-style={node.synthetic ? 'italic' : undefined}>{node.label}</tspan>
+            <tspan font-weight="500" font-style={node.synthetic ? 'italic' : undefined}>{node.label}</tspan>
             <tspan x={PAD_X - 10} dy={SECOND_LINE_DY} fill="var(--color-on-surface-variant)">
               {money(node.value)} ({pct(node.value)})
             </tspan>
@@ -114,7 +117,7 @@
             />
           {/if}
           <text x={WIDTH - PAD_X + 10} y={node.labelY} dominant-baseline="middle" fill="var(--color-on-surface)">
-            <tspan font-weight="600" font-style={node.synthetic ? 'italic' : undefined}>{node.label}</tspan>
+            <tspan font-weight="500" font-style={node.synthetic ? 'italic' : undefined}>{node.label}</tspan>
             <tspan x={WIDTH - PAD_X + 10} dy={SECOND_LINE_DY} fill="var(--color-on-surface-variant)">
               {money(node.value)} ({pct(node.value)})
             </tspan>
@@ -122,5 +125,5 @@
         {/each}
       </g>
     </svg>
-  </div>
+  </Card>
 {/if}

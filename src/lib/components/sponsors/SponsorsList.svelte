@@ -1,11 +1,10 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import type { Sponsor, SponsorTier, Tone } from '$lib/types';
-  import { TONE_CHIP } from '$lib/types';
+  import { toneToStatusTone, type Sponsor, type SponsorTier, type Tone } from '$lib/types';
   import SponsorModal from './SponsorModal.svelte';
   import LogOutreachModal from './LogOutreachModal.svelte';
-  import { PageHeader } from '@frc2064/ui';
-  import { Plus, Send, Mail, AlertCircle, Clock } from 'lucide-svelte';
+  import { PageHeader, Banner, Card, StatusPill, EmptyState } from '@frc2064/ui';
+  import { Plus, Send, Mail, Clock, Handshake } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { listItem } from '@frc2064/ui/motion';
@@ -22,19 +21,11 @@
     });
   });
 
-  const tierOrder: SponsorTier[] = [
-    'platinum',
-    'gold',
-    'silver',
-    'bronze',
-    'panther_partner',
-    'in_kind'
-  ];
-
   /** Top tiers get the primary role; the rest stay neutral so the board reads calmly. */
   function tierTone(tier: SponsorTier): Tone {
     if (tier === 'platinum' || tier === 'gold') return 'primary';
-    if (tier === 'panther_partner') return 'secondary';
+    if (tier === 'panther_partner') return 'violet';
+    if (tier === 'in_kind') return 'teal';
     return 'neutral';
   }
 
@@ -42,7 +33,7 @@
   function yearTone(status?: string): Tone {
     if (status === 'received') return 'success';
     if (status === 'pledged') return 'primary';
-    if (status === 'contacted' || status === 'report_sent') return 'secondary';
+    if (status === 'contacted' || status === 'report_sent') return 'info';
     if (status === 'declined') return 'error';
     return 'neutral';
   }
@@ -70,12 +61,11 @@
     if (!sponsor.lastContactDate) return true;
     return new Date(sponsor.lastContactDate).getTime() < Date.now() - NINE_MONTHS_MS;
   }
+
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 </script>
 
-<PageHeader
-  title="Sponsors"
->
+<PageHeader title="Sponsors">
   {#snippet actions()}
     <button
       type="button"
@@ -92,130 +82,118 @@
 
 <div class="space-y-4">
   {#if cacao.metrics.staleSponsorsCount > 0}
-    <div
-      class="type-body flex items-center gap-2.5 p-4"
-      style="border-radius: var(--shape-m); background: var(--color-tertiary-container); color: var(--color-on-tertiary-container)"
-      role="status"
-    >
-      <AlertCircle size={20} class="shrink-0" />
-      <p>
-        <strong>{cacao.metrics.staleSponsorsCount}</strong>
-        {cacao.metrics.staleSponsorsCount === 1 ? 'sponsor is' : 'sponsors are'} due for an annual
-        outreach report.
-      </p>
-    </div>
+    <Banner tone="warning">
+      <strong class="type-num">{cacao.metrics.staleSponsorsCount}</strong>
+      {cacao.metrics.staleSponsorsCount === 1 ? 'sponsor is' : 'sponsors are'} due for an annual
+      outreach report.
+    </Banner>
   {/if}
 
+  {#if filteredSponsors.length === 0}
+    <EmptyState
+      icon={Handshake}
+      title="No sponsors yet"
+      description="Add corporate partners, local businesses, or foundations to track annual renewals."
+    />
+  {:else}
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {#each filteredSponsors as sponsor (sponsor._id)}
+        {@const stale = isStale(sponsor)}
+        {@const primaryContact = contactFor(sponsor.primaryContactId)}
+        <div animate:flip={listItem.flip} in:fly={listItem.in} out:scale={listItem.out}>
+          <Card tag="article" padding="md" class="flex h-full flex-col gap-3">
+            <div class="flex items-start justify-between gap-2">
+              <StatusPill tone={toneToStatusTone(tierTone(sponsor.tier))} size="sm">
+                {titleCase(sponsor.tier)}
+              </StatusPill>
 
-  <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-    {#each filteredSponsors as sponsor (sponsor._id)}
-      {@const stale = isStale(sponsor)}
-      {@const primaryContact = contactFor(sponsor.primaryContactId)}
-      <article
-        class="card-elevated flex flex-col gap-3 p-4"
-        animate:flip={listItem.flip}
-        in:fly={listItem.in}
-        out:scale={listItem.out}
-      >
-        <div class="flex items-start justify-between gap-2">
-          <span class="chip chip-sm">
-            {titleCase(sponsor.tier)}
-          </span>
+              {#if stale}
+                <StatusPill tone="warning" size="sm" icon={Clock}>
+                  Renewal due
+                </StatusPill>
+              {/if}
+            </div>
 
-          {#if stale}
-            <span class="chip chip-sm">
-              <Clock size={13} />
-              <span>Renewal due</span>
-            </span>
-          {/if}
+            <div>
+              <h2 class="type-title-lg leading-snug">{sponsor.name}</h2>
+              <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
+                {titleCase(sponsor.category)}
+              </p>
+            </div>
+
+            <Card variant="recessed" padding="sm" class="grid grid-cols-2 gap-3">
+              <div>
+                <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
+                  Lifetime
+                </span>
+                <p class="type-title type-num">${sponsor.totalDonated.toLocaleString()}</p>
+              </div>
+              <div>
+                <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
+                  This year
+                </span>
+                <p class="type-title type-num">
+                  ${(sponsor.currentYearPledge || 0).toLocaleString()}
+                </p>
+              </div>
+            </Card>
+
+            <!-- Resolved through the gated `contacts` list rather than read off
+                 the sponsor. `primaryContactId` reaches signed-in members only and
+                 the contacts themselves are gated too, so a stranger sees nothing
+                 here -- which is the point: the sponsor row is public and this
+                 adult's details are not. -->
+            {#if primaryContact}
+              <p
+                class="type-body-sm flex items-center gap-1.5"
+                style="color: var(--color-on-surface-variant)"
+              >
+                <Mail size={15} class="shrink-0" aria-hidden="true" />
+                <span class="truncate">{primaryContact.name}</span>
+              </p>
+            {/if}
+
+            <div class="flex items-center gap-1.5">
+              {#each [2024, 2025, 2026] as yr (yr)}
+                {@const record = sponsor.annualHistory.find((h) => h.year === yr)}
+                <StatusPill
+                  tone={toneToStatusTone(yearTone(record?.status))}
+                  size="sm"
+                  class="type-num flex-1 justify-center"
+                  title={`${yr}: ${record?.status ? titleCase(record.status) : 'No record'}`}
+                >
+                  {yr}
+                </StatusPill>
+              {/each}
+            </div>
+
+            <div class="mt-auto flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                class="btn btn-tonal btn-sm flex-1"
+                disabled={isViewer}
+                title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
+                onclick={() => (selectedSponsorForOutreach = sponsor)}
+              >
+                <Send size={15} />
+                <span>Log touchpoint</span>
+              </button>
+
+              <button
+                type="button"
+                class="btn btn-text btn-sm"
+                disabled={isViewer}
+                title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
+                onclick={() => (selectedSponsorForEdit = sponsor)}
+              >
+                Edit
+              </button>
+            </div>
+          </Card>
         </div>
-
-        <div>
-          <h2 class="type-title-lg leading-snug">{sponsor.name}</h2>
-          <p class="type-body" style="color: var(--color-on-surface-variant)">
-            {titleCase(sponsor.category)}
-          </p>
-        </div>
-
-        <div
-          class="grid grid-cols-2 gap-3 p-3"
-          style="border-radius: var(--shape-m); background: var(--color-surface-container)"
-        >
-          <div>
-            <span class="type-label-sm" style="color: var(--color-on-surface-variant)">Lifetime</span>
-            <p class="type-title type-num">${sponsor.totalDonated.toLocaleString()}</p>
-          </div>
-          <div>
-            <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
-              This year
-            </span>
-            <p class="type-title type-num">
-              ${(sponsor.currentYearPledge || 0).toLocaleString()}
-            </p>
-          </div>
-        </div>
-
-        <!-- Resolved through the gated `contacts` list rather than read off
-             the sponsor. `primaryContactId` reaches signed-in members only and
-             the contacts themselves are gated too, so a stranger sees nothing
-             here -- which is the point: the sponsor row is public and this
-             adult's details are not. -->
-        {#if primaryContact}
-          <p
-            class="type-body flex items-center gap-1.5"
-            style="color: var(--color-on-surface-variant)"
-          >
-            <Mail size={16} class="shrink-0" />
-            <span class="truncate">{primaryContact.name}</span>
-          </p>
-        {/if}
-
-        <div class="flex items-center gap-1.5">
-          {#each [2024, 2025, 2026] as yr}
-            {@const record = sponsor.annualHistory.find((h) => h.year === yr)}
-            <span
-              class="chip chip-sm type-num flex-1 justify-center"
-              title={`${yr}: ${record?.status ? titleCase(record.status) : 'No record'}`}
-            >
-              {yr}
-            </span>
-          {/each}
-        </div>
-
-        <div class="mt-auto flex items-center gap-2 pt-1">
-          <button
-            type="button"
-            class="btn btn-tonal btn-sm flex-1"
-            disabled={isViewer}
-            title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
-            onclick={() => (selectedSponsorForOutreach = sponsor)}
-          >
-            <Send size={16} />
-            <span>Log touchpoint</span>
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-text btn-sm"
-            disabled={isViewer}
-            title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
-            onclick={() => (selectedSponsorForEdit = sponsor)}
-          >
-            Edit
-          </button>
-        </div>
-      </article>
-    {/each}
-
-    {#if filteredSponsors.length === 0}
-      <p
-        class="type-body col-span-full py-12 text-center"
-        style="color: var(--color-on-surface-variant)"
-      >
-        No sponsors match this filter.
-      </p>
-    {/if}
-  </div>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 {#if selectedSponsorForEdit || isAddModalOpen}

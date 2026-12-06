@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Expense, ExpenseCategory, ExpenseStatus, PaymentMethod, CarrierType, DeliveryStatus } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select } from '@frc2064/ui';
+  import { M3Modal, M3Input, M3Select, M3Textarea, Card } from '@frc2064/ui';
   import { Plus, Receipt, Trash2, ShoppingCart } from 'lucide-svelte';
   import DonorNameInput from '$lib/components/donors/DonorNameInput.svelte';
   import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
@@ -273,10 +273,10 @@
     </div>
 
     <!-- Order, Payment & Fulfillment Section -->
-    <div class="panel space-y-3">
+    <Card variant="recessed" padding="md" class="space-y-3">
       <div class="flex items-center justify-between">
         <span class="field-label block">
-          Payment Method & Order Fulfillment (How We Bought It)
+          Payment method &amp; order fulfillment
         </span>
         {#if finalPaidAmount && finalPaidAmount < amount}
           <span class="type-label-sm type-num" style="color: var(--color-success)">
@@ -337,10 +337,10 @@
         <M3Input label="Tracking Number" placeholder="1Z999999..." bind:value={trackingNumber} />
         <M3Input label="Expected Delivery Date" type="date" bind:value={expectedDeliveryDate} />
       </div>
-    </div>
+    </Card>
 
     <!-- External Links -->
-    <div class="grid sm:grid-cols-2 gap-3 panel">
+    <Card variant="recessed" padding="md" class="grid sm:grid-cols-2 gap-3">
       <M3Input
         label="Product / Cart Link"
         type="url"
@@ -353,19 +353,16 @@
         placeholder="https://drive.google.com/..."
         bind:value={receiptUrl}
       />
-    </div>
+    </Card>
 
     <!-- Notes -->
-    <div class="field">
-      <label for="exp_notes_text" class="field-label">Notes & justification</label>
-      <textarea
-        id="exp_notes_text"
-        bind:value={notes}
-        rows={2}
-        placeholder="Why is this purchase required? (e.g. Critical for practice robot intake testing)..."
-        class="textarea-input"
-      ></textarea>
-    </div>
+    <M3Textarea
+      id="exp_notes_text"
+      label="Notes & justification"
+      bind:value={notes}
+      rows={2}
+      placeholder="Why is this purchase required? (e.g. Critical for practice robot intake testing)..."
+    />
 
     {#if formError}
       <p class="field-error" role="alert">{formError}</p>

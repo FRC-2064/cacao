@@ -1,11 +1,15 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { GRANT_STATUS_META, TONE_CHIP, type Grant } from '$lib/types';
-  import { PageHeader } from '@frc2064/ui';
-  import { Download, ExternalLink, FileText, ChevronUp, ChevronDown, Plus } from 'lucide-svelte';
-  import { fade, fly, scale } from 'svelte/transition';
-  import { flip } from 'svelte/animate';
-  import { listItem, listRow } from '@frc2064/ui/motion';
+  import { GRANT_STATUS_META, toneToStatusTone, type Grant } from '$lib/types';
+  import {
+    PageHeader,
+    DataGrid,
+    StatusPill,
+    Avatar,
+    EmptyState,
+    type DataGridColumn
+  } from '@frc2064/ui';
+  import { Download, ExternalLink, FileText, Plus, Award } from 'lucide-svelte';
 
   interface Props {
     onselectgrant: (grant: Grant) => void;
@@ -14,16 +18,18 @@
 
   let { onselectgrant, onaddgrant }: Props = $props();
 
-  let sortField = $state<keyof Grant>('amount');
-  let sortAsc = $state(false);
+  let sortBy = $state<string | undefined>('amount');
+  let sortDir = $state<'asc' | 'desc'>('desc');
 
-  const columns: { field: keyof Grant; label: string; align?: string }[] = [
-    { field: 'title', label: 'Name' },
-    { field: 'funder', label: 'Funder' },
-    { field: 'amount', label: 'Amount' },
-    { field: 'status', label: 'Status' },
-    { field: 'deadline', label: 'Deadline' },
-    { field: 'assigneeName', label: 'Assignee' }
+  const columns: DataGridColumn[] = [
+    { key: 'title', label: 'Name', sortable: true },
+    { key: 'funder', label: 'Funder', sortable: true },
+    { key: 'amount', label: 'Amount', align: 'right', sortable: true },
+    { key: 'status', label: 'Status', sortable: true },
+    { key: 'deadline', label: 'Deadline', sortable: true },
+    { key: 'assigneeName', label: 'Assignee', sortable: true },
+    { key: 'reqs', label: 'Reqs', align: 'center' },
+    { key: 'links', label: 'Links', align: 'right' }
   ];
 
   const sortedGrants = $derived.by(() => {
@@ -35,28 +41,22 @@
       list = list.filter((g) => g.assigneeId === cacao.selectedAssignee);
     }
 
+    const field = (sortBy ?? 'amount') as keyof Grant;
+    const asc = sortDir === 'asc';
+
     list.sort((a, b) => {
-      const aVal = a[sortField] ?? '';
-      const bVal = b[sortField] ?? '';
+      const aVal = a[field] ?? '';
+      const bVal = b[field] ?? '';
       if (typeof aVal === 'number' && typeof bVal === 'number') {
-        return sortAsc ? aVal - bVal : bVal - aVal;
+        return asc ? aVal - bVal : bVal - aVal;
       }
-      return sortAsc
+      return asc
         ? String(aVal).localeCompare(String(bVal))
         : String(bVal).localeCompare(String(aVal));
     });
 
     return list;
   });
-
-  function toggleSort(field: keyof Grant) {
-    if (sortField === field) {
-      sortAsc = !sortAsc;
-    } else {
-      sortField = field;
-      sortAsc = true;
-    }
-  }
 
   function exportCSV() {
     const headers = [
@@ -97,10 +97,9 @@
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 </script>
 
-<PageHeader
-  title="Grants List">
+<PageHeader title="Grants list">
   {#snippet actions()}
-    <button type="button" class="btn btn-outlined" onclick={exportCSV}>
+    <button type="button" class="btn btn-tonal" onclick={exportCSV}>
       <Download size={18} />
       <span>Export CSV</span>
     </button>
@@ -117,223 +116,119 @@
   {/snippet}
 </PageHeader>
 
-<!-- Narrow screens: an eight-column table forced horizontal scrolling, so it
-     becomes a card list and the header row's sorting moves into a select. -->
-<div class="mb-4 flex items-center gap-2 md:hidden">
-  <select class="select-input flex-1" bind:value={sortField} aria-label="Sort grants by">
-    {#each columns as col}
-      <option value={col.field}>{col.label}</option>
-    {/each}
-  </select>
-  <button
-    type="button"
-    class="icon-btn"
-    onclick={() => (sortAsc = !sortAsc)}
-    title={sortAsc ? 'Sort descending' : 'Sort ascending'}
-  >
-    {#if sortAsc}
-      <ChevronUp size={20} />
-    {:else}
-      <ChevronDown size={20} />
-    {/if}
-  </button>
-</div>
-
-<div class="space-y-3 md:hidden">
-  {#each sortedGrants as grant (grant._id)}
+<DataGrid
+  {columns}
+  rows={sortedGrants}
+  rowKey={(g) => g._id}
+  gridTemplate="minmax(0, 1.8fr) minmax(0, 1.2fr) 105px 115px 110px minmax(0, 1fr) 64px 76px"
+  bind:sortBy
+  bind:sortDir
+  interactive={!isViewer}
+  onrowclick={(grant) => {
+    if (!isViewer) onselectgrant(grant);
+  }}
+  ariaLabel="Grants list"
+>
+  {#snippet row(grant)}
     {@const completedReqs = grant.requirements.filter((r) => r.done).length}
     {@const totalReqs = grant.requirements.length}
     {@const meta = GRANT_STATUS_META[grant.status]}
-    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events, a11y_no_noninteractive_tabindex -->
-    <div
-      class={`card-elevated p-4 ${isViewer ? '' : 'card-interactive'}`}
-      animate:flip={listItem.flip}
-      in:fly={listItem.in}
-      out:scale={listItem.out}
-      role={isViewer ? undefined : 'button'}
-      tabindex={isViewer ? undefined : 0}
-      onclick={() => {
-        if (!isViewer) onselectgrant(grant);
-      }}
-      onkeydown={(e) => {
-        if (!isViewer && (e.key === 'Enter' || e.key === ' ')) onselectgrant(grant);
-      }}
-    >
-      <div class="mb-1 flex items-start justify-between gap-2">
-        <span class="type-label-sm truncate" style="color: var(--color-on-surface-variant)">
-          {grant.funder}
+
+    <div class="min-w-0">
+      <p class="type-title truncate">{grant.title}</p>
+      <p class="type-body-sm truncate md:hidden" style="color: var(--color-on-surface-variant)">
+        {grant.funder}
+      </p>
+    </div>
+
+    <span class="hidden truncate md:block type-body-sm" style="color: var(--color-on-surface-variant)">
+      {grant.funder}
+    </span>
+
+    <span class="type-title type-num md:text-right">${grant.amount.toLocaleString()}</span>
+
+    <div>
+      <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
+        {meta.label}
+      </StatusPill>
+    </div>
+
+    <div class="flex items-center justify-between gap-2 md:block">
+      <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Deadline</span>
+      <span class="type-body-sm type-num truncate" style="color: var(--color-on-surface-variant)">
+        {#if grant.deadlineType === 'rolling'}
+          Rolling
+        {:else if grant.deadlineType === 'tbd'}
+          TBD
+        {:else}
+          {grant.deadline || '—'}
+        {/if}
+      </span>
+    </div>
+
+    <div class="flex items-center justify-between gap-2 md:justify-start">
+      <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Assignee</span>
+      {#if grant.assigneeName}
+        <span class="inline-flex min-w-0 items-center gap-2">
+          <Avatar name={grant.assigneeName} size="sm" tone="primary" />
+          <span class="type-body-sm truncate" style="color: var(--color-on-surface-variant)">
+            {grant.assigneeName}
+          </span>
         </span>
-        <span class="chip chip-sm shrink-0">{meta.label}</span>
-      </div>
-
-      <h3 class="type-title mb-1 line-clamp-2">{grant.title}</h3>
-      <p class="type-title-lg type-num mb-3">${grant.amount.toLocaleString()}</p>
-
-      <dl class="type-label-sm grid grid-cols-2 gap-x-4 gap-y-1.5">
-        <div class="flex justify-between gap-2">
-          <dt style="color: var(--color-on-surface-variant)">Deadline</dt>
-          <dd class="type-num truncate">
-            {#if grant.deadlineType === 'rolling'}
-              Rolling
-            {:else if grant.deadlineType === 'tbd'}
-              TBD
-            {:else}
-              {grant.deadline || '—'}
-            {/if}
-          </dd>
-        </div>
-        <div class="flex justify-between gap-2">
-          <dt style="color: var(--color-on-surface-variant)">Reqs</dt>
-          <dd class="type-num">{totalReqs > 0 ? `${completedReqs}/${totalReqs}` : '—'}</dd>
-        </div>
-        <div class="col-span-2 flex justify-between gap-2">
-          <dt style="color: var(--color-on-surface-variant)">Assignee</dt>
-          <dd class="truncate">{grant.assigneeName || '—'}</dd>
-        </div>
-      </dl>
-
-      {#if grant.docUrl || grant.portalUrl}
-        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-        <div
-          class="mt-3 flex items-center justify-end gap-1"
-          onclick={(e) => e.stopPropagation()}
-        >
-          {#if grant.docUrl}
-            <a
-              href={grant.docUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn btn-text btn-sm"
-            >
-              <FileText size={16} />
-              <span>Draft</span>
-            </a>
-          {/if}
-          {#if grant.portalUrl}
-            <a
-              href={grant.portalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn btn-text btn-sm"
-            >
-              <ExternalLink size={16} />
-              <span>Portal</span>
-            </a>
-          {/if}
-        </div>
+      {:else}
+        <span class="type-body-sm" style="color: var(--color-on-surface-subtle)">—</span>
       {/if}
     </div>
-  {/each}
 
-  {#if sortedGrants.length === 0}
-    <p class="type-body py-12 text-center" style="color: var(--color-on-surface-variant)">
-      No grants match the current filter.
-    </p>
-  {/if}
-</div>
+    <div class="flex items-center justify-between gap-2 md:justify-center">
+      <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Requirements</span>
+      <span class="type-body-sm type-num" style="color: var(--color-on-surface-variant)">
+        {totalReqs > 0 ? `${completedReqs}/${totalReqs}` : '—'}
+      </span>
+    </div>
 
-<div class="card-elevated hidden overflow-hidden md:block">
-  <div class="overflow-x-auto">
-    <table class="data-table">
-      <thead>
-        <tr>
-          {#each columns as col}
-            <th
-              class="sortable"
-              aria-sort={sortField === col.field ? (sortAsc ? 'ascending' : 'descending') : 'none'}
-              onclick={() => toggleSort(col.field)}
-            >
-              <span class="flex items-center gap-1">
-                {col.label}
-                {#if sortField === col.field}
-                  {#if sortAsc}
-                    <ChevronUp size={14} />
-                  {:else}
-                    <ChevronDown size={14} />
-                  {/if}
-                {/if}
-              </span>
-            </th>
-          {/each}
-          <th class="text-center">Reqs</th>
-          <th class="text-right">Links</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each sortedGrants as grant (grant._id)}
-          {@const completedReqs = grant.requirements.filter((r) => r.done).length}
-          {@const totalReqs = grant.requirements.length}
-          {@const meta = GRANT_STATUS_META[grant.status]}
-          <tr
-            class={isViewer ? '' : 'row-interactive'}
-            animate:flip={listRow.flip}
-            in:fade={listRow.in}
-            out:fade={listRow.out}
-            onclick={() => {
-              if (!isViewer) onselectgrant(grant);
-            }}
-          >
-            <td class="type-label max-w-xs truncate">{grant.title}</td>
-            <td style="color: var(--color-on-surface-variant)">{grant.funder}</td>
-            <td class="type-num type-label">${grant.amount.toLocaleString()}</td>
-            <td>
-              <span class="chip chip-sm">{meta.label}</span>
-            </td>
-            <td style="color: var(--color-on-surface-variant)">
-              {#if grant.deadlineType === 'rolling'}
-                Rolling
-              {:else if grant.deadlineType === 'tbd'}
-                TBD
-              {:else}
-                <span class="type-num">{grant.deadline || '—'}</span>
-              {/if}
-            </td>
-            <td style="color: var(--color-on-surface-variant)">{grant.assigneeName || '—'}</td>
-            <td class="type-num text-center" style="color: var(--color-on-surface-variant)">
-              {totalReqs > 0 ? `${completedReqs}/${totalReqs}` : '—'}
-            </td>
-            <td>
-              <!-- svelte-ignore a11y_click_events_have_key_events -->
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div
-                class="flex items-center justify-end gap-0.5"
-                onclick={(e) => e.stopPropagation()}
-              >
-                {#if grant.docUrl}
-                  <a
-                    href={grant.docUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="icon-btn icon-btn-sm"
-                    title="Draft doc"
-                  >
-                    <FileText size={16} />
-                  </a>
-                {/if}
-                {#if grant.portalUrl}
-                  <a
-                    href={grant.portalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="icon-btn icon-btn-sm"
-                    title="Application portal"
-                  >
-                    <ExternalLink size={16} />
-                  </a>
-                {/if}
-              </div>
-            </td>
-          </tr>
-        {/each}
+    <div class="flex items-center justify-end gap-0.5">
+      {#if grant.docUrl}
+        <a
+          href={grant.docUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="icon-btn icon-btn-sm"
+          aria-label={`Open draft doc for ${grant.title}`}
+          title="Draft doc"
+        >
+          <FileText size={16} />
+        </a>
+      {/if}
+      {#if grant.portalUrl}
+        <a
+          href={grant.portalUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="icon-btn icon-btn-sm"
+          aria-label={`Open application portal for ${grant.title}`}
+          title="Application portal"
+        >
+          <ExternalLink size={16} />
+        </a>
+      {/if}
+    </div>
+  {/snippet}
 
-        {#if sortedGrants.length === 0}
-          <tr>
-            <td colspan="8" class="py-12 text-center" style="color: var(--color-on-surface-variant)">
-              No grants match the current filter.
-            </td>
-          </tr>
-        {/if}
-      </tbody>
-    </table>
-  </div>
-</div>
+  {#snippet empty()}
+    <EmptyState
+      icon={Award}
+      title="No grants match the current filter"
+      description="Add a new grant opportunity or clear the assignee filter."
+    />
+  {/snippet}
+
+  {#snippet footerAction()}
+    {#if !isViewer}
+      <button type="button" class="btn btn-surface w-full" onclick={onaddgrant}>
+        <Plus size={18} />
+        <span>New grant</span>
+      </button>
+    {/if}
+  {/snippet}
+</DataGrid>

@@ -2,8 +2,8 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { Contact } from '$lib/types';
   import ContactModal from './ContactModal.svelte';
-  import { PageHeader } from '@frc2064/ui';
-  import { Plus, Mail, Phone, Building2, Pencil } from 'lucide-svelte';
+  import { PageHeader, Card, Avatar, EmptyState } from '@frc2064/ui';
+  import { Plus, Mail, Phone, Pencil, Contact as ContactIcon } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { listItem } from '@frc2064/ui/motion';
@@ -36,72 +36,70 @@
   {/snippet}
 </PageHeader>
 
-<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-  {#each filteredContacts as contact (contact._id)}
-    <article
-      class="card-elevated flex flex-col gap-3 p-4"
-      animate:flip={listItem.flip}
-      in:fly={listItem.in}
-      out:scale={listItem.out}
-    >
-      <div class="flex items-start justify-between gap-3">
-        <div class="min-w-0">
-          <h2 class="type-title leading-tight">{contact.name}</h2>
-          <p class="type-body" style="color: var(--color-on-surface-variant)">{contact.title}</p>
-        </div>
+{#if filteredContacts.length === 0}
+  <EmptyState
+    icon={ContactIcon}
+    title="No contacts in the directory"
+    description="Add sponsor liaisons, community partners, and grant officers."
+  />
+{:else}
+  <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    {#each filteredContacts as contact (contact._id)}
+      <div animate:flip={listItem.flip} in:fly={listItem.in} out:scale={listItem.out}>
+        <Card tag="article" padding="md" class="flex h-full flex-col gap-3">
+          <div class="flex items-center gap-3">
+            <Avatar name={contact.name} tone="primary" />
+            <div class="min-w-0 flex-1">
+              <h2 class="type-title truncate leading-tight">{contact.name}</h2>
+              <p class="type-body-sm truncate" style="color: var(--color-on-surface-variant)">
+                {contact.title}
+              </p>
+            </div>
+          </div>
+
+          <div class="space-y-0.5">
+            <a href={`mailto:${contact.email}`} class="list-row">
+              <Mail size={16} class="shrink-0" style="color: var(--color-on-surface-variant)" />
+              <span class="truncate">{contact.email}</span>
+            </a>
+
+            {#if contact.phone}
+              <a href={`tel:${contact.phone}`} class="list-row">
+                <Phone size={16} class="shrink-0" style="color: var(--color-on-surface-variant)" />
+                <span class="type-num">{contact.phone}</span>
+              </a>
+            {/if}
+          </div>
+
+          {#if contact.notes}
+            <Card variant="recessed" padding="sm">
+              <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+                {contact.notes}
+              </p>
+            </Card>
+          {/if}
+
+          <div class="mt-auto flex items-center justify-between gap-2 pt-1">
+            <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
+              Prefers {contact.preferredMethod.replace('_', ' ')}
+            </span>
+
+            <button
+              type="button"
+              class="btn btn-text btn-sm"
+              disabled={isViewer}
+              title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
+              onclick={() => (selectedContactForEdit = contact)}
+            >
+              <Pencil size={15} />
+              <span>Edit</span>
+            </button>
+          </div>
+        </Card>
       </div>
-
-      <div class="space-y-0.5">
-        <a href={`mailto:${contact.email}`} class="list-row">
-          <Mail size={16} class="shrink-0" style="color: var(--color-on-surface-variant)" />
-          <span class="truncate">{contact.email}</span>
-        </a>
-
-        {#if contact.phone}
-          <a href={`tel:${contact.phone}`} class="list-row">
-            <Phone size={16} class="shrink-0" style="color: var(--color-on-surface-variant)" />
-            <span class="type-num">{contact.phone}</span>
-          </a>
-        {/if}
-      </div>
-
-      {#if contact.notes}
-        <p
-          class="type-body p-3"
-          style="border-radius: var(--shape-m); background: var(--color-surface-container); color: var(--color-on-surface-variant)"
-        >
-          {contact.notes}
-        </p>
-      {/if}
-
-      <div class="mt-auto flex items-center justify-between gap-2 pt-1">
-        <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
-          Prefers {contact.preferredMethod.replace('_', ' ')}
-        </span>
-
-        <button
-          type="button"
-          class="btn btn-text btn-sm"
-          disabled={isViewer}
-          title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
-          onclick={() => (selectedContactForEdit = contact)}
-        >
-          <Pencil size={16} />
-          <span>Edit</span>
-        </button>
-      </div>
-    </article>
-  {/each}
-
-  {#if filteredContacts.length === 0}
-    <p
-      class="type-body col-span-full py-12 text-center"
-      style="color: var(--color-on-surface-variant)"
-    >
-      No contacts in the directory.
-    </p>
-  {/if}
-</div>
+    {/each}
+  </div>
+{/if}
 
 {#if selectedContactForEdit || isAddModalOpen}
   <ContactModal

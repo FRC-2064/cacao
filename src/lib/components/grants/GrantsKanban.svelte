@@ -2,13 +2,12 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
     GRANT_COLUMNS,
-    TONE_VAR,
-    TONE_CHIP,
+    toneToStatusTone,
     type Grant,
     type BoardGrantStatus
   } from '$lib/types';
   import GrantCard from './GrantCard.svelte';
-  import { PageHeader } from '@frc2064/ui';
+  import { PageHeader, StatusPill } from '@frc2064/ui';
   import { Plus } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
@@ -71,7 +70,7 @@
       class="select-input select-inline"
     >
       <option value="all">All assignees</option>
-      {#each cacao.users as u}
+      {#each cacao.users as u (u._id)}
         <option value={u._id}>{u.displayName}</option>
       {/each}
     </select>
@@ -95,8 +94,8 @@
   caps the page at 1232px of content -- so the flex row overflowed by 32px at
   every window size, and no monitor was ever wide enough to clear it.
 -->
-<div class="flex snap-x gap-4 overflow-x-auto pb-8 lg:grid lg:grid-cols-4 lg:overflow-x-visible">
-  {#each GRANT_COLUMNS as col}
+<div class="flex snap-x gap-3 overflow-x-auto pb-8 lg:grid lg:grid-cols-4 lg:overflow-x-visible">
+  {#each GRANT_COLUMNS as col (col.id)}
     {@const columnGrants = getGrantsForColumn(col.id)}
     {@const columnTotal = getColumnTotal(col.id)}
     {@const isDragActive = dragOverColumn === col.id}
@@ -104,34 +103,28 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="flex w-[85vw] max-w-[19rem] flex-shrink-0 snap-start flex-col p-3 sm:w-[19rem] lg:w-auto lg:max-w-none"
-      style={`border-radius: var(--shape-l); background: var(--color-surface-container-low); outline: 2px solid ${
-        isDragActive ? 'var(--color-primary)' : 'transparent'
-      }; outline-offset: -2px; transition: outline-color var(--dur-fast-effects) var(--ease-fast-effects);`}
+      style={`border-radius: var(--shape-card); background: ${
+        isDragActive ? 'var(--color-surface-container-high)' : 'var(--color-surface-container-low)'
+      }; transition: background-color var(--dur-fast-effects) var(--ease-fast-effects);`}
       ondragover={(e) => handleDragOver(e, col.id)}
       ondragleave={() => handleDragLeave(col.id)}
       ondrop={(e) => handleDrop(e, col.id)}
     >
-      <div class="mb-3 items-center justify-between gap-2 px-1 select-none">
-        <div class="flex min-w-0 items-center gap-2">
+      <div class="mb-3 flex items-center justify-between gap-2 px-1 select-none">
+        <div class="min-w-0">
           <h2 class="type-title truncate" title={col.description}>{col.title}</h2>
-          <div class="flex-1 flex-fill"></div>
-          <span class="chip chip-sm type-num">{columnGrants.length}</span>
+          {#if columnTotal > 0}
+            <p class="type-body-sm type-num" style="color: var(--color-on-surface-subtle)">
+              ${columnTotal.toLocaleString()}
+            </p>
+          {/if}
         </div>
+        <StatusPill tone={toneToStatusTone(col.tone)} size="sm" class="type-num shrink-0">
+          {columnGrants.length}
+        </StatusPill>
       </div>
 
       <div class="min-h-24 flex-1 space-y-2.5 p-0.5 md:overflow-y-auto">
-        <!--
-          `animate:flip` needs a real element, and directives cannot be put on a
-          component, so each card gets a wrapper. `space-y-2.5` on the parent
-          spaces these wrappers exactly as it spaced the cards.
-
-          A card moving between columns is a leave here and an enter there, not
-          one continuous flight. `crossfade` would give it that flight, but the
-          column list is `overflow-y-auto` and the board itself is
-          `overflow-x-auto`, so a card travelling between them gets clipped by
-          both — it would vanish mid-air. Leaving and arriving separately is the
-          honest version of the motion in a scroll container.
-        -->
         {#each columnGrants as grant (grant._id)}
           <div animate:flip={listItem.flip} in:fly={listItem.in} out:scale={listItem.out}>
             <GrantCard {grant} onclick={() => onselectgrant(grant)} />
@@ -139,7 +132,7 @@
         {/each}
 
         {#if columnGrants.length === 0}
-          <p class="type-body px-4 py-8 text-center" style="color: var(--color-on-surface-variant)">
+          <p class="type-body-sm px-4 py-8 text-center" style="color: var(--color-on-surface-subtle)">
             Nothing here yet
           </p>
         {/if}

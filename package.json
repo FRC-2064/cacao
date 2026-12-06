@@ -34,7 +34,7 @@
     "vitest": "^3.2.7"
   },
   "dependencies": {
-    "@frc2064/ui": "github:FRC-2064/ui#v0.1.2",
+    "@frc2064/ui": "https://github.com/FRC-2064/ui/releases/download/v1.0.0/frc2064-ui-1.0.0.tgz",
     "convex": "^1.19.4"
   },
   "overrides": {

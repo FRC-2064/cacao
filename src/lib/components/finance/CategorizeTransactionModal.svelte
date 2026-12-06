@@ -1,6 +1,6 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal } from '@frc2064/ui';
+  import { M3Modal, Card, SegmentedList, SegmentedRow } from '@frc2064/ui';
   import {
     HCB_INCOME_CATEGORIES,
     HCB_EXPENSE_CATEGORIES,
@@ -40,20 +40,10 @@
    */
   const isFiled = $derived(entry ? entry.id in cacao.hcbCategoryOverrides : false);
 
-  /**
-   * The selection, as its own state rather than derived from the entry: the
-   * modal is a draft until Save, so picking a category must not file it. Keyed
-   * on the entry so reopening on a different transaction starts fresh --
-   * `$derived` on the entry id is what makes that reset happen, since the
-   * modal is not remounted between rows.
-   */
   let selected = $state<string>('');
   let lastEntryId = $state<string | null>(null);
 
   $effect(() => {
-    // Cleared on close so that reopening always re-reads what is actually on
-    // record -- otherwise a draft abandoned with Cancel would come back as
-    // though it had been saved.
     if (!entry) {
       lastEntryId = null;
       return;
@@ -90,101 +80,99 @@
     <div class="space-y-4">
       <!-- What is actually being filed. Without the memo and the amount in
            front of you, the category list is a guess. -->
-      <div class="panel">
-        <p class="type-label truncate">{entry.title}</p>
-        <p class="type-label-sm mt-1 flex items-center gap-2" style="color: var(--color-on-surface-variant)">
-          <Landmark size={13} />
+      <Card variant="recessed" padding="sm">
+        <p class="type-title truncate">{entry.title}</p>
+        <p
+          class="type-body-sm mt-1 flex items-center gap-2"
+          style="color: var(--color-on-surface-variant)"
+        >
+          <Landmark size={13} aria-hidden="true" />
           <span class="type-num">{amountLabel}</span>
           <span>·</span>
           <span class="type-num">{entry.date}</span>
         </p>
-      </div>
+      </Card>
 
-      <div class="space-y-1.5">
-        {#each options as opt}
-          <button
-            type="button"
-            class="category-option w-full text-left"
-            class:is-selected={selected === opt.id}
+      <SegmentedList ariaLabel="Transaction category">
+        {#each options as opt (opt.id)}
+          {@const isSelected = selected === opt.id}
+          <SegmentedRow
+            interactive
+            selected={isSelected}
+            class={isSelected ? '' : '!bg-[var(--color-surface)]'}
             onclick={() => (selected = opt.id)}
           >
-            <span class="flow-swatch" style={`background: ${opt.flow}`}></span>
-            <span class="min-w-0 flex-1">
-              <span class="type-label block truncate">{opt.label}</span>
-              <span class="type-label-sm block truncate" style="color: var(--color-on-surface-variant)">
+            {#snippet leading()}
+              <span
+                class="block h-7 w-2 shrink-0 rounded-full"
+                style={`background: ${opt.flow}`}
+                aria-hidden="true"
+              ></span>
+            {/snippet}
+
+            <div class="min-w-0">
+              <p class="type-label truncate">{opt.label}</p>
+              <p
+                class="type-body-sm truncate"
+                style={isSelected ? 'color: inherit; opacity: 0.85' : 'color: var(--color-on-surface-variant)'}
+              >
                 {opt.note}
-              </span>
-            </span>
-            {#if selected === opt.id}
-              <Check size={16} style="color: var(--color-primary)" />
-            {/if}
-          </button>
+              </p>
+            </div>
+
+            {#snippet trailing()}
+              {#if isSelected}
+                <Check size={16} aria-hidden="true" />
+              {/if}
+            {/snippet}
+          </SegmentedRow>
         {/each}
 
         {#if isFiled}
-          <!-- Only meaningful once there is a filing to undo; otherwise the
-               transaction is already classified automatically. -->
-          <button
-            type="button"
-            class="category-option w-full text-left"
-            class:is-selected={selected === ''}
+          {@const isAuto = selected === ''}
+          <SegmentedRow
+            interactive
+            selected={isAuto}
+            class={isAuto ? '' : '!bg-[var(--color-surface)]'}
             onclick={() => (selected = '')}
           >
-            <span class="flow-swatch" style="background: var(--color-flow-muted)"></span>
-            <span class="min-w-0 flex-1">
-              <span class="type-label flex items-center gap-1.5">
-                <Wand2 size={13} />
-                Classify automatically
-              </span>
-              <span class="type-label-sm block truncate" style="color: var(--color-on-surface-variant)">
+            {#snippet leading()}
+              <span
+                class="block h-7 w-2 shrink-0 rounded-full"
+                style="background: var(--color-flow-muted)"
+                aria-hidden="true"
+              ></span>
+            {/snippet}
+
+            <div class="min-w-0">
+              <p class="type-label flex items-center gap-1.5">
+                <Wand2 size={13} aria-hidden="true" />
+                <span>Classify automatically</span>
+              </p>
+              <p
+                class="type-body-sm truncate"
+                style={isAuto ? 'color: inherit; opacity: 0.85' : 'color: var(--color-on-surface-variant)'}
+              >
                 Go back to guessing from the memo
-              </span>
-            </span>
-            {#if selected === ''}
-              <Check size={16} style="color: var(--color-primary)" />
-            {/if}
-          </button>
+              </p>
+            </div>
+
+            {#snippet trailing()}
+              {#if isAuto}
+                <Check size={16} aria-hidden="true" />
+              {/if}
+            {/snippet}
+          </SegmentedRow>
         {/if}
-      </div>
+      </SegmentedList>
 
       <div class="flex items-center justify-end gap-2 pt-1">
         <button type="button" class="btn btn-text" onclick={onclose}>Cancel</button>
         <button type="button" class="btn btn-filled" disabled={selected === '' && !isFiled} onclick={save}>
-          <Check size={14} />
+          <Check size={15} />
           <span>Save</span>
         </button>
       </div>
     </div>
   </M3Modal>
 {/if}
-
-<style>
-  .category-option {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.625rem 0.75rem;
-    border-radius: var(--shape-md);
-    border: 1px solid var(--color-outline-variant);
-    background: var(--color-surface-container);
-    transition: background 120ms ease, border-color 120ms ease;
-  }
-
-  .category-option:hover {
-    background: var(--color-surface-container-high);
-  }
-
-  .category-option.is-selected {
-    border-color: var(--color-primary);
-    background: var(--color-primary-container);
-  }
-
-  /* The same ribbon colour the category gets in the Sankey, so the choice made
-     here is recognisable on the dashboard afterwards. */
-  .flow-swatch {
-    width: 0.5rem;
-    height: 1.75rem;
-    flex-shrink: 0;
-    border-radius: 999px;
-  }
-</style>

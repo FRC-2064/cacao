@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Contact } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select } from '@frc2064/ui';
-  import { Save, Trash2 } from 'lucide-svelte';
+  import { M3Modal, M3Input, M3Select, M3Textarea } from '@frc2064/ui';
+  import { Save } from 'lucide-svelte';
 
   interface Props {
     contact: Contact | null;
@@ -124,16 +124,13 @@
       <M3Select label="Preferred contact method" bind:value={preferredMethod} options={methodOptions} />
     </div>
 
-    <div class="field">
-      <label for="contact_notes_text" class="field-label">Notes & relationship context</label>
-      <textarea
-        id="contact_notes_text"
-        bind:value={notes}
-        rows={3}
-        placeholder="Alumni parent, best reached in early fall, prefers weekday calls…"
-        class="textarea-input"
-      ></textarea>
-    </div>
+    <M3Textarea
+      id="contact_notes_text"
+      label="Notes & relationship context"
+      bind:value={notes}
+      rows={3}
+      placeholder="Alumni parent, best reached in early fall, prefers weekday calls…"
+    />
 
     {#if formError}
       <p class="field-error" role="alert">{formError}</p>

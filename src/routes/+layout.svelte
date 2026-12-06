@@ -1,6 +1,14 @@
 <script lang="ts">
   import '../styles/app.css';
-  import { SiteHeader, BottomNav, Toast, ScrollToTop, ThemeToggle, initialsOf } from '@frc2064/ui';
+  import {
+    SiteHeader,
+    BottomNav,
+    Toast,
+    ScrollToTop,
+    ThemeToggle,
+    StatusPill,
+    Avatar
+  } from '@frc2064/ui';
   import wordmark from '@frc2064/ui/assets/wordmark.png';
   import UserProfileModal from '$lib/components/layout/UserProfileModal.svelte';
   import { ui } from '$lib/stores/ui.svelte';
@@ -59,23 +67,19 @@
     {/snippet}
     {#snippet actions()}
       {#if cacao.currentUser.role === 'viewer'}
-        <span class="chip chip-sm text-xs font-semibold" title="Viewer mode: editing is disabled">
+        <StatusPill tone="neutral-canvas" size="sm" title="Viewer mode: editing is disabled">
           Guest (View-Only)
-        </span>
+        </StatusPill>
       {/if}
       <ThemeToggle {theme} />
       <button
         type="button"
         onclick={() => (ui.isProfileModalOpen = true)}
         class="icon-btn"
+        aria-label={`${cacao.currentUser.displayName} — view profile`}
         title={`${cacao.currentUser.displayName} — view profile`}
       >
-        <span
-          class="type-label grid h-9 w-9 place-items-center rounded-full"
-          style="background: var(--color-primary-container); color: var(--color-on-primary-container)"
-        >
-          {initialsOf(cacao.currentUser.displayName)}
-        </span>
+        <Avatar name={cacao.currentUser.displayName} size="md" tone="primary" />
       </button>
     {/snippet}
   </SiteHeader>

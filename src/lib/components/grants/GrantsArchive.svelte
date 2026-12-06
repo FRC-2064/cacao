@@ -3,13 +3,12 @@
   import {
     GRANT_OUTCOMES,
     GRANT_OUTCOME_META,
-    TONE_CHIP,
-    type Grant,
-    type GrantOutcome
+    toneToStatusTone,
+    type Grant
   } from '$lib/types';
-  import { PageHeader } from '@frc2064/ui';
+  import { PageHeader, Card, StatusPill, EmptyState } from '@frc2064/ui';
   import { formatDay } from '$lib/finance/dates';
-  import { Undo2, ExternalLink } from 'lucide-svelte';
+  import { Undo2, ExternalLink, Archive } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { listItem } from '@frc2064/ui/motion';
@@ -54,9 +53,11 @@
 />
 
 {#if archived.length === 0}
-  <p class="type-body card-elevated p-12 text-center" style="color: var(--color-on-surface-variant)">
-    Nothing finished yet. Use <strong>Finish grant</strong> on a card once you hear back from a funder.
-  </p>
+  <EmptyState
+    icon={Archive}
+    title="Nothing finished yet"
+    description="Use Finish grant on a card once you hear back from a funder."
+  />
 {:else}
   <div class="space-y-8">
     {#each byOutcome as group (group.outcome)}
@@ -64,8 +65,10 @@
       <section class="space-y-3">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
           <h2 class="type-title flex items-center gap-2">
-            <span class={`chip ${TONE_CHIP[group.meta.tone]}`}>{group.meta.label}</span>
-            <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
+            <StatusPill tone={toneToStatusTone(group.meta.tone)}>
+              {group.meta.label}
+            </StatusPill>
+            <span class="type-label-sm type-num" style="color: var(--color-on-surface-variant)">
               {group.grants.length}
             </span>
           </h2>
@@ -76,62 +79,61 @@
 
         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {#each group.grants as grant (grant._id)}
-            <div
-              class="card-elevated row-interactive flex flex-col gap-2 p-4"
-              animate:flip={listItem.flip}
-              in:fly={listItem.in}
-              out:scale={listItem.out}
-              onclick={() => onselectgrant(grant)}
-              onkeydown={(e) => e.key === 'Enter' && onselectgrant(grant)}
-              role="button"
-              tabindex="0"
-            >
-              <div class="flex items-start justify-between gap-2">
-                <h3 class="type-label min-w-0 leading-tight">{grant.title}</h3>
-                {#if grant.awardedAmount !== undefined}
-                  <span class="type-num type-label shrink-0" style="color: var(--color-success)">
-                    {usd(grant.awardedAmount)}
-                  </span>
-                {/if}
-              </div>
-
-              <p class="type-body-sm truncate" style="color: var(--color-on-surface-variant)">
-                {grant.funder}
-              </p>
-
-              <div class="type-label-sm mt-auto flex items-center justify-between gap-2 pt-1">
-                <span style="color: var(--color-on-surface-variant)">
-                  {#if grant.awardedDate}
-                    Received {formatDay(grant.awardedDate)}
-                  {:else if grant.finishedAt}
-                    {formatDay(new Date(grant.finishedAt).toISOString().slice(0, 10))}
-                  {/if}
-                </span>
-
-                <div class="flex shrink-0 items-center gap-1">
-                  {#if grant.linkedDepositId}
-                    <a
-                      href="/money"
-                      class="btn btn-text btn-sm"
-                      title="This award is recorded as a deposit"
-                      onclick={(e) => e.stopPropagation()}
-                    >
-                      <ExternalLink size={14} />
-                      <span>Deposit</span>
-                    </a>
-                  {/if}
-                  {#if !isViewer}
-                    <button
-                      type="button"
-                      class="icon-btn icon-btn-sm"
-                      title="Put back on the board"
-                      onclick={(e) => reopen(e, grant)}
-                    >
-                      <Undo2 size={16} />
-                    </button>
+            <div animate:flip={listItem.flip} in:fly={listItem.in} out:scale={listItem.out}>
+              <Card
+                interactive
+                padding="md"
+                onclick={() => onselectgrant(grant)}
+                class="flex h-full flex-col gap-2"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <h3 class="type-title min-w-0 leading-snug">{grant.title}</h3>
+                  {#if grant.awardedAmount !== undefined}
+                    <span class="type-num type-title shrink-0" style="color: var(--color-success)">
+                      {usd(grant.awardedAmount)}
+                    </span>
                   {/if}
                 </div>
-              </div>
+
+                <p class="type-body-sm truncate" style="color: var(--color-on-surface-variant)">
+                  {grant.funder}
+                </p>
+
+                <div class="type-label-sm mt-auto flex items-center justify-between gap-2 pt-1">
+                  <span class="type-num" style="color: var(--color-on-surface-variant)">
+                    {#if grant.awardedDate}
+                      Received {formatDay(grant.awardedDate)}
+                    {:else if grant.finishedAt}
+                      {formatDay(new Date(grant.finishedAt).toISOString().slice(0, 10))}
+                    {/if}
+                  </span>
+
+                  <div class="flex shrink-0 items-center gap-1">
+                    {#if grant.linkedDepositId}
+                      <a
+                        href="/money"
+                        class="btn btn-text btn-sm"
+                        title="This award is recorded as a deposit"
+                        onclick={(e) => e.stopPropagation()}
+                      >
+                        <ExternalLink size={14} />
+                        <span>Deposit</span>
+                      </a>
+                    {/if}
+                    {#if !isViewer}
+                      <button
+                        type="button"
+                        class="icon-btn icon-btn-sm"
+                        aria-label={`Reopen ${grant.title}`}
+                        title="Put back on the board"
+                        onclick={(e) => reopen(e, grant)}
+                      >
+                        <Undo2 size={16} />
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              </Card>
             </div>
           {/each}
         </div>

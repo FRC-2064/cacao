@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Sponsor, SponsorTier, SponsorCategory, SponsorStatus } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select } from '@frc2064/ui';
+  import { M3Modal, M3Input, M3Select, M3Textarea, Card } from '@frc2064/ui';
   import { Save } from 'lucide-svelte';
 
   interface Props {
@@ -184,15 +184,17 @@
       />
     </div>
 
-    <div class="panel">
-      <span class="panel-title">Primary contact</span>
+    <Card variant="recessed" padding="md" class="space-y-2">
+      <span class="type-label block" style="color: var(--color-on-surface-variant)">
+        Primary contact
+      </span>
       <M3Select
         label="Point of contact"
         bind:value={primaryContactId}
         options={contactOptions}
         helper="Chosen from the contacts list. Add the person there first if they are not listed."
       />
-    </div>
+    </Card>
 
     <!-- Media & Links -->
     <div class="grid gap-3 sm:grid-cols-2">
@@ -209,16 +211,13 @@
       />
     </div>
 
-    <div class="field">
-      <label for="sponsor_notes_text" class="field-label">Notes & outreach strategy</label>
-      <textarea
-        id="sponsor_notes_text"
-        bind:value={notes}
-        rows={3}
-        placeholder="Past sponsorship details, employee connections, preferred meeting times…"
-        class="textarea-input"
-      ></textarea>
-    </div>
+    <M3Textarea
+      id="sponsor_notes_text"
+      label="Notes & outreach strategy"
+      bind:value={notes}
+      rows={3}
+      placeholder="Past sponsorship details, employee connections, preferred meeting times…"
+    />
 
     {#if formError}
       <p class="field-error" role="alert">{formError}</p>
