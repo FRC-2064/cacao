@@ -6,7 +6,8 @@
     SectionHeader,
     SegmentedList,
     SegmentedRow,
-    StatusPill
+    StatusPill,
+    inView
   } from '@frc2064/ui';
   import { Landmark } from 'lucide-svelte';
 
@@ -21,6 +22,7 @@
   let { entries, incomeByCategory, expensesByCategory, totalIn, totalOut }: Props = $props();
 
   let expanded = $state<string | null>(null);
+  let revealed = $state(false);
 
   const money = (n: number) =>
     n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
@@ -78,7 +80,7 @@
       </Card>
     {:else}
       <SegmentedList ariaLabel={title}>
-        {#each rows as row (row.id)}
+        {#each rows as row, idx (row.id)}
           {@const key = `${direction}:${row.id}`}
           <SegmentedRow
             expandable
@@ -102,8 +104,9 @@
               </div>
               <div class="progress-track">
                 <span
-                  class="progress-bar"
-                  style={`width: ${row.pct}%; background: ${row.color}`}
+                  class="progress-bar breakdown-bar"
+                  class:is-shown={revealed}
+                  style={`width: ${row.pct}%; background: ${row.color}; transition-delay: ${Math.min(idx * 45, 270)}ms;`}
                 ></span>
               </div>
             </div>
@@ -158,7 +161,29 @@
   </Card>
 {/snippet}
 
-<div class="grid gap-4 lg:grid-cols-2">
+<div
+  class="grid gap-4 lg:grid-cols-2"
+  use:inView={{ onEnter: () => (revealed = true) }}
+>
   {@render column('Money in', incomeRows, 'in', totalIn)}
   {@render column('Money out', expenseRows, 'out', totalOut)}
 </div>
+
+<style>
+  .breakdown-bar {
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition:
+      transform var(--dur-viz-bar) var(--ease-viz-enter),
+      width var(--dur-default-spatial) var(--ease-default-spatial);
+  }
+  .breakdown-bar.is-shown {
+    transform: scaleX(1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .breakdown-bar {
+      transition: none;
+      transform: none;
+    }
+  }
+</style>
