@@ -289,7 +289,7 @@
     {columns}
     rows={sortedRows}
     rowKey={(r) => r.id}
-    gridTemplate="minmax(0, 2fr) 120px minmax(0, 1.35fr) 110px auto"
+    gridTemplate="minmax(0, 2fr) 120px minmax(0, 1.35fr) 110px 132px"
     bind:sortBy
     bind:sortDir
     interactive={(r) => r.source === 'logged' && !isViewer && Boolean(findDeposit(r))}

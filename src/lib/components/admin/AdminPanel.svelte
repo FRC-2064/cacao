@@ -435,7 +435,7 @@
                   {:else}
                     <select
                       class="select-input select-inline shrink-0"
-                      style="background: var(--color-surface-container-high)"
+                      style="background-color: var(--color-surface-container-high)"
                       aria-label={`Role for ${user.displayName}`}
                       value={user.role}
                       onchange={(e) =>

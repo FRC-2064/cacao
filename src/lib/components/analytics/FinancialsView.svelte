@@ -76,7 +76,7 @@
       />
       <select
         bind:value={selectedYearSeason}
-        class="select-input select-inline type-label cursor-pointer pl-9 pr-8"
+        class="select-input select-inline type-label cursor-pointer pl-10 pr-10"
         aria-label="Filter finances by season"
       >
         {#each availableSeasons as opt (opt.value)}

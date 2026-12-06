@@ -483,7 +483,7 @@
     {columns}
     rows={sortedRows}
     rowKey={(r) => r.id}
-    gridTemplate="104px minmax(0, 2fr) 128px minmax(0, 0.95fr) 170px auto"
+    gridTemplate="104px minmax(0, 2fr) 128px minmax(0, 0.95fr) 168px 172px"
     bind:sortBy
     bind:sortDir
     interactive={(r) => r.source === 'logged' && !isViewer && Boolean(findExpense(r))}

@@ -1,9 +1,13 @@
 <script lang="ts">
   import type { Expense, PaymentMethod, CarrierType, DeliveryStatus } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select, Card, StatusPill } from '@frc2064/ui';
-  import { ShoppingCart } from 'lucide-svelte';
-  import { ACCOUNT_META, suggestAccountForPaymentMethod } from '$lib/finance/categories';
+  import { M3Modal, M3Input, M3Select, Card, StatusPill, Avatar } from '@frc2064/ui';
+  import { ShoppingCart, Check, TrendingDown, AlertCircle } from 'lucide-svelte';
+  import {
+    ACCOUNT_META,
+    EXPENSE_CATEGORY_META,
+    suggestAccountForPaymentMethod
+  } from '$lib/finance/categories';
   import { todayISO } from '$lib/finance/dates';
   import type { ExpenseAccount } from '$lib/types';
 
@@ -122,16 +126,16 @@
           <div>
             <h3 class="type-title">{expense.title}</h3>
             <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
-              {expense.vendor} · {expense.category}
+              {expense.vendor} · {EXPENSE_CATEGORY_META[expense.category]?.label ?? expense.category}
             </p>
           </div>
-          <div class="text-right">
+          <div class="shrink-0 text-right">
             <span class="type-label-sm block" style="color: var(--color-on-surface-variant)">Estimate</span>
             <span class="type-title type-num">${expense.amount.toFixed(2)}</span>
           </div>
         </div>
 
-        <div class="mt-3 grid gap-3 sm:grid-cols-2">
+        <div class="mt-3 grid gap-3 sm:grid-cols-2 sm:items-start">
           <M3Input
             label="Actual Amount Paid ($ USD)"
             type="number"
@@ -140,18 +144,18 @@
             helper="Adjust if discounted or tax-exempt"
           />
 
-          <div class="flex flex-col justify-center">
+          <div class="flex items-center sm:min-h-[44px] sm:mt-[22px]">
             {#if savings > 0}
-              <StatusPill tone="success" class="w-full justify-start type-num">
+              <StatusPill tone="success" icon={TrendingDown} class="type-num">
                 Saved ${savings.toFixed(2)}
               </StatusPill>
             {:else if savings < 0}
-              <StatusPill tone="warning" class="w-full justify-start type-num">
-                +${Math.abs(savings).toFixed(2)} over
+              <StatusPill tone="warning" icon={AlertCircle} class="type-num">
+                +${Math.abs(savings).toFixed(2)} over estimate
               </StatusPill>
             {:else}
-              <StatusPill tone="neutral-canvas" class="w-full justify-start">
-                Matches exact request estimate
+              <StatusPill tone="neutral-canvas" icon={Check}>
+                Matches estimate
               </StatusPill>
             {/if}
           </div>
@@ -182,9 +186,15 @@
                recordPurchase` stamps `purchaserId` from the session and takes
                no argument for it, so this is a statement of what is about to
                be recorded, not a field. -->
-          <p class="type-body pt-2" style="color: var(--color-on-surface-variant)">
-            {cacao.currentUser.displayName}
-          </p>
+          <div
+            class="flex h-11 items-center gap-2.5 rounded-xl px-3.5"
+            style="background: var(--color-surface-container-low)"
+          >
+            <Avatar name={cacao.currentUser.displayName} size="sm" tone="primary" />
+            <span class="type-body truncate" style="color: var(--color-on-surface)">
+              {cacao.currentUser.displayName}
+            </span>
+          </div>
         </div>
 
         <M3Input
