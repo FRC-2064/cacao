@@ -241,3 +241,18 @@ export const receiptFields = {
   attachments: v.array(v.object({ index: v.number(), name: v.string() })),
   notice: v.optional(v.string()),
 };
+
+export const pushSubscription = v.object({
+  endpoint: v.string(),
+  keys: v.object({ p256dh: v.string(), auth: v.string() }),
+});
+
+export const pushEvent = v.union(
+  v.object({
+    type: v.literal("expense"),
+    expenseId: v.id("expenses"),
+    actorId: v.id("users"),
+    status: expenseStatusValidator,
+  }),
+  v.object({ type: v.literal("deadline"), days: v.union(v.literal(1), v.literal(7)) }),
+);

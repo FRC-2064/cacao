@@ -1,3 +1,4 @@
+import { hashSecret } from '../../../convex/sessionHash';
 import { browser } from '$app/environment';
 import { env } from '$env/dynamic/public';
 
@@ -53,6 +54,13 @@ function readSecret(): string | null {
 	} catch {
 		return null;
 	}
+}
+
+/** Identify this device to a separately authenticated notification mutation. */
+export async function sessionHash(): Promise<string> {
+	const secret = readSecret();
+	if (!secret) throw new Error('Sign in again to change notifications.');
+	return hashSecret(secret);
 }
 
 function writeSecret(secret: string): void {
@@ -111,6 +119,13 @@ export function captureSessionFromRedirect(): void {
 	authState.loading = false;
 }
 
+async function revokeBrowserPush() {
+	if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+	const registration = await navigator.serviceWorker.getRegistration();
+	const subscription = await registration?.pushManager?.getSubscription();
+	await subscription?.unsubscribe();
+}
+
 /**
  * End the session on both sides.
  *
@@ -122,6 +137,8 @@ export function captureSessionFromRedirect(): void {
  */
 export async function signOut(): Promise<void> {
 	const secret = readSecret();
+	// Also revoke locally in case the server is unreachable on a shared device.
+	const revoke = revokeBrowserPush().catch(() => {});
 
 	if (secret && isAuthEnabled) {
 		await fetch(`${convexSite}/auth/signout`, {
@@ -134,6 +151,7 @@ export async function signOut(): Promise<void> {
 		}).catch(() => {});
 	}
 
+	await Promise.race([revoke, new Promise(resolve => setTimeout(resolve, 1500))]);
 	clearSecret();
 	authState.isSignedIn = false;
 	if (browser) window.location.href = '/';

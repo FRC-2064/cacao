@@ -10,4 +10,10 @@ crons.interval("reap expired sessions", { hours: 1 }, internal.sessions.reapExpi
 
 crons.interval("sync team receipts", { minutes: 10 }, internal.gmail.sync, {});
 
+for (const days of [1, 7] as const) {
+  crons.daily(`grant deadlines in ${days} days`, { hourUTC: 14, minuteUTC: 0 }, internal.webPush.send, {
+    event: { type: "deadline", days },
+  });
+}
+
 export default crons;

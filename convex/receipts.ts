@@ -1,3 +1,4 @@
+import { notifyExpense } from "./notifications";
 import { v, ConvexError } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
@@ -206,6 +207,7 @@ export const review = mutation({
             e.paymentMethod === "hcb_card" && key !== "hcb_bank" ? undefined : e.paymentMethod,
           deliveryStatus: e.deliveryStatus ?? "ordered",
         });
+        await notifyExpense(ctx, actor._id, e._id, "purchased", e.status);
       } else {
         await assertRef(ctx, "seasons", d.seasonId);
         if (!d.title.trim() || !d.vendor.trim())

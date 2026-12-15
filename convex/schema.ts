@@ -12,6 +12,7 @@ import {
   incomeCategoryValidator,
   outreachStatusValidator,
   roleValidator,
+  pushSubscription,
   wishlistSourceValidator,
 } from "./validators";
 
@@ -74,6 +75,7 @@ export default defineSchema({
   })
     .index("by_status", ["status"])
     .index("by_season_id", ["seasonId"])
+    .index("by_deadline", ["deadline"])
     .index("by_assignee_id", ["assigneeId"]),
 
   sponsors: defineTable({
@@ -151,7 +153,7 @@ export default defineSchema({
     requested: v.boolean(),
     approvedById: v.optional(v.id("users")),
     approvedAt: v.optional(v.number()),
-  }).index("by_token_identifier", ["tokenIdentifier"]),
+  }).index("by_token_identifier", ["tokenIdentifier"]).index("by_role", ["role"]),
 
   auditLogs: defineTable({
     userId: v.id("users"),
@@ -352,6 +354,9 @@ export default defineSchema({
     .index("by_to_account", ["toAccountId"])
     .index("by_date", ["date"]),
 
+  // One VAPID signing identity per deployment. Only internal functions read it.
+  pushKeys: defineTable({ publicKey: v.string(), privateKey: v.string() }),
+
   /**
    * A signed-in browser. Holds the Google refresh token so an expired ID token
    * can be replaced without sending the user back through Google.
@@ -363,11 +368,13 @@ export default defineSchema({
    * hash means a database leak does not hand over live sessions.
    */
   sessions: defineTable({
+    push: v.optional(pushSubscription),
     secretHash: v.string(),
     refreshToken: v.string(),
     tokenIdentifier: v.string(),
     expiresAt: v.number(),
   })
+    .index("by_endpoint", ["push.endpoint"])
     .index("by_secret_hash", ["secretHash"])
     .index("by_token_identifier", ["tokenIdentifier"])
     .index("by_expires_at", ["expiresAt"]),

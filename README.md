@@ -22,6 +22,22 @@ The [Release workflow](.github/workflows/release.yml) runs tests and typechecks 
 - **GitHub Secrets** (for release action):
   - `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`
 
+## Install Cacao on a phone
+
+Open [Cacao](https://finance.2064.team) in Chrome on Android. Tap the profile avatar and choose **Install Cacao** when offered, or use the browser menu and choose **Install**. Replace any old bookmark with the newly installed icon. On iPhone, use **Share → Add to Home Screen** in Safari.
+
+The app opens the dashboard and restores the browser session. A service worker saves the offline page, styles and Panther icon. If a page won’t load, reconnect and tap **Try again**. Live team data and edits require a connection.
+
+### Push notifications
+
+Signed-in students and mentors can turn on **Profile → This device → Push notifications**. On iPhone, open the installed home screen app first. Turn the switch off or sign out to stop alerts. Signing in again after logout or session expiry requires opting in again.
+
+- Mentors get new purchase requests. Requesters get approvals, declines, recorded purchases and reimbursements. People don’t receive alerts for their own actions.
+- Mentors and assignees get reminders seven days and one day before fixed deadlines for unsubmitted grants. The daily check runs at 14:00 UTC. Multiple grants due on the same day produce one alert per device.
+- Notifications open Money or Grants. They omit names, amounts, purchase details and record IDs.
+
+Convex generates a VAPID signing key pair on the first opt-in. Keep the private `pushKeys` table and browser sessions out of shared exports. Each deployment has its own key pair. Web Push delivery uses the browser’s push service and requires HTTPS or localhost. To verify delivery on a test deployment, opt in as a mentor and a student on separate devices. Submit a pending request as the student, then approve it as the mentor with the student’s app closed.
+
 ## Team receipt inbox
 
 Mentors open **Money → Expenses → Receipt inbox** to review email receipts. Linking an email to a recorded expense or a bank-only HCB charge preserves the existing ledger entry. An approved purchase can be marked purchased after confirming the paid amount, purchase date, and account. A mentor can also file a new expense or dismiss the email. Shipping updates can be attached to existing records. Linked receipts remain accessible from the expense or bank row. The mentor who reviews a receipt is recorded in the audit trail.

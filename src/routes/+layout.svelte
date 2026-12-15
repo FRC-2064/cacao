@@ -19,7 +19,10 @@
   import { navItems } from '$lib/nav';
   import { fly } from 'svelte/transition';
   import { dur, emphasizedDecel } from '@frc2064/ui/motion';
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
+  import { watchInstall } from '$lib/install.svelte';
+
+  onMount(watchInstall);
 
   interface Props {
     children: Snippet;
@@ -45,72 +48,76 @@
   });
 </script>
 
-<div
-  class="app-shell flex min-h-screen flex-col"
-  style="background: var(--color-surface); color: var(--color-on-surface)"
->
-  <SiteHeader {items} pathname={page.url.pathname}>
-    {#snippet brand()}
-      <a
-        href="/dashboard"
-        class="group flex shrink-0 items-center"
-        aria-label="2064 The Panther Project"
-        title="2064 The Panther Project"
-      >
-        <img
-          src={wordmark}
-          alt="2064 Panther Project"
-          class="h-8 w-auto object-contain transition group-hover:opacity-85 sm:h-9"
-          height="36"
-        />
-      </a>
-    {/snippet}
-    {#snippet actions()}
-      {#if cacao.currentUser.role === 'viewer'}
-        <StatusPill tone="neutral-canvas" size="sm" title="Viewer mode: editing is disabled">
-          Guest (View-Only)
-        </StatusPill>
-      {/if}
-      <ThemeToggle {theme} />
-      <button
-        type="button"
-        onclick={() => (ui.isProfileModalOpen = true)}
-        class="icon-btn"
-        aria-label={`${cacao.currentUser.displayName} — view profile`}
-        title={`${cacao.currentUser.displayName} — view profile`}
-      >
-        <Avatar name={cacao.currentUser.displayName} size="md" tone="primary" />
-      </button>
-    {/snippet}
-  </SiteHeader>
+{#if page.url.pathname === '/offline'}
+  {@render children()}
+{:else}
+  <div
+    class="app-shell flex min-h-screen flex-col"
+    style="background: var(--color-surface); color: var(--color-on-surface)"
+  >
+    <SiteHeader {items} pathname={page.url.pathname}>
+      {#snippet brand()}
+        <a
+          href="/dashboard"
+          class="group flex shrink-0 items-center"
+          aria-label="2064 The Panther Project"
+          title="2064 The Panther Project"
+        >
+          <img
+            src={wordmark}
+            alt="2064 Panther Project"
+            class="h-8 w-auto object-contain transition group-hover:opacity-85 sm:h-9"
+            height="36"
+          />
+        </a>
+      {/snippet}
+      {#snippet actions()}
+        {#if cacao.currentUser.role === 'viewer'}
+          <StatusPill tone="neutral-canvas" size="sm" title="Viewer mode: editing is disabled">
+            Guest (View-Only)
+          </StatusPill>
+        {/if}
+        <ThemeToggle {theme} />
+        <button
+          type="button"
+          onclick={() => (ui.isProfileModalOpen = true)}
+          class="icon-btn"
+          aria-label={`${cacao.currentUser.displayName} — view profile`}
+          title={`${cacao.currentUser.displayName} — view profile`}
+        >
+          <Avatar name={cacao.currentUser.displayName} size="md" tone="primary" />
+        </button>
+      {/snippet}
+    </SiteHeader>
 
-  <!--
-    Views rise into place on navigation. Keyed on `pathname` alone, so changing
-    a query string does not remount the page.
+    <!--
+      Views rise into place on navigation. Keyed on `pathname` alone, so changing
+      a query string does not remount the page.
 
-    There is deliberately no `out:` transition. Svelte runs an outgoing
-    transition in the same layout slot as the incoming one, so animating both
-    stacks two full page bodies on top of each other for the duration — the
-    footer jumps and the scroll position lurches. An in-only transition costs
-    nothing visually here because the old view is replaced by a rising one.
-  -->
-  <main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
-    {#key page.url.pathname}
-      <div in:fly={{ y: 10, duration: dur.defaultSpatial, easing: emphasizedDecel }}>
-        {@render children()}
-      </div>
-    {/key}
-  </main>
+      There is deliberately no `out:` transition. Svelte runs an outgoing
+      transition in the same layout slot as the incoming one, so animating both
+      stacks two full page bodies on top of each other for the duration — the
+      footer jumps and the scroll position lurches. An in-only transition costs
+      nothing visually here because the old view is replaced by a rising one.
+    -->
+    <main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+      {#key page.url.pathname}
+        <div in:fly={{ y: 10, duration: dur.defaultSpatial, easing: emphasizedDecel }}>
+          {@render children()}
+        </div>
+      {/key}
+    </main>
 
-  {#if page.url.pathname !== '/'}
-    <BottomNav {items} pathname={page.url.pathname} />
-    <ScrollToTop />
-  {/if}
+    {#if page.url.pathname !== '/'}
+      <BottomNav {items} pathname={page.url.pathname} />
+      <ScrollToTop />
+    {/if}
 
-  <UserProfileModal
-    open={ui.isProfileModalOpen}
-    onclose={() => (ui.isProfileModalOpen = false)}
-  />
+    <UserProfileModal
+      open={ui.isProfileModalOpen}
+      onclose={() => (ui.isProfileModalOpen = false)}
+    />
 
-  <Toast />
-</div>
+    <Toast />
+  </div>
+{/if}

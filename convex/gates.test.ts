@@ -326,6 +326,7 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
 
     // Destroys and rewrites every table.
 
+    { name: 'notifications.setSubscription', gate: 'writer', fn: api.notifications.setSubscription, args: { secretHash: 'missing', subscription: null } },
     { name: 'expenses.add', gate: 'writer', fn: api.expenses.add, args: expenseFields },
     { name: 'expenses.update', gate: 'writer', fn: api.expenses.update, args: { id: expenseId, ...expenseFields } },
     { name: 'expenses.recordPurchase', gate: 'writer', fn: api.expenses.recordPurchase, args: { id: expenseId, finalPaidAmount: 175, paymentMethod: 'hcb_card', deliveryStatus: 'ordered' } },

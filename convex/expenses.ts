@@ -1,3 +1,4 @@
+import { notifyExpense } from "./notifications";
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
@@ -228,6 +229,7 @@ export const add = mutation({
       entityId: id,
     });
 
+    await notifyExpense(ctx, actor._id, id, args.status);
     return id;
   },
 });
@@ -272,6 +274,7 @@ export const recordPurchase = mutation({
       updatedAt: now,
     });
 
+    await notifyExpense(ctx, actor._id, args.id, "purchased", existing.status);
     await logAudit(ctx, actorFields(actor), {
       action: "status_change",
       entityType: "system",
@@ -361,6 +364,7 @@ export const update = mutation({
     });
 
     if (existing.status !== fields.status) {
+      await notifyExpense(ctx, actor._id, id, fields.status, existing.status);
       await logAudit(ctx, actorFields(actor), {
         action: "status_change",
         entityType: "system",
@@ -392,6 +396,7 @@ export const approve = mutation({
       updatedAt: now,
     });
 
+    await notifyExpense(ctx, actor._id, args.id, "approved", existing.status);
     await logAudit(ctx, actorFields(actor), {
       action: "status_change",
       entityType: "system",
@@ -418,6 +423,7 @@ export const purchase = mutation({
       updatedAt: now,
     });
 
+    await notifyExpense(ctx, actor._id, args.id, "purchased", existing.status);
     await logAudit(ctx, actorFields(actor), {
       action: "status_change",
       entityType: "system",
@@ -441,6 +447,7 @@ export const reimburse = mutation({
       updatedAt: now,
     });
 
+    await notifyExpense(ctx, actor._id, args.id, "reimbursed", existing.status);
     await logAudit(ctx, actorFields(actor), {
       action: "status_change",
       entityType: "system",

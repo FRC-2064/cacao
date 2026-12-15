@@ -4,6 +4,7 @@
   import { M3Modal, M3Input, ThemePicker, Avatar, Card, StatusPill } from '@frc2064/ui';
   import { firstNameProblem } from '../../../../convex/personNames';
   import { goto } from '$app/navigation';
+  import DeviceSettings from './DeviceSettings.svelte';
   import { LogOut, ShieldQuestion } from 'lucide-svelte';
 
   interface Props {
@@ -92,7 +93,7 @@
   }
 </script>
 
-<M3Modal bind:open {onclose} title="Profile" description="Your details and appearance">
+<M3Modal bind:open {onclose} title="Profile" description="Your details, appearance and device">
   <div class="space-y-6">
     <div class="flex items-center gap-3.5">
       <Avatar name={cacao.currentUser.displayName} size="lg" tone="primary" />
@@ -205,6 +206,8 @@
       <span class="field-label mb-2 block">Appearance</span>
       <ThemePicker {theme} class="segmented-full !bg-[var(--color-surface)]" />
     </div>
+
+    <DeviceSettings />
 
     <div class="flex justify-end pt-1">
       {#if cacao.isSignedIn}
