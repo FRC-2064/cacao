@@ -42,6 +42,7 @@
 import type { FunctionReturnType } from 'convex/server';
 import type { api } from '../../convex/_generated/api';
 import type {
+  AccountTransfer,
   AuditLog,
   Contact,
   Donor,
@@ -104,6 +105,9 @@ type _HcbCategoryRow = Expect<
 >;
 type _Season = Expect<Assignable<Row<FunctionReturnType<typeof api.seasons.list>>, Season>>;
 type _Donor = Expect<Assignable<Row<FunctionReturnType<typeof api.donors.list>>, Donor>>;
+type _AccountTransfer = Expect<
+  Assignable<Row<FunctionReturnType<typeof api.accounts.listTransfers>>, AccountTransfer>
+>;
 
 // ── Gated ───────────────────────────────────────────────────────────────────
 
@@ -138,13 +142,19 @@ type _AuditLog = Expect<Assignable<Row<FunctionReturnType<typeof api.audit.list>
 // owns the requirement because `balances.ts` is the module the earlier
 // `purchasedAt`/`reimbursedAt` loss actually broke.
 import type { LedgerDeposit, LedgerExpense } from '$lib/finance/ledger';
-import type { AccountConfig, BalanceDeposit, BalanceExpense } from '$lib/finance/balances';
+import type {
+  AccountConfig,
+  BalanceDeposit,
+  BalanceExpense,
+  BalanceTransfer
+} from '$lib/finance/balances';
 
 type _LedgerExpense = Expect<Assignable<Expense, LedgerExpense>>;
 type _LedgerDeposit = Expect<Assignable<IncomeDeposit, LedgerDeposit>>;
 
 type _BalanceExpense = Expect<Assignable<Expense, BalanceExpense>>;
 type _BalanceDeposit = Expect<Assignable<IncomeDeposit, BalanceDeposit>>;
+type _BalanceTransfer = Expect<Assignable<AccountTransfer, BalanceTransfer>>;
 // `computeBalances` reads `openingBalance` and `asOfDate` straight off
 // `api.accounts.list`, which had no assertion at all -- so a projection that
 // stopped emitting either would have silently rebased every balance to zero
@@ -152,3 +162,7 @@ type _BalanceDeposit = Expect<Assignable<IncomeDeposit, BalanceDeposit>>;
 type _AccountConfig = Expect<
   Assignable<Row<FunctionReturnType<typeof api.accounts.list>>, AccountConfig>
 >;
+
+type _ReceiptSummary = Expect<Assignable<
+  Row<FunctionReturnType<typeof api.receipts.list>['page']>, import('$lib/types').ReceiptSummary
+>>;

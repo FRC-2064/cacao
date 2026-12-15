@@ -3,3 +3,18 @@
    carries the tokens, the dark roles, and every component class. */
 @import "tailwindcss";
 @import "@frc2064/ui/ui.css";
+
+/* Extra data-viz flow slot for Cacao's student_dues income category. */
+:root {
+  --color-flow-13: #6D7B00;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-flow-13: #DCE775;
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-flow-13: #DCE775;
+}

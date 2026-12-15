@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { IncomeDeposit, IncomeCategory, DepositAccount } from '$lib/types';
+  import type { IncomeDeposit, IncomeCategory, DepositAccount, DepositStatus } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea } from '@frc2064/ui';
   import DonorNameInput from '$lib/components/donors/DonorNameInput.svelte';
@@ -25,6 +25,7 @@
   let category = $state<IncomeCategory>('fundraising');
   let depositAccount = $state<DepositAccount>('school_account');
   let date = $state(new Date().toISOString().split('T')[0]);
+  let status = $state<DepositStatus>('cleared');
   let receiptUrl = $state('');
   let notes = $state('');
   let donorName = $state('');
@@ -39,6 +40,7 @@
       category = deposit.category;
       depositAccount = deposit.depositAccount;
       date = deposit.date;
+      status = deposit.status ?? 'cleared';
       receiptUrl = deposit.receiptUrl || '';
       notes = deposit.notes || '';
       donorName = deposit.donorName || '';
@@ -50,6 +52,7 @@
       category = 'fundraising';
       depositAccount = 'school_account';
       date = new Date().toISOString().split('T')[0];
+      status = 'cleared';
       receiptUrl = '';
       notes = '';
       donorName = '';
@@ -67,6 +70,11 @@
     value,
     label: meta.label
   }));
+
+  const statusOptions = [
+    { value: 'cleared', label: 'Cleared (in account)' },
+    { value: 'pending', label: 'Still processing (pending)' }
+  ];
 
   const seasonOptions = $derived(seasonIdOptions(cacao.seasons));
 
@@ -93,6 +101,7 @@
         category,
         depositAccount,
         date,
+        status,
         seasonId,
         season,
         receiptUrl: receiptUrl.trim() || undefined,
@@ -107,6 +116,7 @@
         category,
         depositAccount,
         date,
+        status,
         seasonId,
         season,
         receiptUrl: receiptUrl.trim() || undefined,
@@ -194,6 +204,12 @@
           bind:value={seasonId}
           options={seasonOptions}
           helper="Which season this money belongs to, which is not always the year it landed in"
+        />
+        <M3Select
+          label="Status"
+          bind:value={status as any}
+          options={statusOptions}
+          helper="Pending deposits show under Still processing until they clear the account"
         />
       </div>
 

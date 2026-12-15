@@ -550,13 +550,13 @@ export interface Expense {
   paymentMethod?: PaymentMethod;
   /**
    * Which pot the money left, as the account **key slug** (`hcb_bank` /
-   * `school_account`), not the `accounts` row id -- `ledger.ts` compares
-   * `e.account === 'hcb_bank'` literally to decide whether a record can
-   * dedupe against a live bank transaction. Distinct from `paymentMethod`,
-   * which is only *how* it was paid: a grant voucher never touches a team
-   * account, and a personal purchase does not either until it is reimbursed.
-   * Undefined means not yet determined. Note the deposit side calls the same
-   * idea `depositAccount`; the two names are not interchangeable.
+   * `school_account` / `first_dashboard`), not the `accounts` row id --
+   * `ledger.ts` compares `e.account === 'hcb_bank'` literally to decide whether
+   * a record can dedupe against a live bank transaction. Distinct from
+   * `paymentMethod`, which is only *how* it was paid: a grant voucher never
+   * touches a team account, and a personal purchase does not either until it is
+   * reimbursed. Undefined means not yet determined. Note the deposit side calls
+   * the same idea `depositAccount`; the two names are not interchangeable.
    */
   account?: ExpenseAccount;
   /**
@@ -613,6 +613,21 @@ export interface Expense {
 /** Kept as an alias so existing deposit code reads naturally. */
 export type DepositAccount = Account;
 
+export type DepositStatus = 'cleared' | 'pending';
+
+/** What `api.accounts.listTransfers` emits. */
+export interface AccountTransfer {
+  _id: string;
+  fromAccount: Account;
+  toAccount: Account;
+  amount: number;
+  date: string;
+  notes?: string;
+  updatedAt: number;
+  /** Resolved from `loggedById`, which never leaves the server. Absent for a stranger. */
+  loggedByName?: string;
+}
+
 /**
  * What `api.income.list` emits. Structurally a `LedgerDeposit` (see
  * `src/lib/finance/ledger.ts`).
@@ -649,6 +664,8 @@ export interface IncomeDeposit {
    */
   depositAccount: DepositAccount;
   date: string; // YYYY-MM-DD
+  /** Whether the deposit has settled in the account or is still processing. */
+  status?: DepositStatus;
   seasonId: string;
   /**
    * The season *label* (`YYYY-YYYY`), resolved from `seasonId` server-side.
@@ -823,3 +840,17 @@ export const WISHLIST_SOURCE_META: Record<WishlistSource, { label: string; tone:
   grant: { label: 'Grant funded', tone: 'tertiary' },
   purchase: { label: 'Direct purchase', tone: 'secondary' }
 };
+
+/** Summary returned only to mentors. The message body and files are loaded on demand. */
+export interface ReceiptSummary {
+  _id: string;
+  subject: string;
+  vendor: string;
+  date: string;
+  total?: number;
+  orderNumber?: string;
+  shipping: boolean;
+  status: 'pending' | 'linked' | 'dismissed';
+  expenseId?: string;
+  hcbTransactionId?: string;
+}

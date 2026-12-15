@@ -8,12 +8,10 @@
  */
 
 /**
- * The two places team money actually sits. Cash collected at a pail shake or a
- * bottle drive is counted as school-account money from the moment it is
- * banked -- it is always moved there -- so a separate cash-on-hand pot would
- * only ever be a staging area someone forgot to empty.
+ * The four places team money actually sits: Hack Club Bank, Region 15 school
+ * activity account, FIRST Dashboard, and the physical Cashbox in the shop.
  */
-export type Account = 'hcb_bank' | 'school_account';
+export type Account = 'hcb_bank' | 'school_account' | 'first_dashboard' | 'cash_box';
 
 /** An expense may also draw on nothing at all — a voucher, or an unrepaid personal purchase. */
 export type ExpenseAccount = Account | 'none';
@@ -24,6 +22,7 @@ export type IncomeCategory =
   | 'major_donors'
   | 'community_donations'
   | 'fundraising'
+  | 'student_dues'
   | 'in_kind_gifts'
   | 'uncategorized';
 
@@ -52,6 +51,7 @@ export const INCOME_CATEGORY_META: Record<IncomeCategory, CategoryMeta> = {
   major_donors: { label: 'Major donors', note: `Single gifts of $${MAJOR_DONOR_THRESHOLD} or more`, flow: 'var(--color-flow-3)' },
   community_donations: { label: 'Community donations', note: 'Parents, boosters, small gifts', flow: 'var(--color-flow-4)' },
   fundraising: { label: 'Fundraising', note: 'Can drives, merch, camps, bake sales', flow: 'var(--color-flow-5)' },
+  student_dues: { label: 'Student dues', note: 'Annual team member dues', flow: 'var(--color-flow-13)' },
   in_kind_gifts: { label: 'In-kind gifts', note: 'Purchases donated instead of reimbursed', flow: 'var(--color-flow-12)' },
   uncategorized: { label: 'Uncategorized', note: 'Bank activity we could not classify', flow: 'var(--color-flow-muted)' }
 };
@@ -73,7 +73,8 @@ export const EXPENSE_CATEGORY_META: Record<ExpenseCategory, CategoryMeta> = {
 export const DEPOSIT_FORM_CATEGORIES: IncomeCategory[] = [
   'major_donors',
   'community_donations',
-  'fundraising'
+  'fundraising',
+  'student_dues'
 ];
 
 export function isIncomeCategory(id: string): id is IncomeCategory {
@@ -96,7 +97,8 @@ export const HCB_INCOME_CATEGORIES: IncomeCategory[] = [
   'sponsorships',
   'major_donors',
   'community_donations',
-  'fundraising'
+  'fundraising',
+  'student_dues'
 ];
 
 /** What a human may assign to an unmatched bank transaction that went out. */
@@ -120,17 +122,17 @@ export const EXPENSE_FORM_CATEGORIES: ExpenseCategory[] = [
 
 export const ACCOUNT_META: Record<Account, { label: string; note: string }> = {
   hcb_bank: { label: 'Hack Club Bank', note: 'the-panther-project' },
-  school_account: { label: 'Region 15 account', note: 'School activity account' }
+  school_account: { label: 'Region 15 account', note: 'School activity account' },
+  first_dashboard: { label: 'FIRST Dashboard', note: 'FIRST grants & storefront funds' },
+  cash_box: { label: 'Cashbox', note: 'Cash on hand in the shop' }
 };
 
 /**
  * Accounts that no longer exist, and where their money now lives. Applied to
- * stored records so a row written before the account was retired still resolves
+ * stored records so a row written before an account was retired still resolves
  * to something real rather than rendering blank.
  */
-const LEGACY_ACCOUNTS: Record<string, Account> = {
-  cash_box: 'school_account'
-};
+const LEGACY_ACCOUNTS: Record<string, Account> = {};
 
 export function migrateAccount(old: string): Account {
   if (LEGACY_ACCOUNTS[old]) return LEGACY_ACCOUNTS[old];
@@ -226,8 +228,7 @@ export function suggestAccountForPaymentMethod(method?: string): ExpenseAccount 
     case 'school_po':
       return 'school_account';
     case 'cash':
-      // Cash is school money that happens to be in a tin; it is banked there.
-      return 'school_account';
+      return 'cash_box';
     default:
       // grant_voucher is vendor credit; personal_reimbursement has not left a
       // team account until it is actually repaid.

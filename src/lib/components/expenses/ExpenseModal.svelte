@@ -1,10 +1,23 @@
 <script lang="ts">
-  import type { Expense, ExpenseCategory, ExpenseStatus, PaymentMethod, CarrierType, DeliveryStatus } from '$lib/types';
+  import type {
+    Expense,
+    ExpenseAccount,
+    ExpenseCategory,
+    ExpenseStatus,
+    PaymentMethod,
+    CarrierType,
+    DeliveryStatus
+  } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea, Card } from '@frc2064/ui';
   import { Plus, Receipt, Trash2, ShoppingCart } from 'lucide-svelte';
   import DonorNameInput from '$lib/components/donors/DonorNameInput.svelte';
-  import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
+  import {
+    ACCOUNT_META,
+    EXPENSE_FORM_CATEGORIES,
+    EXPENSE_CATEGORY_META,
+    suggestAccountForPaymentMethod
+  } from '$lib/finance/categories';
   import { defaultSeasonId, seasonLabelFor, seasonIdOptions } from '$lib/components/finance/seasons';
   import { todayISO } from '$lib/finance/dates';
 
@@ -28,6 +41,8 @@
   let formError = $state('');
   let status = $state<ExpenseStatus>('pending_approval');
   let paymentMethod = $state<PaymentMethod>('personal_reimbursement');
+  let account = $state<ExpenseAccount>('none');
+  let accountTouched = $state(false);
   let orderNumber = $state('');
   let trackingNumber = $state('');
   let carrier = $state<CarrierType>('UPS');
@@ -51,6 +66,8 @@
       notes = expense.notes || '';
       status = expense.status;
       paymentMethod = expense.paymentMethod || 'personal_reimbursement';
+      account = expense.account ?? 'none';
+      accountTouched = false;
       orderNumber = expense.orderNumber || '';
       trackingNumber = expense.trackingNumber || '';
       carrier = expense.carrier || 'UPS';
@@ -74,6 +91,8 @@
       notes = '';
       status = 'pending_approval';
       paymentMethod = 'personal_reimbursement';
+      account = 'none';
+      accountTouched = false;
       orderNumber = '';
       trackingNumber = '';
       carrier = 'UPS';
@@ -85,6 +104,17 @@
       purchaseDate = todayISO();
     }
   });
+
+  $effect(() => {
+    if (accountTouched) return;
+    if (expense?.account) return;
+    account = suggestAccountForPaymentMethod(paymentMethod);
+  });
+
+  const accountOptions = [
+    ...Object.entries(ACCOUNT_META).map(([value, meta]) => ({ value, label: meta.label })),
+    { value: 'none', label: 'No team account (voucher or unrepaid personal purchase)' }
+  ];
 
   const seasonOptions = $derived(seasonIdOptions(cacao.seasons));
 
@@ -159,7 +189,8 @@
         status,
         seasonId,
         season,
-        paymentMethod: (status === 'purchased' || status === 'reimbursed') ? paymentMethod : expense.paymentMethod,
+        paymentMethod: (status === 'purchased' || status === 'reimbursed' || status === 'approved') ? paymentMethod : expense.paymentMethod,
+        account,
         orderNumber: orderNumber.trim() || undefined,
         trackingNumber: trackingNumber.trim() || undefined,
         carrier: trackingNumber.trim() ? carrier : undefined,
@@ -181,6 +212,7 @@
         seasonId,
         season,
         paymentMethod: paymentMethod || undefined,
+        account,
         orderNumber: orderNumber.trim() || undefined,
         trackingNumber: trackingNumber.trim() || undefined,
         carrier: trackingNumber.trim() ? carrier : undefined,
@@ -285,8 +317,18 @@
         {/if}
       </div>
 
-      <div class="grid sm:grid-cols-3 gap-3">
+      <div class="grid sm:grid-cols-2 gap-3">
         <M3Select label="Payment Method" bind:value={paymentMethod as any} options={paymentMethodOptions} />
+        <M3Select
+          label="Which account"
+          bind:value={account}
+          options={accountOptions}
+          helper="Approved expenses assigned to an account appear under Still processing until purchased"
+          onchange={() => (accountTouched = true)}
+        />
+      </div>
+
+      <div class="grid sm:grid-cols-2 gap-3">
         <M3Input
           label="Transaction Date"
           type="date"

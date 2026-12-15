@@ -125,11 +125,10 @@ describe('classifyHcbTransaction', () => {
 });
 
 describe('suggestAccountForPaymentMethod', () => {
-  it('maps the three payment methods that touch a real account', () => {
+  it('maps the payment methods that touch a real account', () => {
     expect(suggestAccountForPaymentMethod('hcb_card')).toBe('hcb_bank');
     expect(suggestAccountForPaymentMethod('school_po')).toBe('school_account');
-    // Cash is banked into the school account; there is no cash-on-hand pot.
-    expect(suggestAccountForPaymentMethod('cash')).toBe('school_account');
+    expect(suggestAccountForPaymentMethod('cash')).toBe('cash_box');
   });
 
   it('returns none for money that never leaves a team account', () => {
@@ -170,14 +169,22 @@ describe('in_kind_gifts income category', () => {
   });
 });
 
-describe('migrateAccount', () => {
-  it('moves the retired cash box into the school account', () => {
-    expect(migrateAccount('cash_box')).toBe('school_account');
+describe('student_dues income category', () => {
+  it('is a recognised income category offered on deposit forms and HCB filing', () => {
+    expect(isIncomeCategory('student_dues')).toBe(true);
+    expect(isExpenseCategory('student_dues')).toBe(false);
+    expect(DEPOSIT_FORM_CATEGORIES).toContain('student_dues');
+    expect(HCB_INCOME_CATEGORIES).toContain('student_dues');
+    expect(INCOME_CATEGORY_META.student_dues.flow).toBe('var(--color-flow-13)');
   });
+});
 
-  it('passes a live account through', () => {
+describe('migrateAccount', () => {
+  it('passes every live account through including cash_box', () => {
     expect(migrateAccount('hcb_bank')).toBe('hcb_bank');
     expect(migrateAccount('school_account')).toBe('school_account');
+    expect(migrateAccount('first_dashboard')).toBe('first_dashboard');
+    expect(migrateAccount('cash_box')).toBe('cash_box');
   });
 
   it('falls back to the school account for anything unrecognised', () => {

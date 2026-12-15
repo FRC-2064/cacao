@@ -537,3 +537,136 @@ test('contacts.list is gated, and an allowlist rather than the raw document', as
     ].sort()
   );
 });
+
+test('accounts.setBalance and grants.finish support the first_dashboard account', async () => {
+  const t = convexTest(schema);
+  const as = t.withIdentity({ tokenIdentifier: `${GOOGLE}|s9` });
+  const userId = await as.mutation(api.auth.ensureUser, {});
+  await t.run(async (ctx) => {
+    await ctx.db.patch('users', userId, { role: 'admin' });
+  });
+
+  await as.mutation(api.accounts.setBalance, {
+    key: 'first_dashboard',
+    openingBalance: 1500,
+    asOfDate: '2026-09-01'
+  });
+
+  const grantId = await t.run(async (ctx) => {
+    const seasonId = await ctx.db.insert('seasons', {
+      label: '2026-2027',
+      startDate: '2026-08-01',
+      endDate: '2027-07-31',
+      isCurrent: true
+    });
+    return ctx.db.insert('grants', {
+      title: 'NASA FRC Grant',
+      funder: 'NASA',
+      amount: 5000,
+      currency: 'USD',
+      status: 'submitted',
+      deadlineType: 'fixed',
+      priority: 'high',
+      seasonId,
+      requirements: [],
+      order: 0,
+      updatedAt: Date.now()
+    });
+  });
+
+  await as.mutation(api.grants.finish, {
+    id: grantId,
+    outcome: 'awarded',
+    awardedAmount: 5000,
+    awardedDate: '2026-10-15',
+    depositAccount: 'first_dashboard'
+  });
+
+  const accounts = await t.query(api.accounts.list, {});
+  expect(accounts).toHaveLength(1);
+  expect(accounts[0].account).toBe('first_dashboard');
+  expect(accounts[0].openingBalance).toBe(1500);
+
+  const deposits = await t.query(api.income.list, {});
+  expect(deposits).toHaveLength(1);
+  expect(deposits[0].depositAccount).toBe('first_dashboard');
+  expect(deposits[0].amount).toBe(5000);
+});
+
+test('cash_box verification, FIRST expiration, account transfers, and pending deposits round-trip without leaking person ids', async () => {
+  const t = convexTest(schema);
+  const asAdmin = t.withIdentity({ tokenIdentifier: `${GOOGLE}|recon-admin` });
+  const adminId = await asAdmin.mutation(api.auth.ensureUser, {});
+  await t.run(async (ctx) => {
+    await ctx.db.patch('users', adminId, { firstName: 'Brian', lastInitial: 'M', role: 'admin' });
+  });
+
+  await asAdmin.mutation(api.accounts.setBalance, {
+    key: 'school_account',
+    openingBalance: 29523.35,
+    asOfDate: '2026-12-08'
+  });
+  await asAdmin.mutation(api.accounts.setBalance, {
+    key: 'first_dashboard',
+    openingBalance: 850,
+    asOfDate: '2026-12-07',
+    expiresOn: '2027-06-30'
+  });
+  await asAdmin.mutation(api.accounts.setBalance, {
+    key: 'cash_box',
+    openingBalance: 1888.37,
+    asOfDate: '2026-12-14'
+  });
+
+  await asAdmin.mutation(api.accounts.addTransfer, {
+    fromAccount: 'first_dashboard',
+    toAccount: 'school_account',
+    amount: 850,
+    date: '2027-06-20',
+    notes: 'End-of-season FIRST sweep'
+  });
+
+  const anonAccounts = await t.query(api.accounts.list, {});
+  expect(anonAccounts.find((a) => a.account === 'first_dashboard')?.expiresOn).toBe('2027-06-30');
+  expect(anonAccounts.find((a) => a.account === 'cash_box')?.openingBalance).toBe(1888.37);
+
+  // Anonymous transfer listing must strip loggedById and loggedByName; signed-in resolves loggedByName.
+  const anonTransfers = await t.query(api.accounts.listTransfers, {});
+  expect(anonTransfers).toHaveLength(1);
+  expect(anonTransfers[0].fromAccount).toBe('first_dashboard');
+  expect(anonTransfers[0].toAccount).toBe('school_account');
+  expect(anonTransfers[0].loggedByName).toBeUndefined();
+  expect((anonTransfers[0] as Record<string, unknown>).loggedById).toBeUndefined();
+
+  const memberTransfers = await asAdmin.query(api.accounts.listTransfers, {});
+  expect(memberTransfers[0].loggedByName).toBe('Brian M');
+
+  // Pending student_dues deposit clears via markCleared.
+  const seasonId = await t.run(async (ctx) =>
+    ctx.db.insert('seasons', {
+      label: '2026-2027',
+      startDate: '2026-09-01',
+      endDate: '2027-08-31',
+      isCurrent: true
+    })
+  );
+  const schoolAccountId = anonAccounts.find((a) => a.account === 'school_account')!._id;
+  const depId = await asAdmin.mutation(api.income.add, {
+    title: '2026-2027 Student Dues',
+    amount: 2100,
+    category: 'student_dues',
+    accountId: schoolAccountId,
+    date: '2026-12-08',
+    status: 'pending',
+    seasonId
+  });
+
+  let rows = await t.query(api.income.list, {});
+  expect(rows[0].status).toBe('pending');
+  expect(rows[0].category).toBe('student_dues');
+
+  await asAdmin.mutation(api.income.markCleared, { id: depId, date: '2026-12-16' });
+  rows = await t.query(api.income.list, {});
+  expect(rows[0].status).toBe('cleared');
+  expect(rows[0].date).toBe('2026-12-16');
+});

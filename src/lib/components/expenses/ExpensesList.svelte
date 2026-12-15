@@ -344,6 +344,9 @@
 
 <PageHeader title="Expenses">
   {#snippet actions()}
+    {#if cacao.currentUser.role === 'admin'}
+      <a href="/money/receipts" class="btn btn-tonal"><Receipt size={18} />Receipt inbox</a>
+    {/if}
     <button
       type="button"
       class="btn btn-tonal"
@@ -611,6 +614,9 @@
       </div>
 
       <div class="flex flex-wrap items-center justify-end gap-1">
+        {#if cacao.currentUser.role === 'admin' && (entry.hcbTransaction || entry.hcbTransactionId)}
+          <a href={`/money/receipts?bank=${encodeURIComponent(entry.hcbTransaction?.id ?? entry.hcbTransactionId ?? '')}`} class="btn btn-text btn-sm">Bank receipts</a>
+        {/if}
         {#if exp}
           {#if exp.status === 'pending_approval' && cacao.currentUser.role === 'admin'}
             <button
@@ -657,6 +663,9 @@
             </button>
           {/if}
 
+          {#if cacao.currentUser.role === 'admin'}
+            <a href={`/money/receipts?expense=${encodeURIComponent(exp._id)}`} class="btn btn-text btn-sm">Linked receipts</a>
+          {/if}
           {#if exp.receiptUrl}
             <a
               href={exp.receiptUrl}

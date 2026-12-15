@@ -2,7 +2,9 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
   accountKeyValidator,
+  receiptFields, receiptStatus,
   auditActionValidator,
+  depositStatusValidator,
   entityTypeValidator,
   grantStatusValidator,
   ledgerCategoryValidator,
@@ -14,6 +16,29 @@ import {
 } from "./validators";
 
 export default defineSchema({
+  receipts: defineTable({
+    ...receiptFields,
+    status: receiptStatus,
+    expenseId: v.optional(v.id("expenses")),
+    hcbTransactionId: v.optional(v.string()),
+    reviewedById: v.optional(v.id("users")),
+    reviewedAt: v.optional(v.number()),
+  }).index("by_message", ["mailbox", "messageId"]).index("by_status", ["status"])
+    .index("by_expense", ["expenseId"]).index("by_charge", ["hcbTransactionId"])
+    .index("by_order", ["mailbox", "orderNumber", "status"])
+    .index("by_thread", ["mailbox", "threadId", "status"]),
+
+  receiptSync: defineTable({
+    mailbox: v.string(),
+    labelId: v.optional(v.string()),
+    historyId: v.optional(v.string()),
+    pageToken: v.optional(v.string()),
+    backfill: v.boolean(),
+    lastSuccess: v.optional(v.number()),
+    error: v.optional(v.string()),
+    revision: v.number(),
+  }).index("by_mailbox", ["mailbox"]),
+
   grants: defineTable({
     title: v.string(),
     funder: v.string(),
@@ -228,6 +253,8 @@ export default defineSchema({
     category: incomeCategoryValidator,
     accountId: v.id("accounts"),
     date: v.string(),
+    /** Whether the deposit has settled in the account or is still processing. Absent rows are treated as cleared. */
+    status: v.optional(depositStatusValidator),
     loggedById: v.id("users"),
     seasonId: v.id("seasons"),
     receiptUrl: v.optional(v.string()),
@@ -298,9 +325,32 @@ export default defineSchema({
     key: accountKeyValidator,
     openingBalance: v.number(),
     asOfDate: v.string(),
+    /** Optional YYYY-MM-DD expiration date (e.g. FIRST Dashboard funds expiring June 30). */
+    expiresOn: v.optional(v.string()),
+    /** Optional admin note surfaced alongside the account verification record. */
+    note: v.optional(v.string()),
     updatedAt: v.number(),
     updatedById: v.id("users"),
   }).index("by_key", ["key"]),
+
+  /**
+   * Money moved between two team accounts (e.g. sweeping leftover FIRST
+   * Dashboard funds into the Region 15 school account at season end, or
+   * banking Cashbox cash). Adjusts balances without creating fake income or
+   * spend in the ledger or Sankey.
+   */
+  accountTransfers: defineTable({
+    fromAccountId: v.id("accounts"),
+    toAccountId: v.id("accounts"),
+    amount: v.number(),
+    date: v.string(),
+    notes: v.optional(v.string()),
+    loggedById: v.id("users"),
+    updatedAt: v.number(),
+  })
+    .index("by_from_account", ["fromAccountId"])
+    .index("by_to_account", ["toAccountId"])
+    .index("by_date", ["date"]),
 
   /**
    * A signed-in browser. Holds the Google refresh token so an expired ID token
@@ -319,6 +369,7 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index("by_secret_hash", ["secretHash"])
+    .index("by_token_identifier", ["tokenIdentifier"])
     .index("by_expires_at", ["expiresAt"]),
 
   /**

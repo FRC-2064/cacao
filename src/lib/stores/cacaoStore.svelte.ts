@@ -17,6 +17,7 @@ import type {
   DeliveryStatus,
   IncomeDeposit,
   DepositAccount,
+  AccountTransfer,
   HCBOrganization,
   HCBTransaction,
   HCBDonation,
@@ -280,8 +281,9 @@ class CacaoStore {
    */
   hcbCategories = $state<HcbCategoryRow[]>([]);
 
-  // Verified account balances (opening balance re-baselines)
+  // Verified account balances (opening balance re-baselines) and inter-account transfers
   accountConfigs = $state<AccountConfig[]>([]);
+  accountTransfers = $state<AccountTransfer[]>([]);
 
   /**
    * Account row ids keyed by slug.
@@ -366,6 +368,7 @@ class CacaoStore {
       'teamInfo',
       'wishlist',
       'accounts',
+      'accountTransfers',
       'seasons',
       'hcbCategories'
     ]);
@@ -518,6 +521,17 @@ class CacaoStore {
           this.accountConfigs = rows;
           this.accountIds = Object.fromEntries(rows.map((a) => [a.account, a._id]));
           settle('accounts');
+        },
+        onError
+      )
+    );
+    track(
+      client.onUpdate(
+        api.accounts.listTransfers,
+        {},
+        (rows) => {
+          this.accountTransfers = rows;
+          settle('accountTransfers');
         },
         onError
       )
@@ -931,7 +945,7 @@ class CacaoStore {
   async finishGrant(
     grantId: string,
     outcome: GrantOutcome,
-    award?: { amount: number; date: string }
+    award?: { amount: number; date: string; depositAccount?: 'school_account' | 'first_dashboard' }
   ) {
     if (!this.ensureCanEdit()) return;
     const grant = this.grants.find((g) => g._id === grantId);
@@ -946,6 +960,8 @@ class CacaoStore {
       return;
     }
 
+    const depositAccount = award?.depositAccount ?? 'school_account';
+
     // Not optimistic, unlike the rest of the write path: `grants.finish` also
     // inserts the `incomeDeposits` row for the award, in the same transaction
     // as the status change. Guessing that row's shape here and having the next
@@ -957,11 +973,12 @@ class CacaoStore {
         id: asId<'grants'>(grantId),
         outcome,
         awardedAmount: outcome === 'awarded' ? award!.amount : undefined,
-        awardedDate: outcome === 'awarded' ? award!.date : undefined
+        awardedDate: outcome === 'awarded' ? award!.date : undefined,
+        depositAccount: outcome === 'awarded' ? depositAccount : undefined
       });
       this.showToast(
         outcome === 'awarded'
-          ? `Awarded — $${award!.amount.toLocaleString('en-US')} recorded against the Region 15 account`
+          ? `Awarded — $${award!.amount.toLocaleString('en-US')} recorded against ${ACCOUNT_META[depositAccount].label}`
           : `Marked "${grant.title}" as ${outcome}`
       );
     } catch (e) {
@@ -1260,7 +1277,7 @@ class CacaoStore {
     const accountId = this.accountIdFor(newDeposit.depositAccount);
     if (!accountId) {
       this.showToast(
-        `No ${newDeposit.depositAccount} account is configured to book this against`,
+        `No ${ACCOUNT_META[newDeposit.depositAccount].label} balance is configured yet — ask an admin to verify it first`,
         'error'
       );
       return;
@@ -1270,6 +1287,7 @@ class CacaoStore {
     const id = `inc_${now}_${Math.random().toString(36).substring(2, 6)}`;
     const deposit: IncomeDeposit = {
       ...newDeposit,
+      status: newDeposit.status ?? 'cleared',
       _id: id,
       updatedAt: now
     };
@@ -1304,6 +1322,7 @@ class CacaoStore {
       category: d.category,
       accountId,
       date: d.date,
+      ...(d.status !== undefined ? { status: d.status } : {}),
       seasonId: asId<'seasons'>(d.seasonId),
       receiptUrl: d.receiptUrl,
       notes: d.notes,
@@ -1319,7 +1338,7 @@ class CacaoStore {
     const accountId = this.accountIdFor(updated.depositAccount);
     if (!accountId) {
       this.showToast(
-        `No ${updated.depositAccount} account is configured to book this against`,
+        `No ${ACCOUNT_META[updated.depositAccount].label} balance is configured yet — ask an admin to verify it first`,
         'error'
       );
       return;
@@ -1334,6 +1353,26 @@ class CacaoStore {
       });
     }
     this.showToast(`Saved changes to "${updated.title}"`);
+  }
+
+  markDepositCleared(id: string, date?: string) {
+    if (!this.ensureCanEdit()) return;
+    const index = this.incomeDeposits.findIndex((d) => d._id === id);
+    if (index === -1) return;
+
+    const current = this.incomeDeposits[index];
+    this.incomeDeposits[index] = {
+      ...current,
+      status: 'cleared',
+      ...(date ? { date } : {}),
+      updatedAt: Date.now()
+    };
+    this.incomeDeposits = [...this.incomeDeposits];
+    this.push(api.income.markCleared, {
+      id: asId<'incomeDeposits'>(id),
+      ...(date ? { date } : {})
+    });
+    this.showToast(`Marked "${current.title}" as cleared`);
   }
 
   deleteIncomeDeposit(id: string) {
@@ -1728,6 +1767,23 @@ class CacaoStore {
     this.showToast(`${user.displayName} is now a ${role}`);
   }
 
+  async deleteUser(userId: string): Promise<boolean> {
+    if (this.currentUser.role !== 'admin' || this.currentUser._id === userId) return false;
+    const client = getConvexClient();
+    if (!client) {
+      this.showToast('Connect to the server to delete a member', 'error');
+      return false;
+    }
+    try {
+      await client.mutation(api.users.remove, { userId: asId<'users'>(userId) });
+      this.showToast('Member deleted from the roster');
+      return true;
+    } catch (e) {
+      this.showToast(`Could not delete the member: ${e instanceof Error ? e.message : String(e)}`, 'error');
+      return false;
+    }
+  }
+
   /**
    * Revoke access. Their Google account is untouched -- we only stop
    * answering: the roster row drops to `viewer`, so the next token they
@@ -1757,22 +1813,103 @@ class CacaoStore {
    * repeatedly during audits, not a one-time setup step, so it always writes
    * the values the admin just typed rather than merging partial input.
    */
-  setAccountBalance(account: Account, openingBalance: number, asOfDate: string) {
+  setAccountBalance(
+    account: Account,
+    openingBalance: number,
+    asOfDate: string,
+    options?: { expiresOn?: string | null; note?: string | null }
+  ) {
     if (this.currentUser.role !== 'admin') {
       this.showToast('Only admins can set account balances', 'error');
       return;
     }
 
     const existing = this.accountConfigs.find((c) => c.account === account);
-    const next = { account, openingBalance, asOfDate };
+    const nextExpiresOn =
+      options && 'expiresOn' in options
+        ? options.expiresOn?.trim() || undefined
+        : existing?.expiresOn;
+    const nextNote =
+      options && 'note' in options ? options.note?.trim() || undefined : existing?.note;
+
+    const next: AccountConfig = {
+      account,
+      openingBalance,
+      asOfDate,
+      expiresOn: nextExpiresOn,
+      note: nextNote
+    };
     this.accountConfigs = existing
       ? this.accountConfigs.map((c) => (c.account === account ? next : c))
       : [...this.accountConfigs, next];
 
     // The mutation takes the account's `key` slug, not the `account` name the
     // finance modules read it under.
-    this.push(api.accounts.setBalance, { key: account, openingBalance, asOfDate });
+    this.push(api.accounts.setBalance, {
+      key: account,
+      openingBalance,
+      asOfDate,
+      ...(options && 'expiresOn' in options ? { expiresOn: options.expiresOn ?? null } : {}),
+      ...(options && 'note' in options ? { note: options.note ?? null } : {})
+    });
     this.showToast(`${ACCOUNT_META[account].label} verified at $${openingBalance.toFixed(2)}`);
+  }
+
+  addAccountTransfer(input: {
+    fromAccount: Account;
+    toAccount: Account;
+    amount: number;
+    date: string;
+    notes?: string;
+  }) {
+    if (this.currentUser.role !== 'admin') {
+      this.showToast('Only admins can record account transfers', 'error');
+      return;
+    }
+    if (input.fromAccount === input.toAccount) {
+      this.showToast('Choose two different accounts for a transfer', 'error');
+      return;
+    }
+    if (!Number.isFinite(input.amount) || input.amount <= 0) {
+      this.showToast('Transfer amount must be greater than zero', 'error');
+      return;
+    }
+
+    const now = Date.now();
+    const optimistic: AccountTransfer = {
+      _id: `xfer_${now}_${Math.random().toString(36).substring(2, 6)}`,
+      fromAccount: input.fromAccount,
+      toAccount: input.toAccount,
+      amount: input.amount,
+      date: input.date,
+      notes: input.notes?.trim() || undefined,
+      updatedAt: now,
+      loggedByName: this.currentUser.displayName
+    };
+    this.accountTransfers = [optimistic, ...this.accountTransfers];
+    this.push(api.accounts.addTransfer, {
+      fromAccount: input.fromAccount,
+      toAccount: input.toAccount,
+      amount: input.amount,
+      date: input.date,
+      notes: input.notes?.trim() || undefined
+    });
+    this.showToast(
+      `Recorded $${input.amount.toFixed(2)} transfer from ${ACCOUNT_META[input.fromAccount].label} to ${ACCOUNT_META[input.toAccount].label}`
+    );
+  }
+
+  deleteAccountTransfer(id: string) {
+    if (this.currentUser.role !== 'admin') {
+      this.showToast('Only admins can delete account transfers', 'error');
+      return;
+    }
+    const existing = this.accountTransfers.find((t) => t._id === id);
+    if (!existing) return;
+
+    this.accountTransfers = this.accountTransfers.filter((t) => t._id !== id);
+    this.push(api.accounts.removeTransfer, { id: asId<'accountTransfers'>(id) });
+    this.showToast('Transfer removed', 'info');
   }
 
   // ── Bank transaction categories ──────────────────────────────────────
@@ -1900,6 +2037,7 @@ class CacaoStore {
       configs: this.accountConfigs,
       deposits: this.incomeDeposits,
       expenses: this.expenses,
+      transfers: this.accountTransfers,
       hcbMeasuredBalance: this.hcbOrg ? (this.hcbOrg.balances?.balance_cents ?? 0) / 100 : undefined,
       hcbBalanceIsStale
     });
@@ -1937,6 +2075,12 @@ class CacaoStore {
     const schoolAccountDepositsTotal = this.incomeDeposits
       .filter((d) => d.depositAccount === 'school_account')
       .reduce((sum, d) => sum + (d.amount || 0), 0);
+    const firstDashboardDepositsTotal = this.incomeDeposits
+      .filter((d) => d.depositAccount === 'first_dashboard')
+      .reduce((sum, d) => sum + (d.amount || 0), 0);
+    const cashBoxDepositsTotal = this.incomeDeposits
+      .filter((d) => d.depositAccount === 'cash_box')
+      .reduce((sum, d) => sum + (d.amount || 0), 0);
 
     // Live Hack Club Bank (HCB) figures
     const hcbBalanceDollars = (this.hcbOrg?.balances?.balance_cents || 0) / 100;
@@ -1965,6 +2109,8 @@ class CacaoStore {
       totalFundraiserIncome,
       hcbDepositsTotal,
       schoolAccountDepositsTotal,
+      firstDashboardDepositsTotal,
+      cashBoxDepositsTotal,
       hcbBalanceDollars,
       hcbTotalRaisedDollars,
       staleSponsorsCount: staleSponsors.length

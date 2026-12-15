@@ -363,10 +363,15 @@ export const finish = mutation({
     awardedAmount: v.optional(v.number()),
     /** Required for an award: the day the money was received. */
     awardedDate: v.optional(v.string()),
+    /** Where the award money landed. Defaults to the school account. */
+    depositAccount: v.optional(
+      v.union(v.literal("school_account"), v.literal("first_dashboard"))
+    ),
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
     const { id, outcome, awardedAmount, awardedDate } = args;
+    const depositAccount = args.depositAccount ?? "school_account";
 
     const grant = await ctx.db.get("grants", id);
     if (!grant) throw new Error("Grant not found");
@@ -388,14 +393,17 @@ export const finish = mutation({
         throw new Error("An awarded grant needs the date the money was received");
       }
 
-      // Grant money is paid to the school activity account, never into HCB.
-      const schoolAccount = await ctx.db
+      // Grant money is paid to the school activity account or the FIRST
+      // Dashboard, never into HCB.
+      const targetAccount = await ctx.db
         .query("accounts")
-        .withIndex("by_key", (q) => q.eq("key", "school_account"))
+        .withIndex("by_key", (q) => q.eq("key", depositAccount))
         .unique();
-      if (!schoolAccount) {
+      if (!targetAccount) {
+        const accountName =
+          depositAccount === "first_dashboard" ? "FIRST Dashboard account" : "school account";
         throw new Error(
-          "No school account is configured yet. Ask an admin to set its opening balance first."
+          `No ${accountName} is configured yet. Ask an admin to set its opening balance first.`
         );
       }
 
@@ -411,7 +419,7 @@ export const finish = mutation({
         title: grant.title,
         amount: awardedAmount,
         category: "grants",
-        accountId: schoolAccount._id,
+        accountId: targetAccount._id,
         date: awardedDate,
         loggedById: actor._id,
         // The award is recorded against the grant's own season -- the

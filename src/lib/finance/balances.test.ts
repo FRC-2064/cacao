@@ -3,8 +3,10 @@ import {
   computeBalances,
   expenseDebitsAccount,
   expenseEffectiveDate,
+  expenseIsPendingOutflow,
   type BalanceExpense,
   type BalanceDeposit,
+  type BalanceTransfer,
   type AccountConfig
 } from './balances';
 
@@ -74,7 +76,17 @@ describe('expenseDebitsAccount', () => {
 });
 
 describe('expenseEffectiveDate', () => {
-  it('prefers the reimbursement date when reimbursed', () => {
+  it('prefers the human-asserted calendar date over audit timestamps', () => {
+    const e = expense({
+      status: 'purchased',
+      date: '2026-06-15',
+      purchasedAt: Date.parse('2026-12-15T12:00:00Z'),
+      createdAt: Date.parse('2026-12-15T12:00:00Z')
+    });
+    expect(expenseEffectiveDate(e)).toBe('2026-06-15');
+  });
+
+  it('prefers the reimbursement date when reimbursed and date is absent', () => {
     const e = expense({
       status: 'reimbursed',
       reimbursedAt: Date.parse('2026-07-15T00:00:00Z'),
@@ -89,6 +101,19 @@ describe('expenseEffectiveDate', () => {
 
   it('falls back to the created date when never purchased', () => {
     expect(expenseEffectiveDate(expense({ purchasedAt: undefined }))).toBe('2026-05-01');
+  });
+});
+
+describe('expenseIsPendingOutflow', () => {
+  it('is true for an approved expense assigned to a real account', () => {
+    expect(expenseIsPendingOutflow(expense({ status: 'approved', account: 'school_account' }))).toBe(true);
+  });
+
+  it('is false for approved expenses with no account, or non-approved statuses', () => {
+    expect(expenseIsPendingOutflow(expense({ status: 'approved', account: 'none' }))).toBe(false);
+    expect(expenseIsPendingOutflow(expense({ status: 'approved', account: undefined }))).toBe(false);
+    expect(expenseIsPendingOutflow(expense({ status: 'purchased', account: 'school_account' }))).toBe(false);
+    expect(expenseIsPendingOutflow(expense({ status: 'pending_approval', account: 'school_account' }))).toBe(false);
   });
 });
 
@@ -116,13 +141,29 @@ describe('computeBalances', () => {
     expect(balanceOf(result, 'school_account').computed).toBe(1000);
   });
 
-  it('includes activity dated exactly on the as-of date', () => {
+  it('excludes activity dated on the as-of date itself (already inside the verified statement)', () => {
     const result = computeBalances({
       configs: [config({ asOfDate: '2026-06-01' })],
       deposits: [deposit({ date: '2026-06-01', amount: 500 })],
-      expenses: []
+      expenses: [expense({ date: '2026-06-01', amount: 200 })]
     });
-    expect(balanceOf(result, 'school_account').computed).toBe(1500);
+    expect(balanceOf(result, 'school_account').computed).toBe(1000);
+  });
+
+  it('does not double-subtract a historical expense logged after the verification date', () => {
+    const result = computeBalances({
+      configs: [config({ openingBalance: 29523.35, asOfDate: '2026-12-08' })],
+      deposits: [],
+      expenses: [
+        expense({
+          amount: 300,
+          date: '2026-06-15',
+          purchasedAt: Date.parse('2026-12-15T12:00:00Z'),
+          createdAt: Date.parse('2026-12-15T12:00:00Z')
+        })
+      ]
+    });
+    expect(balanceOf(result, 'school_account').computed).toBe(29523.35);
   });
 
   it('debits finalPaidAmount when present, not the estimate', () => {
@@ -162,9 +203,33 @@ describe('computeBalances', () => {
     expect(balanceOf(result, 'school_account').openingBalance).toBe(0);
   });
 
-  it('returns a row for both accounts every time', () => {
+  it('returns a row for every account every time', () => {
     const result = computeBalances({ configs: [], deposits: [], expenses: [] });
-    expect(result.map((b) => b.account).sort()).toEqual(['hcb_bank', 'school_account']);
+    expect(result.map((b) => b.account).sort()).toEqual([
+      'cash_box',
+      'first_dashboard',
+      'hcb_bank',
+      'school_account'
+    ]);
+  });
+
+  it('computes the FIRST Dashboard balance from its baseline, deposits, and expenses', () => {
+    const result = computeBalances({
+      configs: [config({ account: 'first_dashboard', openingBalance: 2500, asOfDate: '2026-09-01' })],
+      deposits: [deposit({ depositAccount: 'first_dashboard', amount: 3000, date: '2026-10-01' })],
+      expenses: [
+        expense({
+          account: 'first_dashboard',
+          amount: 6000,
+          finalPaidAmount: 5000,
+          purchasedAt: Date.parse('2026-11-01T12:00:00Z')
+        })
+      ]
+    });
+    const first = balanceOf(result, 'first_dashboard');
+    expect(first.source).toBe('computed');
+    expect(first.computed).toBe(500);
+    expect(first.balance).toBe(500);
   });
 
   /**
@@ -232,12 +297,13 @@ describe('computeBalances', () => {
 
   it('never marks a non-HCB account unavailable -- its books are the answer', () => {
     const result = computeBalances({
-      configs: [config()],
+      configs: [config(), config({ account: 'first_dashboard' })],
       deposits: [],
       expenses: [],
       hcbMeasuredBalance: 214.81
     });
     expect(balanceOf(result, 'school_account').source).toBe('computed');
+    expect(balanceOf(result, 'first_dashboard').source).toBe('computed');
   });
 
   it('is unaffected by season: the same input always gives the same answer', () => {
@@ -252,5 +318,96 @@ describe('computeBalances', () => {
     // calls must agree, and the 2024 deposit and 2027 expense both count.
     expect(balanceOf(computeBalances(input), 'school_account').computed).toBe(1300);
     expect(balanceOf(computeBalances(input), 'school_account').computed).toBe(1300);
+  });
+
+  it('tracks pending deposits and approved outflows without distorting settled balances', () => {
+    // Mirrors the Dec 2026 Team 2064 reconciliation.
+    const result = computeBalances({
+      configs: [
+        config({ account: 'school_account', openingBalance: 29523.35, asOfDate: '2026-12-08' }),
+        config({
+          account: 'first_dashboard',
+          openingBalance: 850,
+          asOfDate: '2026-12-07',
+          expiresOn: '2027-06-30'
+        }),
+        config({ account: 'cash_box', openingBalance: 1888.37, asOfDate: '2026-12-14' })
+      ],
+      deposits: [
+        deposit({
+          depositAccount: 'school_account',
+          amount: 2100,
+          date: '2026-12-01',
+          status: 'pending'
+        }),
+        deposit({
+          depositAccount: 'school_account',
+          amount: 500,
+          date: '2026-12-05',
+          status: 'pending'
+        })
+      ],
+      expenses: [
+        expense({
+          account: 'school_account',
+          amount: 3500,
+          status: 'approved',
+          date: '2026-12-08'
+        })
+      ],
+      hcbMeasuredBalance: 296.01,
+      hcbBalanceIsStale: false
+    });
+
+    const school = balanceOf(result, 'school_account');
+    expect(school.balance).toBeCloseTo(29523.35, 2);
+    expect(school.pendingIn).toBe(2600);
+    expect(school.pendingOut).toBe(3500);
+    expect(school.projected).toBeCloseTo(28623.35, 2);
+
+    const first = balanceOf(result, 'first_dashboard');
+    expect(first.balance).toBe(850);
+    expect(first.expiresOn).toBe('2027-06-30');
+
+    const cash = balanceOf(result, 'cash_box');
+    expect(cash.balance).toBeCloseTo(1888.37, 2);
+
+    const onHandTotal = result.reduce((s, b) => s + b.balance, 0);
+    const availableTotal = result.reduce((s, b) => s + b.projected, 0);
+    expect(onHandTotal).toBeCloseTo(32557.73, 2);
+    expect(availableTotal).toBeCloseTo(31657.73, 2);
+  });
+
+  it('applies inter-account transfers after asOfDate without changing the combined total', () => {
+    const transfers: BalanceTransfer[] = [
+      {
+        fromAccount: 'first_dashboard',
+        toAccount: 'school_account',
+        amount: 850,
+        date: '2027-06-15'
+      },
+      // Already included inside the Dec 8 / Dec 14 verified baselines:
+      {
+        fromAccount: 'cash_box',
+        toAccount: 'school_account',
+        amount: 200,
+        date: '2026-12-01'
+      }
+    ];
+
+    const result = computeBalances({
+      configs: [
+        config({ account: 'school_account', openingBalance: 29523.35, asOfDate: '2026-12-08' }),
+        config({ account: 'first_dashboard', openingBalance: 850, asOfDate: '2026-12-07' }),
+        config({ account: 'cash_box', openingBalance: 1888.37, asOfDate: '2026-12-14' })
+      ],
+      deposits: [],
+      expenses: [],
+      transfers
+    });
+
+    expect(balanceOf(result, 'first_dashboard').balance).toBe(0);
+    expect(balanceOf(result, 'school_account').balance).toBeCloseTo(30373.35, 2);
+    expect(balanceOf(result, 'cash_box').balance).toBeCloseTo(1888.37, 2);
   });
 });

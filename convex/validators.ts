@@ -159,8 +159,14 @@ export const incomeCategoryValidator = v.union(
   v.literal("major_donors"),
   v.literal("community_donations"),
   v.literal("fundraising"),
+  v.literal("student_dues"),
   v.literal("in_kind_gifts"),
   v.literal("uncategorized")
+);
+
+export const depositStatusValidator = v.union(
+  v.literal("cleared"),
+  v.literal("pending")
 );
 
 /**
@@ -176,6 +182,7 @@ export const ledgerCategoryValidator = v.union(
   v.literal("major_donors"),
   v.literal("community_donations"),
   v.literal("fundraising"),
+  v.literal("student_dues"),
   v.literal("in_kind_gifts"),
   v.literal("robot_parts"),
   v.literal("tools_shop"),
@@ -196,13 +203,15 @@ export const wishlistSourceValidator = v.union(
 );
 
 /**
- * The two places team money sits. Cash collected at fundraisers is banked into
- * the school account, so there is no separate cash-on-hand pot. Mirrors
- * `Account` in `src/lib/finance/categories.ts`.
+ * The four places team money sits: Hack Club Bank, Region 15 school account,
+ * FIRST Dashboard, and the physical Cashbox in the shop. Mirrors `Account` in
+ * `src/lib/finance/categories.ts`.
  */
 export const accountKeyValidator = v.union(
   v.literal("hcb_bank"),
-  v.literal("school_account")
+  v.literal("school_account"),
+  v.literal("first_dashboard"),
+  v.literal("cash_box")
 );
 
 /** Mirrors the inline union on `auditLogs.entityType` in `schema.ts`. */
@@ -215,3 +224,20 @@ export const entityTypeValidator = v.union(
   v.literal("wishlist"),
   v.literal("system")
 );
+
+export const receiptStatus = v.union(v.literal("pending"), v.literal("linked"), v.literal("dismissed"));
+export const receiptFields = {
+  mailbox: v.string(),
+  messageId: v.string(),
+  threadId: v.optional(v.string()),
+  subject: v.string(),
+  vendor: v.string(),
+  date: v.string(),
+  excerpt: v.string(),
+  total: v.optional(v.number()),
+  orderNumber: v.optional(v.string()),
+  shipping: v.boolean(),
+  original: v.optional(v.id("_storage")),
+  attachments: v.array(v.object({ index: v.number(), name: v.string() })),
+  notice: v.optional(v.string()),
+};

@@ -100,7 +100,8 @@ beforeAll(async () => {
   if (!accounts) throw new Error('the store did not subscribe to api.accounts.list');
   accounts.onRows([
     { _id: 'account_school', account: 'school_account', openingBalance: 0, asOfDate: '2026-01-01' },
-    { _id: 'account_hcb', account: 'hcb_bank', openingBalance: 0, asOfDate: '2026-01-01' }
+    { _id: 'account_hcb', account: 'hcb_bank', openingBalance: 0, asOfDate: '2026-01-01' },
+    { _id: 'account_first', account: 'first_dashboard', openingBalance: 0, asOfDate: '2026-01-01' }
   ]);
 });
 
@@ -239,6 +240,9 @@ describe('accountId on an expense', () => {
     cacao.expenses = [EXPENSE];
     cacao.updateExpense({ ...EXPENSE, account: 'school_account' });
     expect(argsOf(api.expenses.update).accountId).toBe('account_school');
+
+    cacao.updateExpense({ ...EXPENSE, account: 'first_dashboard' });
+    expect(argsOf(api.expenses.update).accountId).toBe('account_first');
   });
 
   it('is omitted when the expense has no account at all', () => {

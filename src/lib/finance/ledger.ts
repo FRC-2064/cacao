@@ -68,6 +68,7 @@ export interface LedgerDeposit {
   taxYear?: number;
   depositAccount: Account;
   date: string;
+  status?: 'cleared' | 'pending';
   season: string;
 }
 
@@ -251,7 +252,9 @@ export function buildLedger(input: {
       direction: 'in' as Direction,
       amountCents: Math.round(d.amount * 100),
       dateMs: Date.parse(d.date),
-      claimsHcb: d.depositAccount === 'hcb_bank'
+      // Pending logged deposits have not settled at the bank yet, so they
+      // must not absorb a cleared HCB bank transaction match.
+      claimsHcb: d.depositAccount === 'hcb_bank' && d.status !== 'pending'
     }))
   ];
 

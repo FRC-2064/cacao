@@ -1,7 +1,7 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { UserRole } from '$lib/types';
-  import { ACCOUNT_META } from '$lib/finance/categories';
+  import { ACCOUNT_META, type Account } from '$lib/finance/categories';
   import { computeBalances, EPOCH_DATE, type AccountBalance } from '$lib/finance/balances';
   import {
     PageHeader,
@@ -16,16 +16,22 @@
     StatusPill,
     EmptyState,
     M3Input,
+    M3Select,
+    M3Modal,
     type FilterOption,
     type StatusTone
   } from '@frc2064/ui';
   import { localDay, formatDay, todayISO } from '$lib/finance/dates';
   import {
+    ArrowLeftRight,
+    Banknote,
     History,
     Download,
     Landmark,
     School,
+    Trophy,
     ShieldCheck,
+    Trash2,
     Users
   } from 'lucide-svelte';
   import { flip } from 'svelte/animate';
@@ -37,10 +43,62 @@
   // Keyed so editing one account's fields never touches another's, and absent
   // until the admin actually types -- `draftFor` then seeds the fields from the
   // current server values, so an untouched row never counts as edited.
-  type BalanceDraft = { openingBalance: string; asOfDate: string };
+  type BalanceDraft = { openingBalance: string; asOfDate: string; expiresOn: string };
   let drafts = $state<Record<string, BalanceDraft>>({});
 
+  // Account transfer form state (e.g. FIRST -> Region 15 end-of-season sweep, Cashbox -> Region 15).
+  let transferFrom = $state<Account>('first_dashboard');
+  let transferTo = $state<Account>('school_account');
+  let transferAmount = $state<string>('');
+  let transferDate = $state<string>(todayISO());
+  let transferNotes = $state<string>('');
+  let transferError = $state<string>('');
+
+  const accountSelectOptions = Object.entries(ACCOUNT_META).map(([value, meta]) => ({
+    value,
+    label: meta.label
+  }));
+
+  function submitTransfer() {
+    const parsed = Number(transferAmount);
+    if (transferFrom === transferTo) {
+      transferError = 'Choose two different accounts for a transfer.';
+      return;
+    }
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      transferError = 'Enter a transfer amount greater than zero.';
+      return;
+    }
+    if (!transferDate) {
+      transferError = 'Select the transfer date.';
+      return;
+    }
+    transferError = '';
+    cacao.addAccountTransfer({
+      fromAccount: transferFrom,
+      toAccount: transferTo,
+      amount: parsed,
+      date: transferDate,
+      notes: transferNotes.trim() || undefined
+    });
+    transferAmount = '';
+    transferNotes = '';
+  }
+
   let rosterFilter = $state<string>('all');
+  let deleteUserId = $state<string | null>(null);
+  let deleting = $state(false);
+  const deleteTarget = $derived(cacao.users.find((user) => user._id === deleteUserId));
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleting) return;
+    deleting = true;
+    try {
+      if (await cacao.deleteUser(deleteTarget._id)) deleteUserId = null;
+    } finally {
+      deleting = false;
+    }
+  }
   let auditFilter = $state<string>('all');
 
   const viewOptions = $derived([
@@ -58,7 +116,12 @@
     cacao.accountBalances.filter((b) => b.account !== 'hcb_bank')
   );
 
-  const ACCOUNT_ICONS = { hcb_bank: Landmark, school_account: School };
+  const ACCOUNT_ICONS: Record<Account, typeof Landmark> = {
+    hcb_bank: Landmark,
+    school_account: School,
+    first_dashboard: Trophy,
+    cash_box: Banknote
+  };
 
   const money = (n: number) =>
     n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
@@ -83,7 +146,8 @@
     const never = bal.asOfDate === EPOCH_DATE;
     return {
       openingBalance: never ? '' : String(bal.openingBalance),
-      asOfDate: never ? todayISO() : bal.asOfDate
+      asOfDate: never ? todayISO() : bal.asOfDate,
+      expiresOn: bal.expiresOn ?? ''
     };
   }
 
@@ -100,13 +164,21 @@
     const rows = computeBalances({
       configs: [{ account: bal.account, openingBalance, asOfDate }],
       deposits: cacao.incomeDeposits,
-      expenses: cacao.expenses
+      expenses: cacao.expenses,
+      transfers: cacao.accountTransfers
     });
     return rows.find((r) => r.account === bal.account)?.computed ?? openingBalance;
   }
 
-  function saveBalance(bal: AccountBalance, openingBalance: number, asOfDate: string) {
-    cacao.setAccountBalance(bal.account, openingBalance, asOfDate);
+  function saveBalance(
+    bal: AccountBalance,
+    openingBalance: number,
+    asOfDate: string,
+    expiresOn: string
+  ) {
+    cacao.setAccountBalance(bal.account, openingBalance, asOfDate, {
+      expiresOn: expiresOn.trim() || null
+    });
     delete drafts[bal.account];
   }
 
@@ -232,7 +304,10 @@
           {@const valid =
             draft.openingBalance.trim() !== '' && Number.isFinite(typed) && draft.asOfDate !== ''}
           {@const pending =
-            valid && (typed !== bal.openingBalance || draft.asOfDate !== bal.asOfDate)}
+            valid &&
+            (typed !== bal.openingBalance ||
+              draft.asOfDate !== bal.asOfDate ||
+              draft.expiresOn.trim() !== (bal.expiresOn ?? ''))}
           {@const never = bal.asOfDate === EPOCH_DATE && !pending}
           {@const baseline = pending ? typed : bal.openingBalance}
           {@const today = pending ? previewBalance(bal, typed, draft.asOfDate) : bal.computed}
@@ -288,7 +363,7 @@
               </div>
             </div>
 
-            <div class="grid gap-3 pt-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+            <div class="grid gap-3 pt-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
               <M3Input
                 id="verified-balance-{bal.account}"
                 label="Balance on the statement ($)"
@@ -304,6 +379,13 @@
                 value={draft.asOfDate}
                 oninput={(e) => editDraft(bal, { asOfDate: e.currentTarget.value })}
               />
+              <M3Input
+                id="expires-on-{bal.account}"
+                label="Funds expire on (optional)"
+                type="date"
+                value={draft.expiresOn}
+                oninput={(e) => editDraft(bal, { expiresOn: e.currentTarget.value })}
+              />
               <div class="flex items-center gap-2">
                 {#if pending}
                   <button
@@ -318,7 +400,7 @@
                   type="button"
                   class="btn btn-filled btn-sm flex-1 sm:flex-none"
                   disabled={!pending}
-                  onclick={() => saveBalance(bal, typed, draft.asOfDate)}
+                  onclick={() => saveBalance(bal, typed, draft.asOfDate, draft.expiresOn)}
                 >
                   Save
                 </button>
@@ -332,6 +414,99 @@
         Hack Club Bank is not listed. Its balance comes straight from the bank, so there is nothing to
         verify by hand.
       </p>
+    </Card>
+
+    <Card tag="section" padding="md" class="space-y-4">
+      <SectionHeader
+        title="Account transfers"
+        subtitle="Record money moved between team accounts (such as sweeping leftover FIRST funds to Region 15 or banking Cashbox cash) without counting it as new income or spending."
+      />
+
+      <form
+        class="space-y-3"
+        onsubmit={(e) => {
+          e.preventDefault();
+          submitTransfer();
+        }}
+      >
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <M3Select
+            label="From account"
+            bind:value={transferFrom as any}
+            options={accountSelectOptions}
+          />
+          <M3Select
+            label="To account"
+            bind:value={transferTo as any}
+            options={accountSelectOptions}
+          />
+          <M3Input
+            id="transfer-amount"
+            label="Amount ($)"
+            type="number"
+            placeholder="0.00"
+            bind:value={transferAmount}
+          />
+          <M3Input
+            id="transfer-date"
+            label="Transfer date"
+            type="date"
+            bind:value={transferDate}
+          />
+        </div>
+
+        <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <M3Input
+            id="transfer-notes"
+            label="Notes (optional)"
+            placeholder="e.g. End-of-season FIRST sweep to school account"
+            bind:value={transferNotes}
+          />
+          <button type="submit" class="btn btn-filled btn-sm">
+            <ArrowLeftRight size={16} />
+            <span>Record transfer</span>
+          </button>
+        </div>
+
+        {#if transferError}
+          <p class="field-error" role="alert">{transferError}</p>
+        {/if}
+      </form>
+
+      {#if cacao.accountTransfers.length > 0}
+        <SegmentedList ariaLabel="Recorded account transfers">
+          {#each cacao.accountTransfers as xfer (xfer._id)}
+            <div animate:flip={listRow.flip} role="listitem">
+              <SegmentedRow
+                title={`${ACCOUNT_META[xfer.fromAccount].label} → ${ACCOUNT_META[xfer.toAccount].label}`}
+                subtitle={[formatDay(xfer.date), xfer.notes].filter(Boolean).join(' · ')}
+              >
+                {#snippet leading()}
+                  <ArrowLeftRight size={18} style="color: var(--color-on-surface-variant)" aria-hidden="true" />
+                {/snippet}
+                {#snippet trailing()}
+                  <div class="flex items-center gap-2">
+                    <span class="type-title type-num">{money(xfer.amount)}</span>
+                    <button
+                      type="button"
+                      class="icon-btn icon-btn-sm"
+                      title="Delete transfer"
+                      aria-label="Delete transfer"
+                      onclick={() => {
+                        if (confirm('Delete this account transfer?')) {
+                          cacao.deleteAccountTransfer(xfer._id);
+                        }
+                      }}
+                    >
+                      <Trash2 size={16} aria-hidden="true" style="color: var(--color-error)" />
+                    </button>
+                  </div>
+                {/snippet}
+              </SegmentedRow>
+            </div>
+          {/each}
+        </SegmentedList>
+      {/if}
     </Card>
   {/if}
 
@@ -392,7 +567,7 @@
     <section class="space-y-3">
       <SectionHeader
         title="Team roster"
-        subtitle="Change what someone can do. Dropping a member to viewer is how both graduating and revoking access are recorded."
+        subtitle="Change a member’s role or delete them from the roster."
       />
 
       <FilterBar options={rosterFilterOptions} bind:value={rosterFilter} />
@@ -448,6 +623,17 @@
                         <option value={opt.value}>{opt.label}</option>
                       {/each}
                     </select>
+                    {#if cacao.currentUser.role === 'admin'}
+                      <button
+                        type="button"
+                        class="icon-btn icon-btn-sm"
+                        title={`Delete ${user.displayName} from the roster`}
+                        aria-label={`Delete ${user.displayName} from the roster`}
+                        onclick={() => (deleteUserId = user._id)}
+                      >
+                        <Trash2 size={16} aria-hidden="true" style="color: var(--color-error)" />
+                      </button>
+                    {/if}
                   {/if}
                 {/snippet}
               </SegmentedRow>
@@ -456,6 +642,22 @@
         </SegmentedList>
       {/if}
     </section>
+    <M3Modal
+      open={!!deleteTarget && cacao.currentUser.role === 'admin'}
+      title={`Delete ${deleteTarget?.displayName ?? 'member'} from the roster?`}
+      description="Their grant assignments will be cleared. Past financial records will stay, but their name will no longer appear on them. If they sign in again, they’ll start as a viewer."
+      maxWidth="sm"
+      onclose={() => { if (!deleting) deleteUserId = null; }}
+    >
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn btn-text" disabled={deleting} onclick={() => (deleteUserId = null)}>
+          Cancel
+        </button>
+        <button type="button" class="btn btn-danger" disabled={deleting} onclick={confirmDelete}>
+          {deleting ? 'Deleting…' : 'Delete member'}
+        </button>
+      </div>
+    </M3Modal>
   {/if}
 
   {#if view === 'log'}

@@ -89,10 +89,12 @@ let admin: ReturnType<ReturnType<typeof convexTest>['withIdentity']>;
 let viewerId: Id<'users'>;
 let seasonId: Id<'seasons'>;
 let accountId: Id<'accounts'>;
+let transferId: Id<'accountTransfers'>;
 let sponsorId: Id<'sponsors'>;
 let contactId: Id<'contacts'>;
 let grantId: Id<'grants'>;
 let expenseId: Id<'expenses'>;
+let receiptId: Id<'receipts'>;
 let depositId: Id<'incomeDeposits'>;
 let teamInfoId: Id<'teamInfo'>;
 let wishlistId: Id<'wishlist'>;
@@ -113,6 +115,8 @@ beforeEach(async () => {
     await ctx.db.patch('users', studentId, { role: 'student' });
     await ctx.db.patch('users', adminId, { role: 'admin' });
 
+    receiptId = await ctx.db.insert('receipts', { status: 'pending', mailbox: 'team', messageId: 'one',
+      vendor: 'Shop', subject: 'Order', date: '2026-09-10', excerpt: '', attachments: [], shipping: false });
     seasonId = await ctx.db.insert('seasons', {
       label: '2026-2027',
       startDate: '2026-09-01',
@@ -125,6 +129,21 @@ beforeEach(async () => {
       asOfDate: '2026-09-01',
       updatedAt: Date.now(),
       updatedById: adminId
+    });
+    const firstAccountId = await ctx.db.insert('accounts', {
+      key: 'first_dashboard',
+      openingBalance: 850,
+      asOfDate: '2026-09-01',
+      updatedAt: Date.now(),
+      updatedById: adminId
+    });
+    transferId = await ctx.db.insert('accountTransfers', {
+      fromAccountId: firstAccountId,
+      toAccountId: accountId,
+      amount: 100,
+      date: '2026-10-15',
+      loggedById: adminId,
+      updatedAt: Date.now()
     });
     sponsorId = await ctx.db.insert('sponsors', {
       name: 'Bantam Wesson',
@@ -278,6 +297,7 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
   };
 
   return [
+    { name: 'receipts.review', gate: 'admin', fn: api.receipts.review, args: { id: receiptId, decision: {kind:'dismiss'} } },
     // The one mutation any authenticated browser may call: it is how a roster
     // row comes into existence in the first place.
     { name: 'auth.ensureUser', gate: 'identity', fn: api.auth.ensureUser, args: {} },
@@ -290,11 +310,14 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
     { name: 'users.updateOwnProfile', gate: 'writer', fn: api.users.updateOwnProfile, args: { firstName: 'Levi' } },
 
     { name: 'users.setUserRole', gate: 'admin', fn: api.users.setUserRole, args: { userId: viewerId, role: 'student' } },
+    { name: 'users.remove', gate: 'admin', fn: api.users.remove, args: { userId: viewerId } },
     { name: 'users.approveRequest', gate: 'admin', fn: api.users.approveRequest, args: { userId: viewerId } },
     { name: 'users.declineRequest', gate: 'admin', fn: api.users.declineRequest, args: { userId: viewerId } },
 
     // The opening figure every computed balance is built on.
     { name: 'accounts.setBalance', gate: 'admin', fn: api.accounts.setBalance, args: { key: 'school_account', openingBalance: 100, asOfDate: '2026-09-01' } },
+    { name: 'accounts.addTransfer', gate: 'admin', fn: api.accounts.addTransfer, args: { fromAccount: 'first_dashboard', toAccount: 'school_account', amount: 100, date: '2026-10-15' } },
+    { name: 'accounts.removeTransfer', gate: 'admin', fn: api.accounts.removeTransfer, args: { id: transferId } },
 
     { name: 'teamInfo.create', gate: 'admin', fn: api.teamInfo.create, args: { label: 'Team number', value: '2064' } },
     { name: 'teamInfo.update', gate: 'admin', fn: api.teamInfo.update, args: { id: teamInfoId, label: 'Team number', value: '2064' } },
@@ -314,6 +337,7 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
 
     { name: 'income.add', gate: 'writer', fn: api.income.add, args: depositFields },
     { name: 'income.update', gate: 'writer', fn: api.income.update, args: { id: depositId, ...depositFields } },
+    { name: 'income.markCleared', gate: 'writer', fn: api.income.markCleared, args: { id: depositId } },
     { name: 'income.remove', gate: 'writer', fn: api.income.remove, args: { id: depositId } },
 
     { name: 'grants.create', gate: 'writer', fn: api.grants.create, args: grantFields },
@@ -441,6 +465,9 @@ test('an admin passes every gate', async () => {
  */
 test('the gated queries refuse the roles they are meant to', async () => {
   const gated: Array<{ name: string; gate: Gate; fn: AnyQuery; args: Record<string, unknown> }> = [
+    { name: 'receipts.list', gate: 'admin', fn: api.receipts.list, args: {status:'pending', paginationOpts:{numItems:10, cursor:null}} },
+    { name: 'receipts.detail', gate: 'admin', fn: api.receipts.detail, args: { id: receiptId } },
+    { name: 'receiptSync.status', gate: 'admin', fn: api.receiptSync.status, args: {} },
     { name: 'users.listUsers', gate: 'actor', fn: api.users.listUsers, args: {} },
     { name: 'contacts.list', gate: 'actor', fn: api.contacts.list, args: {} },
     { name: 'donors.list', gate: 'actor', fn: api.donors.list, args: {} },

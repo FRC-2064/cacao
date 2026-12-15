@@ -131,6 +131,34 @@ export const setUserRole = mutation({
   },
 });
 
+export const remove = mutation({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }) => {
+    const actor = await requireAdmin(ctx);
+    if (actor._id === userId) throw new Error("You cannot delete yourself from the roster.");
+    const target = await ctx.db.get("users", userId);
+    if (!target) throw new Error("User not found.");
+
+    // Clear current assignments. Historical records keep their original actor IDs.
+    const grants = ctx.db.query("grants").withIndex("by_assignee_id", (q) => q.eq("assigneeId", userId));
+    for await (const grant of grants) {
+      await ctx.db.patch("grants", grant._id, { assigneeId: undefined });
+    }
+    const sessions = ctx.db.query("sessions").withIndex("by_token_identifier", (q) =>
+      q.eq("tokenIdentifier", target.tokenIdentifier)
+    );
+    for await (const session of sessions) {
+      await ctx.db.delete("sessions", session._id);
+    }
+    await ctx.db.delete("users", userId);
+    await logAudit(ctx, actorFields(actor), {
+      action: "delete",
+      entityType: "user",
+      entityId: userId,
+    });
+  },
+});
+
 /**
  * Ask for edit access. Sets `requested: true` and, for the first time, puts a
  * name on the row -- the point at which accountability starts to matter.

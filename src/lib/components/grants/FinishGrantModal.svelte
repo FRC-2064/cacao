@@ -10,11 +10,13 @@
   import {
     M3Modal,
     M3Input,
+    M3Select,
     Card,
     SegmentedList,
     SegmentedRow,
     StatusPill
   } from '@frc2064/ui';
+  import { ACCOUNT_META } from '$lib/finance/categories';
   import { todayISO } from '$lib/finance/dates';
   import { Check } from 'lucide-svelte';
 
@@ -29,7 +31,13 @@
   let outcome = $state<GrantOutcome | null>(null);
   let amount = $state<string | number>('');
   let date = $state('');
+  let depositAccount = $state<'school_account' | 'first_dashboard'>('school_account');
   let saving = $state(false);
+
+  const awardAccountOptions = [
+    { value: 'school_account', label: ACCOUNT_META.school_account.label },
+    { value: 'first_dashboard', label: ACCOUNT_META.first_dashboard.label }
+  ];
 
   // Reset whenever a different grant is opened, so last time's answer can
   // never be submitted against this one.
@@ -38,6 +46,7 @@
       outcome = null;
       amount = grant.amount || '';
       date = todayISO();
+      depositAccount = 'school_account';
     }
   });
 
@@ -54,7 +63,7 @@
       await cacao.finishGrant(
         grant._id,
         outcome,
-        outcome === 'awarded' ? { amount: parsedAmount, date } : undefined
+        outcome === 'awarded' ? { amount: parsedAmount, date, depositAccount } : undefined
       );
       onclose();
     } finally {
@@ -112,7 +121,7 @@
            in the month it arrived -- both drive the deposit this creates. -->
       <Card variant="recessed" padding="md" class="space-y-4">
         <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
-          This records a deposit into the Region 15 account.
+          This records a deposit into {ACCOUNT_META[depositAccount].label}.
         </p>
         <div class="grid gap-4 sm:grid-cols-2">
           <M3Input
@@ -124,6 +133,11 @@
           />
           <M3Input label="Date received" type="date" bind:value={date} required />
         </div>
+        <M3Select
+          label="Deposit into"
+          bind:value={depositAccount as any}
+          options={awardAccountOptions}
+        />
       </Card>
     {/if}
 

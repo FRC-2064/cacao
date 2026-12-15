@@ -164,3 +164,50 @@ describe('approveRequest never demotes a non-viewer', () => {
     expect(entry?.change).toEqual({ field: 'role', from: 'admin', to: 'admin' });
   });
 });
+
+test('removing a member clears access, sessions and assignments while preserving grant history', async () => {
+  const t = convexTest(schema);
+  const adminToken = 'https://accounts.google.com|delete-admin';
+  const memberToken = 'https://accounts.google.com|delete-member';
+  const admin = t.withIdentity({ tokenIdentifier: adminToken });
+  const member = t.withIdentity({ tokenIdentifier: memberToken });
+  const adminId = await admin.mutation(api.auth.ensureUser, {});
+  const userId = await member.mutation(api.auth.ensureUser, {});
+  const seasonId = await t.run(async (ctx) => {
+    await ctx.db.patch('users', adminId, { role: 'admin' });
+    await ctx.db.patch('users', userId, { role: 'student', requested: true });
+    for (const [i, tokenIdentifier] of [memberToken, memberToken, adminToken].entries()) {
+      await ctx.db.insert('sessions', {
+        tokenIdentifier, refreshToken: 'test', secretHash: String(i), expiresAt: Date.now() + 10000,
+      });
+    }
+    return ctx.db.insert('seasons', {
+      label: '2026-2027', startDate: '2026-09-01', endDate: '2027-08-31', isCurrent: true,
+    });
+  });
+  const grantId = await member.mutation(api.grants.create, {
+    title: 'Equipment', funder: 'Foundation', amount: 500, currency: 'USD', status: 'submitted',
+    deadlineType: 'tbd', assigneeId: userId, priority: 'medium', seasonId, requirements: [],
+  });
+
+  await expect(admin.mutation(api.users.remove, { userId: adminId })).rejects.toThrow('yourself');
+  await admin.mutation(api.users.remove, { userId });
+
+  expect(await member.query(api.users.me, {})).toBeNull();
+  expect((await admin.query(api.users.listUsers, {})).map((u) => u._id)).toEqual([adminId]);
+  expect(await admin.query(api.users.listRequests, {})).toEqual([]);
+  const grant = await t.run((ctx) => ctx.db.get('grants', grantId));
+  expect(grant?.amount).toBe(500);
+  expect(grant?.assigneeId).toBeUndefined();
+  const sessions = await t.run((ctx) => ctx.db.query('sessions').collect());
+  expect(sessions.map((s) => s.tokenIdentifier)).toEqual([adminToken]);
+  const audit = await admin.query(api.audit.list, {});
+  expect(audit).toEqual(expect.arrayContaining([
+    expect.objectContaining({ action: 'delete', entityType: 'user', entityId: userId }),
+    expect.objectContaining({ action: 'create', entityId: grantId, actorName: 'Unknown member' }),
+  ]));
+
+  const newId = await member.mutation(api.auth.ensureUser, {});
+  expect(newId).not.toBe(userId);
+  expect(await member.query(api.users.me, {})).toMatchObject({ role: 'viewer', requested: false });
+});

@@ -8,4 +8,6 @@ const crons = cronJobs();
 // up on the next run rather than blocking anything.
 crons.interval("reap expired sessions", { hours: 1 }, internal.sessions.reapExpired, {});
 
+crons.interval("sync team receipts", { minutes: 10 }, internal.gmail.sync, {});
+
 export default crons;

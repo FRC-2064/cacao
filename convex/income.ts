@@ -2,7 +2,7 @@ import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { assertRef, logAudit } from "./lib";
 import { resolveDonorByName } from "./donors";
-import { incomeCategoryValidator } from "./validators";
+import { depositStatusValidator, incomeCategoryValidator } from "./validators";
 import { actorFields, getActor, requireWriter, resolveNames } from "./auth";
 
 /**
@@ -77,6 +77,7 @@ export const list = query({
         _id: d._id,
         title: d.title, amount: d.amount, category: d.category,
         seasonId: d.seasonId, date: d.date, notes: d.notes,
+        status: (d.status ?? "cleared") as "cleared" | "pending",
         taxYear: d.taxYear, updatedAt: d.updatedAt,
         // The finance modules consume these exact shapes; keep them stable.
         // `LedgerDeposit`/`BalanceDeposit` name this `depositAccount`, not
@@ -119,6 +120,7 @@ export const add = mutation({
     category: incomeCategoryValidator,
     accountId: v.id("accounts"),
     date: v.string(),
+    status: v.optional(depositStatusValidator),
     seasonId: v.id("seasons"),
     receiptUrl: v.optional(v.string()),
     notes: v.optional(v.string()),
@@ -140,10 +142,11 @@ export const add = mutation({
     await assertRef(ctx, "accounts", args.accountId);
     await assertRef(ctx, "seasons", args.seasonId);
 
-    const { donorName, ...fields } = args;
+    const { donorName, status, ...fields } = args;
     const now = Date.now();
     const id = await ctx.db.insert("incomeDeposits", {
       ...fields,
+      status: status ?? "cleared",
       donorId: await resolveDonorByName(ctx, donorName),
       loggedById: actor._id,
       updatedAt: now,
@@ -186,6 +189,7 @@ export const update = mutation({
     category: incomeCategoryValidator,
     accountId: v.id("accounts"),
     date: v.string(),
+    status: v.optional(depositStatusValidator),
     seasonId: v.id("seasons"),
     receiptUrl: v.optional(v.string()),
     notes: v.optional(v.string()),
@@ -201,7 +205,7 @@ export const update = mutation({
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
-    const { id, donorName, ...fields } = args;
+    const { id, donorName, status, ...fields } = args;
     const existing = await ctx.db.get("incomeDeposits", id);
     if (!existing) throw new Error("Deposit not found");
     await assertRef(ctx, "accounts", fields.accountId);
@@ -216,9 +220,11 @@ export const update = mutation({
     // without a donor input silently drop the donor.
     const donorPatch =
       donorName === undefined ? {} : { donorId: await resolveDonorByName(ctx, donorName) };
+    const statusPatch = status === undefined ? {} : { status };
 
     await ctx.db.patch("incomeDeposits", id, {
       ...fields,
+      ...statusPatch,
       ...donorPatch,
       updatedAt: Date.now(),
     });
@@ -227,6 +233,32 @@ export const update = mutation({
       action: "update",
       entityType: "system",
       entityId: id,
+    });
+  },
+});
+
+export const markCleared = mutation({
+  args: {
+    id: v.id("incomeDeposits"),
+    date: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireWriter(ctx);
+    const existing = await ctx.db.get("incomeDeposits", args.id);
+    if (!existing) throw new Error("Deposit not found");
+
+    const previousStatus = existing.status ?? "cleared";
+    await ctx.db.patch("incomeDeposits", args.id, {
+      status: "cleared",
+      ...(args.date ? { date: args.date } : {}),
+      updatedAt: Date.now(),
+    });
+
+    await logAudit(ctx, actorFields(actor), {
+      action: "status_change",
+      entityType: "system",
+      entityId: args.id,
+      change: { field: "status", from: previousStatus, to: "cleared" },
     });
   },
 });

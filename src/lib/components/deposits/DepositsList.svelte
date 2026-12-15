@@ -33,6 +33,9 @@
     Receipt,
     Landmark,
     School,
+    Trophy,
+    Banknote,
+    Check,
     Trash2,
     RefreshCw,
     Tag,
@@ -150,14 +153,16 @@
     { key: 'actions', label: 'Actions', align: 'right' }
   ];
 
-  // Routed through migrateAccount so a deposit written against the retired
-  // cash box still renders, as the school-account row it now is.
   function accountMeta(account: DepositAccount) {
     switch (migrateAccount(account)) {
       case 'hcb_bank':
         return { label: 'Hack Club Bank', icon: Landmark };
       case 'school_account':
         return { label: 'Region 15 account', icon: School };
+      case 'first_dashboard':
+        return { label: 'FIRST Dashboard', icon: Trophy };
+      case 'cash_box':
+        return { label: 'Cashbox', icon: Banknote };
     }
   }
 
@@ -184,12 +189,13 @@
 
   function exportDepositsCSV() {
     downloadCSV(
-      ['Event / Source', 'Amount ($)', 'Category', 'Account', 'Date', 'Logged By', 'Notes', 'Receipt Link'],
+      ['Event / Source', 'Amount ($)', 'Category', 'Account', 'Status', 'Date', 'Logged By', 'Notes', 'Receipt Link'],
       exportRows.map((d) => [
         `"${d.title.replace(/"/g, '""')}"`,
         d.amount,
         d.category,
         d.depositAccount,
+        d.status ?? 'cleared',
         d.date,
         // Absent for a stranger -- the money is public, the person who logged
         // it is not -- and an unguarded template literal writes "undefined".
@@ -332,7 +338,15 @@
         >
           {categoryLabel}
         </StatusPill>
-        {#if entry.source === 'logged' && entry.hcbTransactionId}
+        {#if dep?.status === 'pending'}
+          <StatusPill
+            tone="warning"
+            size="sm"
+            title="Still processing — counted in projected total, not settled balance yet"
+          >
+            Pending
+          </StatusPill>
+        {:else if entry.source === 'logged' && entry.hcbTransactionId}
           <StatusPill
             tone="success"
             size="sm"
@@ -349,6 +363,20 @@
 
       <div class="flex items-center justify-end gap-1">
         {#if dep}
+          {#if dep.status === 'pending' && !isViewer}
+            <button
+              type="button"
+              class="btn btn-tonal btn-sm"
+              title="Mark this deposit as cleared today"
+              onclick={(e) => {
+                e.stopPropagation();
+                cacao.markDepositCleared(dep._id, todayISO());
+              }}
+            >
+              <Check size={14} />
+              <span>Clear</span>
+            </button>
+          {/if}
           {#if dep.receiptUrl}
             <a
               href={dep.receiptUrl}

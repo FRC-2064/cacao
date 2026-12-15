@@ -352,4 +352,20 @@ http.route({
   }),
 });
 
+function receiptHeaders() {
+  return { ...authCorsHeaders(), "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization", "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff" };
+}
+http.route({ path: "/receipts/original", method: "OPTIONS", handler: httpAction(async () =>
+  new Response(null, { status: 204, headers: receiptHeaders() })) });
+http.route({ path: "/receipts/original", method: "GET", handler: httpAction(async (ctx, req) => {
+  const id = new URL(req.url).searchParams.get("id") ?? "";
+  const file = await ctx.runQuery(internal.receipts.downloadFile, { id });
+  const blob = file && await ctx.storage.get(file);
+  if (!blob) return new Response(null, { status: 404, headers: receiptHeaders() });
+  return new Response(blob, { headers: { ...receiptHeaders(), "Content-Type": "application/octet-stream",
+    "Content-Disposition": 'attachment; filename="receipt.eml"' } });
+}) });
+
 export default http;

@@ -968,4 +968,23 @@ describe('expense transaction date', () => {
       '2026-10-02'
     );
   });
+
+  it('does not let a pending logged deposit absorb a cleared HCB bank credit', () => {
+    const result = build({
+      expenses: [],
+      deposits: [
+        deposit({
+          _id: 'depPending',
+          depositAccount: 'hcb_bank',
+          amount: 500,
+          date: '2026-10-10',
+          status: 'pending'
+        })
+      ],
+      hcbTransactions: [txn({ id: 'txnCleared', amount_cents: 50000, date: '2026-10-10' })],
+      season: '2026-2027'
+    });
+    expect(result.entries.find((e) => e.id === 'depPending')?.hcbTransactionId).toBeUndefined();
+    expect(result.unmatchedHcb.map((t) => t.id)).toEqual(['txnCleared']);
+  });
 });
