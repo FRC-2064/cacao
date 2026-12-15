@@ -2,6 +2,10 @@ import { getFunctionName } from 'convex/server';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Expense, Grant, IncomeDeposit, Sponsor, User } from '$lib/types';
 
+// The store only calls toasts.show. Avoid compiling the entire component library
+// during the time-limited store setup on CI.
+vi.mock('@frc2064/ui', () => ({ toasts: { show: vi.fn() } }));
+
 /**
  * What reaches the server, argument by argument.
  *

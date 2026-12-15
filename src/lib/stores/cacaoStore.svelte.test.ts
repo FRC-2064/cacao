@@ -1,6 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IncomeDeposit } from '$lib/types';
 
+// The store only calls toasts.show. Avoid compiling the entire component library
+// during the time-limited store setup on CI.
+vi.mock('@frc2064/ui', () => ({ toasts: { show: vi.fn() } }));
+
 /**
  * Two things this file pins down, neither of which a type error would catch.
  *
