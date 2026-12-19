@@ -1,61 +1,92 @@
 # Cacao
 
-Finance and operations app for FRC Team 2064, deployed at [finance.2064.team](https://finance.2064.team).
+We use [Cacao](https://finance.2064.team) to keep track of Team 2064's money, grants and sponsors.
 
-## Deployment & Releasing
+Say we need to order bearings for the robot. There's the amount we think they're going to cost when we ask for them, and then there's what we actually paid once we included shipping. A week later we might have a purchase request, a charge on the team card and two emails from the vendor. We still only bought the bearings once. Cacao lets us keep all of that information together.
 
-Production releases are automated via GitHub Actions on version tags:
+## Requesting parts
 
-```bash
-npm version minor # or patch / major
-git push origin trunk --follow-tags
+Anyone can choose **Browse without signing in** to look at the team's finances. To make changes, sign in with Google, open your profile and select **Request edit access**. A mentor has to approve the request. If you're signed in and **New request** is grayed out, check whether your profile still says **Viewer**.
+
+Go to **Money → Expenses → New request**. If the team is ordering the bearings, put in the vendor, what they're for and an estimate. If you already bought them with your own money, choose **Reimbursement Request** and enter what you paid and when.
+
+## Using Cacao on your phone
+
+- On Android, open Cacao in Chrome and tap your profile picture. Choose **Install Cacao** if it's available, or install it from the browser menu.
+- On an iPhone, open Cacao in Safari and choose **Share → Add to Home Screen**. Open it from that icon to use notifications.
+
+Replace any old bookmark with the installed app. It'll open the dashboard and use your browser session. The service worker saves the offline page, styles and Panther icon. You still need a connection to load team data or make changes. Once you're connected again, tap **Try again**.
+
+### Notifications
+
+Students and mentors can turn on **Profile → This device → Push notifications**. Turn it off or sign out to stop alerts. If you sign out or your session expires, opt in again when you come back.
+
+- Mentors hear about new purchase requests. Whoever submitted a request gets updates when it's approved, declined, purchased or reimbursed. You won't get an alert for something you did yourself.
+- At 14:00 UTC each day, Cacao checks for unsubmitted grants with a fixed deadline in seven days or one day. Mentors and the people assigned to those grants get one reminder per device for each due date.
+
+Tapping an alert opens Money or Grants. Names, amounts, purchase details and record IDs stay out of the notification.
+
+## Reviewing receipts as a mentor
+
+Open **Money → Expenses → Receipt inbox**. For the bearings, look for an existing expense or a charge that only shows up in Hack Club Bank (HCB). Linking the receipt keeps that entry in the ledger. You can attach the shipping confirmation to the same record.
+
+If the request was approved and the order went through, confirm the amount paid, purchase date and account before marking it purchased. Check the vendor, USD total and order number against the original. Cacao suggests values from the email and text in PDFs. It uses the email date if it can't find an order date. For scanned receipts or unclear totals, enter the details yourself.
+
+If there's no matching record, you can create a new expense or dismiss the email. Keep personal details out of public expense fields. Mentors can reopen linked receipts from the expense or bank row. The audit log records who reviewed each receipt.
+
+## Running Cacao locally
+
+Use Node.js 22 to match [the release workflow](.github/workflows/release.yml). From the root of the repo, start the Convex backend on a development deployment.
+
+```sh
+npm ci
+npm run dev:convex
 ```
 
-The [Release workflow](.github/workflows/release.yml) runs tests and typechecks before triggering the deployment on Vercel.
+Leave that running. Check `.env.local` against [.env.example](.env.example). The CLI uses `CONVEX_DEPLOYMENT` and the browser uses `PUBLIC_CONVEX_URL`. Both should point to the same test deployment. In a second terminal run `npm run dev` and open <http://localhost:5173>.
 
-### Build & Environments
+For Google sign-in, the development deployment needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `APP_URL`. Set `APP_URL` to the origin you opened in your browser. The [callback](convex/http.ts) is at `https://<deployment>.convex.site/auth/google/callback`. The browser connects to `.convex.cloud` for data, which is easy to mix up with the callback address.
 
-- **Build Command**: `npm run build:vercel` (deploys Convex backend then builds SvelteKit frontend)
-- **Vercel Environment Variables**:
-  - `CONVEX_DEPLOY_KEY`
-  - `PUBLIC_CONVEX_URL` (plain config variable)
-- **GitHub Secrets** (for release action):
-  - `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`
+Run both type checks. The first one covers SvelteKit and the second covers the Convex functions.
 
-## Install Cacao on a phone
+```sh
+npm run check
+npm run check:convex
+npm test
+npm run build
+```
 
-Open [Cacao](https://finance.2064.team) in Chrome on Android. Tap the profile avatar and choose **Install Cacao** when offered, or use the browser menu and choose **Install**. Replace any old bookmark with the newly installed icon. On iPhone, use **Share → Add to Home Screen** in Safari.
+To test Web Push, use HTTPS or localhost and opt in as a student and a mentor on separate devices on a test deployment. Submit a request as the student, close the student's app and approve it as the mentor. Check that each device got the right alert. Convex generates a VAPID key pair for each deployment on the first opt-in. Keep the private `pushKeys` table and browser sessions out of shared exports.
 
-The app opens the dashboard and restores the browser session. A service worker saves the offline page, styles and Panther icon. If a page won’t load, reconnect and tap **Try again**. Live team data and edits require a connection.
+## Connecting the receipt inbox
 
-### Push notifications
+This is a one-time setup for whoever manages the team mailbox. The [connection script](scripts/connect-receipts.mjs) uses a separate OAuth client from the one people use to sign in to Cacao.
 
-Signed-in students and mentors can turn on **Profile → This device → Push notifications**. On iPhone, open the installed home screen app first. Turn the switch off or sign out to stop alerts. Signing in again after logout or session expiry requires opting in again.
+1. In the team's Google Cloud organization, enable the Gmail API. Set the OAuth audience to **Internal** and create a dedicated [Desktop app client](https://developers.google.com/identity/protocols/oauth2/native-app) with read-only Gmail access. Download the JSON outside this repo. If Workspace restricts Gmail access, have the administrator allow the client.
+2. In the mailbox for `frc@2064.team`, create the label **Cacao Receipts**. Set up filters for vendor emails with receipt, order confirmation or shipping subjects. You can label older messages by hand. Label each message you want to import, including any shipping updates.
+3. Once the receipt code is deployed, run the command below from a checkout on the mailbox owner's computer with the Convex CLI signed in. Use `dev` for a test deployment. If the team address is an alias or group, set up the filters in the receiving mailbox and pass its primary address as the third argument. Open the consent URL and sign in to that mailbox.
 
-- Mentors get new purchase requests. Requesters get approvals, declines, recorded purchases and reimbursements. People don’t receive alerts for their own actions.
-- Mentors and assignees get reminders seven days and one day before fixed deadlines for unsubmitted grants. The daily check runs at 14:00 UTC. Multiple grants due on the same day produce one alert per device.
-- Notifications open Money or Grants. They omit names, amounts, purchase details and record IDs.
-
-Convex generates a VAPID signing key pair on the first opt-in. Keep the private `pushKeys` table and browser sessions out of shared exports. Each deployment has its own key pair. Web Push delivery uses the browser’s push service and requires HTTPS or localhost. To verify delivery on a test deployment, opt in as a mentor and a student on separate devices. Submit a pending request as the student, then approve it as the mentor with the student’s app closed.
-
-## Team receipt inbox
-
-Mentors open **Money → Expenses → Receipt inbox** to review email receipts. Linking an email to a recorded expense or a bank-only HCB charge preserves the existing ledger entry. An approved purchase can be marked purchased after confirming the paid amount, purchase date, and account. A mentor can also file a new expense or dismiss the email. Shipping updates can be attached to existing records. Linked receipts remain accessible from the expense or bank row. The mentor who reviews a receipt is recorded in the audit trail.
-
-### Connect the team mailbox
-
-1. In the team's Google Cloud organization, enable the Gmail API, set the OAuth audience to **Internal**, and create a dedicated **Desktop app** OAuth client with the Gmail read-only scope. Download its JSON outside the repository. If Workspace restricts Gmail access, have the Workspace administrator allow this client. [Google OAuth setup](https://developers.google.com/identity/protocols/oauth2/native-app)
-2. In the Gmail mailbox for `frc@2064.team`, create the label **Cacao Receipts**. Add incoming-mail filters for the team's ordering vendors, for example a vendor sender combined with receipt, order confirmation, or shipping subjects. Apply the label manually to any missed or historical receipt. Label individual receipt messages, including subsequent shipping messages you want in Cacao.
-3. Deploy the Cacao changes through the normal release process. From a checkout on the mailbox owner's computer with Node and the Convex CLI signed in, run the command below, open its consent URL, and sign in to that mailbox. Use `dev` to test on a development deployment. If the address is an alias or group, supply the receiving Workspace user's primary mailbox as the third argument and configure the filters there.
-
-   ```bash
+   ```sh
    node scripts/connect-receipts.mjs /path/to/desktop-client.json prod
    ```
 
-4. Apply the label to a test receipt. Check the last sync and open the imported receipt after ten minutes. Confirm the vendor, USD total and order number before recording spending. Check the actual purchase date, which defaults to the email date when the order date cannot be read. Keep personal details out of public expense fields.
+4. Label a test receipt. After the next ten-minute sync, check the last sync time in the inbox and open the receipt.
 
-The grant is saved in the selected Convex deployment's private `RECEIPT_GMAIL_CREDENTIALS` environment variable. Cacao reads labeled messages whether they have been opened or not. It backfills the label once, then follows Gmail changes. An expired history cursor triggers a fresh label scan. Imports are deduplicated by mailbox and Gmail message ID. [Gmail synchronization](https://developers.google.com/workspace/gmail/api/guides/sync)
+The script stores the grant in the selected deployment's private `RECEIPT_GMAIL_CREDENTIALS` variable. Cacao imports the existing label once, including read messages, then follows [Gmail changes](https://developers.google.com/workspace/gmail/api/guides/sync). If the history cursor expires it'll scan the label again. The mailbox and Gmail message ID keep the same email from being imported twice.
 
-Original messages up to 12 MiB, including their attachments, are archived privately. Mentors can download the original email or individual receipt PDFs and images. Larger messages retain a link to Gmail. Email text and text-based PDFs provide suggestions. Scanned images and ambiguous totals require manual entry. The receipt files and message contents are available only through mentor-authorized reads.
+Cacao archives the original message and attachments privately up to 12 MiB per message. Mentors can download the email or individual PDFs and images. Larger messages keep a link to Gmail. Only mentors can read the message contents and files in Cacao.
 
-To stop imports, remove the deployment variable with `npx convex env remove RECEIPT_GMAIL_CREDENTIALS --deployment prod` and revoke the app in the mailbox's Google account. Existing archived receipts remain available to mentors. To reconnect, repeat the consent step.
+To stop production imports, run `npx convex env remove RECEIPT_GMAIL_CREDENTIALS --deployment prod` and revoke the app in the mailbox's Google account. Mentors can still read archived receipts. Repeat the consent step to reconnect.
+
+## Releasing a version
+
+The [release workflow](.github/workflows/release.yml) runs tests and both type checks. You can run it manually on a branch to check your changes. Pushing a version tag triggers a production deployment to [finance.2064.team](https://finance.2064.team).
+
+From `trunk`, choose `patch`, `minor` or `major` for the release. For example, to publish a minor version, run
+
+```sh
+npm version minor
+git push origin trunk --follow-tags
+```
+
+GitHub needs `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as secrets. Set `CONVEX_DEPLOY_KEY` and the public `PUBLIC_CONVEX_URL` on Vercel. With the deploy key set, `npm run build:vercel` deploys Convex and builds the SvelteKit app against that deployment. Without the key it only builds the frontend.
