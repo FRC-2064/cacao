@@ -7,7 +7,8 @@
     ScrollToTop,
     ThemeToggle,
     StatusPill,
-    Avatar
+    Avatar,
+    LandscapeMark
   } from '@frc2064/ui';
   import wordmark from '@frc2064/ui/assets/wordmark.png';
   import UserProfileModal from '$lib/components/layout/UserProfileModal.svelte';
@@ -59,10 +60,11 @@
       {#snippet brand()}
         <a
           href="/dashboard"
-          class="group flex shrink-0 items-center"
+          class="group flex shrink-0 items-center gap-2 sm:gap-2.5"
           aria-label="2064 The Panther Project"
           title="2064 The Panther Project"
         >
+          <LandscapeMark variant="cacao" size={32} />
           <img
             src={wordmark}
             alt="2064 Panther Project"
@@ -74,7 +76,7 @@
       {#snippet actions()}
         {#if cacao.currentUser.role === 'viewer'}
           <StatusPill tone="neutral-canvas" size="sm" title="Viewer mode: editing is disabled">
-            Guest (View-Only)
+            <span>Guest<span class="hidden sm:inline"> (View-Only)</span></span>
           </StatusPill>
         {/if}
         <ThemeToggle {theme} />

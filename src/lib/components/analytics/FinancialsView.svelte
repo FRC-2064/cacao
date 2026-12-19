@@ -1,6 +1,6 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { PageHeader } from '@frc2064/ui';
+  import { LandscapeBand } from '@frc2064/ui';
   import SankeyFlow from './SankeyFlow.svelte';
   import CategoryBreakdown from './CategoryBreakdown.svelte';
   import AccountBalances from './AccountBalances.svelte';
@@ -37,9 +37,11 @@
     selectedYearSeason === 'all' ? 'All time' : selectedYearSeason || '—'
   );
 
-  const seasonPhrase = $derived(
-    selectedYearSeason === 'all' ? 'across every season' : `in ${selectedYearSeason}`
-  );
+  const dashboardDescription = $derived.by(() => {
+    if (!selectedYearSeason) return 'Income and expenses';
+    if (selectedYearSeason === 'all') return 'Income and expenses across every season';
+    return `Income and expenses in ${selectedYearSeason}`;
+  });
 
   const fin = $derived(cacao.getFinancialsForSeason(selectedYearSeason));
 
@@ -57,9 +59,13 @@
   const outgoing = $derived(toCategories(fin.expensesByCategory, EXPENSE_CATEGORY_META));
 </script>
 
-<PageHeader title="Dashboard" description={`Where the money came from and went ${seasonPhrase}`} />
-
 <div class="space-y-6">
+  <LandscapeBand
+    variant="cacao"
+    title="Dashboard"
+    description={dashboardDescription}
+  />
+
   <!-- Present tense, and deliberately outside the season filter. -->
   <AccountBalances balances={cacao.accountBalances} />
 
