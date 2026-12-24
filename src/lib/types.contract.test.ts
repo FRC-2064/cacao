@@ -45,7 +45,9 @@ import type {
   AccountTransfer,
   AuditLog,
   Contact,
+  DismissedDonorPair,
   Donor,
+  DonorGroup,
   Expense,
   Grant,
   HcbCategoryRow,
@@ -105,6 +107,12 @@ type _HcbCategoryRow = Expect<
 >;
 type _Season = Expect<Assignable<Row<FunctionReturnType<typeof api.seasons.list>>, Season>>;
 type _Donor = Expect<Assignable<Row<FunctionReturnType<typeof api.donors.list>>, Donor>>;
+type _DonorGroup = Expect<
+  Assignable<Row<FunctionReturnType<typeof api.donors.listGroups>>, DonorGroup>
+>;
+type _DismissedDonorPair = Expect<
+  Assignable<Row<FunctionReturnType<typeof api.donors.listDismissedPairs>>, DismissedDonorPair>
+>;
 type _AccountTransfer = Expect<
   Assignable<Row<FunctionReturnType<typeof api.accounts.listTransfers>>, AccountTransfer>
 >;
@@ -148,6 +156,7 @@ import type {
   BalanceExpense,
   BalanceTransfer
 } from '$lib/finance/balances';
+import type { DonorGroup as FinanceDonorGroup } from '$lib/finance/donors';
 
 type _LedgerExpense = Expect<Assignable<Expense, LedgerExpense>>;
 type _LedgerDeposit = Expect<Assignable<IncomeDeposit, LedgerDeposit>>;
@@ -155,6 +164,7 @@ type _LedgerDeposit = Expect<Assignable<IncomeDeposit, LedgerDeposit>>;
 type _BalanceExpense = Expect<Assignable<Expense, BalanceExpense>>;
 type _BalanceDeposit = Expect<Assignable<IncomeDeposit, BalanceDeposit>>;
 type _BalanceTransfer = Expect<Assignable<AccountTransfer, BalanceTransfer>>;
+type _FinanceDonorGroup = Expect<Assignable<DonorGroup, FinanceDonorGroup>>;
 // `computeBalances` reads `openingBalance` and `asOfDate` straight off
 // `api.accounts.list`, which had no assertion at all -- so a projection that
 // stopped emitting either would have silently rebased every balance to zero

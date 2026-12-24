@@ -100,6 +100,7 @@ let storageId: Id<'_storage'>;
 let depositId: Id<'incomeDeposits'>;
 let teamInfoId: Id<'teamInfo'>;
 let wishlistId: Id<'wishlist'>;
+let donorGroupId: Id<'donorGroups'>;
 
 beforeEach(async () => {
   t = convexTest(schema);
@@ -227,6 +228,21 @@ beforeEach(async () => {
       source: 'purchase',
       priority: 1,
       updatedAt: Date.now()
+    });
+    donorGroupId = await ctx.db.insert('donorGroups', {
+      displayName: 'Harrison Family',
+      updatedAt: Date.now(),
+      updatedById: studentId
+    });
+    await ctx.db.insert('donorGroupMembers', {
+      groupId: donorGroupId,
+      normalizedKey: 'ruth harrison',
+      displayName: 'Ruth Harrison'
+    });
+    await ctx.db.insert('donorGroupMembers', {
+      groupId: donorGroupId,
+      normalizedKey: 'paul harrison',
+      displayName: 'Paul Harrison'
     });
   });
 });
@@ -393,6 +409,20 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
 
     { name: 'hcbCategories.set', gate: 'writer', fn: api.hcbCategories.set, args: { hcbTransactionId: 'txn_1', direction: 'out', category: 'robot_parts' } },
     { name: 'hcbCategories.clear', gate: 'writer', fn: api.hcbCategories.clear, args: { hcbTransactionId: 'txn_1' } },
+
+    {
+      name: 'donors.linkGroup',
+      gate: 'writer',
+      fn: api.donors.linkGroup,
+      args: {
+        displayName: 'Harrison Family',
+        members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+      }
+    },
+    { name: 'donors.renameGroup', gate: 'writer', fn: api.donors.renameGroup, args: { groupId: donorGroupId, displayName: 'The Harrisons' } },
+    { name: 'donors.unlinkMember', gate: 'writer', fn: api.donors.unlinkMember, args: { groupId: donorGroupId, normalizedKey: 'paul harrison' } },
+    { name: 'donors.deleteGroup', gate: 'writer', fn: api.donors.deleteGroup, args: { groupId: donorGroupId } },
+    { name: 'donors.dismissPair', gate: 'writer', fn: api.donors.dismissPair, args: { keys: ['ruth harrison', 'paul harrison'] } },
   ];
 }
 
@@ -501,6 +531,7 @@ test('the gated queries refuse the roles they are meant to', async () => {
     { name: 'users.listUsers', gate: 'actor', fn: api.users.listUsers, args: {} },
     { name: 'contacts.list', gate: 'actor', fn: api.contacts.list, args: {} },
     { name: 'donors.list', gate: 'actor', fn: api.donors.list, args: {} },
+    { name: 'donors.listDismissedPairs', gate: 'actor', fn: api.donors.listDismissedPairs, args: {} },
     { name: 'audit.list', gate: 'actor', fn: api.audit.list, args: {} },
     { name: 'users.listRequests', gate: 'admin', fn: api.users.listRequests, args: {} },
   ];

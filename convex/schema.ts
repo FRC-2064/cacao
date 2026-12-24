@@ -413,6 +413,41 @@ export default defineSchema({
   }).index("by_normalized_key", ["normalizedKey"]),
 
   /**
+   * A linked household or canonical donor group (e.g. "Ruth & Paul Harrison"
+   * or "Harrison Family"). Stored as a reversible overlay (like
+   * `hcbCategories`) so read-only Hack Club Bank donations, checks, and
+   * in-kind gifts combine uniformly without overwriting underlying records.
+   */
+  donorGroups: defineTable({
+    displayName: v.string(),
+    updatedAt: v.number(),
+    updatedById: v.id("users"),
+  }),
+
+  /**
+   * Maps a normalized donor name (`normalizeDonorName`) to its `donorGroups`
+   * row. Indexed by `normalizedKey` so a name belongs to at most one group.
+   */
+  donorGroupMembers: defineTable({
+    groupId: v.id("donorGroups"),
+    normalizedKey: v.string(),
+    /** Human-readable spelling captured when linked, e.g. "Paul Harrison". */
+    displayName: v.string(),
+  })
+    .index("by_group_id", ["groupId"])
+    .index("by_normalized_key", ["normalizedKey"]),
+
+  /**
+   * Suggested donor pairs a writer marked as unrelated (e.g. two different
+   * families sharing a last name), keyed by sorted `"keyA|keyB"`.
+   */
+  dismissedDonorPairs: defineTable({
+    pairKey: v.string(),
+    dismissedAt: v.number(),
+    dismissedById: v.id("users"),
+  }).index("by_pair_key", ["pairKey"]),
+
+  /**
    * One row per sponsor per year of outreach, replacing the `annualHistory`
    * array that used to live inline on `sponsors`.
    */

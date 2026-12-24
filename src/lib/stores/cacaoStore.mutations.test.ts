@@ -545,6 +545,130 @@ describe('the caller\'s own row, live', () => {
   });
 });
 
+describe('donor family linking', () => {
+  it('pushes linkDonorGroup, renameDonorGroup, unlinkDonorMember, deleteDonorGroup, and dismissDonorSuggestion', async () => {
+    cacao.donorGroups = [
+      {
+        _id: 'group_1',
+        displayName: 'Ruth & Paul Harrison',
+        members: [
+          { normalizedKey: 'ruth harrison', displayName: 'Ruth Harrison' },
+          { normalizedKey: 'paul harrison', displayName: 'Paul Harrison' }
+        ],
+        updatedAt: 0
+      }
+    ];
+    cacao.dismissedDonorPairs = [];
+
+    await cacao.linkDonorGroup({
+      displayName: 'Harrison Family',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+    });
+    expect(argsOf(api.donors.linkGroup)).toEqual({
+      displayName: 'Harrison Family',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+    });
+
+    await cacao.renameDonorGroup('group_1', 'The Harrisons');
+    expect(argsOf(api.donors.renameGroup)).toEqual({
+      groupId: 'group_1',
+      displayName: 'The Harrisons'
+    });
+    expect(cacao.donorGroups[0].displayName).toBe('The Harrisons');
+
+    await cacao.unlinkDonorMember('group_1', 'paul harrison', 'Paul Harrison');
+    expect(argsOf(api.donors.unlinkMember)).toEqual({
+      groupId: 'group_1',
+      normalizedKey: 'paul harrison'
+    });
+    // Optimistically dissolves when only 1 member remains.
+    expect(cacao.donorGroups).toEqual([]);
+
+    cacao.donorGroups = [
+      {
+        _id: 'group_2',
+        displayName: 'Doe-Smith Family',
+        members: [
+          { normalizedKey: 'jane doe', displayName: 'Jane Doe' },
+          { normalizedKey: 'john smith', displayName: 'John Smith' }
+        ],
+        updatedAt: 0
+      }
+    ];
+    await cacao.deleteDonorGroup('group_2', 'Doe-Smith Family');
+    expect(argsOf(api.donors.deleteGroup)).toEqual({ groupId: 'group_2' });
+    expect(cacao.donorGroups).toEqual([]);
+
+    await cacao.dismissDonorSuggestion(['Alice Smith', 'Bob Smith']);
+    expect(argsOf(api.donors.dismissPair)).toEqual({
+      keys: ['alice smith', 'bob smith']
+    });
+    expect(cacao.dismissedDonorPairs.map((p) => p.pairKey)).toEqual(['alice smith|bob smith']);
+  });
+
+  it('refuses family linking edits in viewer mode', async () => {
+    cacao.currentUser = {
+      _id: 'viewer_1',
+      displayName: 'Guest Viewer',
+      role: 'viewer',
+      requested: false
+    };
+
+    const ok = await cacao.linkDonorGroup({
+      displayName: 'Harrison Family',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+    });
+    expect(ok).toBe(false);
+    expect(() => argsOf(api.donors.linkGroup)).toThrow();
+  });
+
+  it('merges linked family members in donorData and exposes HCB + family names via knownDonorNames', () => {
+    cacao.expenses = [];
+    cacao.incomeDeposits = [
+      {
+        ...DEPOSIT,
+        _id: 'd_paul',
+        donorName: 'Paul Harrison',
+        amount: 200,
+        date: '2026-10-15'
+      }
+    ];
+    cacao.hcbTransactions = [
+      {
+        id: 'txn_ruth',
+        amount_cents: 10000,
+        memo: 'Donation from Ruth Harrison',
+        date: '2026-10-12',
+        type: 'donation',
+        pending: false
+      }
+    ];
+    cacao.hcbDonations = [];
+    cacao.donorGroups = [
+      {
+        _id: 'group_h',
+        displayName: 'Ruth & Paul Harrison',
+        members: [
+          { normalizedKey: 'ruth harrison', displayName: 'Ruth Harrison' },
+          { normalizedKey: 'paul harrison', displayName: 'Paul Harrison' }
+        ],
+        updatedAt: 0
+      }
+    ];
+    cacao.dismissedDonorPairs = [];
+
+    const data = cacao.donorData(2026);
+    expect(data.donors).toHaveLength(1);
+    expect(data.donors[0].displayName).toBe('Ruth & Paul Harrison');
+    expect(data.donors[0].total).toBe(300);
+
+    const known = cacao.knownDonorNames();
+    expect(known).toContain('Ruth & Paul Harrison');
+    expect(known).toContain('Ruth Harrison');
+    expect(known).toContain('Paul Harrison');
+  });
+});
+
 describe('receiptUpload forwarding on expenses and deposits', () => {
   const UPLOAD = {
     storageId: 'storage_123',

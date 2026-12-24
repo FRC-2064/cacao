@@ -298,6 +298,34 @@ export interface Donor {
   isAnonymous: boolean;
 }
 
+/** One raw donor spelling linked into a `DonorGroup`. */
+export interface DonorGroupMember {
+  normalizedKey: string;
+  displayName: string;
+}
+
+/**
+ * What `api.donors.listGroups` emits (public, like `hcbCategories.list`).
+ * Combines multiple donor spellings or family members under one display name
+ * without overwriting underlying HCB, deposit, or expense records.
+ */
+export interface DonorGroup {
+  _id: string;
+  displayName: string;
+  members: DonorGroupMember[];
+  updatedAt: number;
+}
+
+/**
+ * What `api.donors.listDismissedPairs` emits (gated to signed-in members).
+ * Persists "not related" dismissals from the Donors tab suggestions banner.
+ */
+export interface DismissedDonorPair {
+  _id: string;
+  pairKey: string;
+  dismissedAt: number;
+}
+
 export type UserRole = 'admin' | 'student' | 'viewer';
 
 /**

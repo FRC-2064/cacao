@@ -169,6 +169,22 @@ async function seedEveryPublicTable(t: ReturnType<typeof convexTest>) {
       updatedAt: Date.now()
     });
 
+    const donorGroupId = await ctx.db.insert('donorGroups', {
+      displayName: 'Ruth & Paul Harrison',
+      updatedAt: Date.now(),
+      updatedById: userId
+    });
+    await ctx.db.insert('donorGroupMembers', {
+      groupId: donorGroupId,
+      normalizedKey: 'ruth harrison',
+      displayName: 'Ruth Harrison'
+    });
+    await ctx.db.insert('donorGroupMembers', {
+      groupId: donorGroupId,
+      normalizedKey: 'paul harrison',
+      displayName: 'Paul Harrison'
+    });
+
     return { userId, approverId, contactId, donorId, expenseId, depositId, grantId, sponsorId };
   });
 }
@@ -205,7 +221,8 @@ test('public list queries leak no person and no delivery detail', async () => {
     ['grants.list', await t.query(api.grants.list, {})],
     ['wishlist.list', await t.query(api.wishlist.list, {})],
     ['hcbCategories.list', await t.query(api.hcbCategories.list, {})],
-    ['sponsors.list', await t.query(api.sponsors.list, {})]
+    ['sponsors.list', await t.query(api.sponsors.list, {})],
+    ['donors.listGroups', await t.query(api.donors.listGroups, {})]
   ];
 
   for (const [name, rows] of lists) {

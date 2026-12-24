@@ -22,6 +22,8 @@ import type {
   HCBTransaction,
   HCBDonation,
   HcbCategoryRow,
+  DonorGroup,
+  DismissedDonorPair,
   Season,
   TeamInfoField,
   WishlistItem,
@@ -44,9 +46,10 @@ import { isGrantOutcome, type BoardGrantStatus } from '$lib/types';
 import { computeBalances, HCB_STALE_AFTER_MS, type AccountConfig } from '$lib/finance/balances';
 import { buildLedger, type HcbCategoryOverrides } from '$lib/finance/ledger';
 import {
+  canonicalDonorPairKey,
   collectGifts,
   groupDonors,
-  suggestDuplicates,
+  suggestDonorMatches,
   type HcbDonationRef
 } from '$lib/finance/donors';
 import { INCOME_CATEGORY_META, EXPENSE_CATEGORY_META, ACCOUNT_META } from '$lib/finance/categories';
@@ -283,6 +286,12 @@ class CacaoStore {
    */
   hcbCategories = $state<HcbCategoryRow[]>([]);
 
+  /** Reversible family/household groupings applied across HCB, checks, and in-kind gifts. */
+  donorGroups = $state<DonorGroup[]>([]);
+
+  /** Suggested donor pairs marked as unrelated by a writer (gated to signed-in members). */
+  dismissedDonorPairs = $state<DismissedDonorPair[]>([]);
+
   // Verified account balances (opening balance re-baselines) and inter-account transfers
   accountConfigs = $state<AccountConfig[]>([]);
   accountTransfers = $state<AccountTransfer[]>([]);
@@ -372,7 +381,9 @@ class CacaoStore {
       'accounts',
       'accountTransfers',
       'seasons',
-      'hcbCategories'
+      'hcbCategories',
+      'donorGroups',
+      'dismissedDonorPairs'
     ]);
 
     const settle = (key: string) => {
@@ -586,6 +597,28 @@ class CacaoStore {
           settle('hcbCategories');
         },
         onError
+      )
+    );
+    track(
+      client.onUpdate(
+        api.donors.listGroups,
+        {},
+        (rows) => {
+          this.donorGroups = rows;
+          settle('donorGroups');
+        },
+        onError
+      )
+    );
+    track(
+      client.onUpdate(
+        api.donors.listDismissedPairs,
+        {},
+        (rows) => {
+          this.dismissedDonorPairs = rows;
+          settle('dismissedDonorPairs');
+        },
+        onGatedError
       )
     );
   }
@@ -1723,6 +1756,7 @@ class CacaoStore {
     this.isAuthenticated = true;
     this.isGuest = true;
     this.authReady = true;
+    this.dismissedDonorPairs = [];
     this.syncRequestsSubscription();
   }
 
@@ -2090,8 +2124,39 @@ class CacaoStore {
         date: d.date.slice(0, 10)
       }));
 
-    const donors = groupDonors(collectGifts({ entries, hcbDonations, taxYear }));
-    return { donors, suggestions: suggestDuplicates(donors) };
+    const donors = groupDonors(collectGifts({ entries, hcbDonations, taxYear }), this.donorGroups);
+    const suggestions = suggestDonorMatches(donors, {
+      dismissedPairKeys: this.dismissedDonorPairs.map((p) => p.pairKey)
+    });
+    return { donors, suggestions };
+  }
+
+  /**
+   * Every non-anonymous donor or family name seen across HCB, deposits,
+   * in-kind expenses, and linked households -- used by `DonorNameInput` so
+   * autocomplete knows about HCB donors and family names, not only rows in
+   * Convex's `donors` table.
+   */
+  knownDonorNames(): string[] {
+    const { donors } = this.donorData('all');
+    const seen = new Map<string, string>();
+    const add = (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const lower = trimmed.toLowerCase();
+      if (!seen.has(lower)) seen.set(lower, trimmed);
+    };
+
+    for (const group of this.donorGroups) {
+      add(group.displayName);
+      for (const m of group.members) add(m.displayName);
+    }
+    for (const d of donors) {
+      if (d.isAnonymous) continue;
+      add(d.displayName);
+      for (const g of d.gifts) add(g.donorName);
+    }
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
   }
 
   /** Every calendar year that has at least one attributable gift, newest first. */
@@ -2100,6 +2165,112 @@ class CacaoStore {
     const years = new Set<number>();
     for (const d of donors) for (const g of d.gifts) years.add(g.taxYear);
     return [...years].sort((a, b) => b - a);
+  }
+
+  // ── Donor family linking ─────────────────────────────────────────────
+
+  async linkDonorGroup(input: {
+    displayName: string;
+    members: Array<{ displayName: string }>;
+    groupId?: string;
+  }): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
+    const displayName = input.displayName.trim().replace(/\s+/g, ' ');
+    if (!displayName) {
+      this.showToast('Enter a display name for this family or group', 'error');
+      return false;
+    }
+
+    const ok = await this.push(api.donors.linkGroup, {
+      displayName,
+      members: input.members,
+      ...(input.groupId ? { groupId: asId<'donorGroups'>(input.groupId) } : {})
+    });
+    if (ok) {
+      this.showToast(input.groupId ? `Updated “${displayName}”` : `Linked “${displayName}”`);
+    }
+    return ok;
+  }
+
+  async renameDonorGroup(groupId: string, displayName: string): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
+    const trimmed = displayName.trim().replace(/\s+/g, ' ');
+    if (!trimmed) {
+      this.showToast('Family name cannot be empty', 'error');
+      return false;
+    }
+
+    this.donorGroups = this.donorGroups.map((g) =>
+      g._id === groupId ? { ...g, displayName: trimmed, updatedAt: Date.now() } : g
+    );
+    const ok = await this.push(api.donors.renameGroup, {
+      groupId: asId<'donorGroups'>(groupId),
+      displayName: trimmed
+    });
+    if (ok) this.showToast(`Renamed to “${trimmed}”`);
+    return ok;
+  }
+
+  async unlinkDonorMember(
+    groupId: string,
+    normalizedKey: string,
+    memberName?: string
+  ): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
+
+    this.donorGroups = this.donorGroups.flatMap((g) => {
+      if (g._id !== groupId) return [g];
+      const remaining = g.members.filter((m) => m.normalizedKey !== normalizedKey);
+      return remaining.length <= 1 ? [] : [{ ...g, members: remaining, updatedAt: Date.now() }];
+    });
+
+    const ok = await this.push(api.donors.unlinkMember, {
+      groupId: asId<'donorGroups'>(groupId),
+      normalizedKey
+    });
+    if (ok) {
+      this.showToast(memberName ? `Unlinked ${memberName}` : 'Unlinked donor', 'info');
+    }
+    return ok;
+  }
+
+  async deleteDonorGroup(groupId: string, displayName?: string): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
+
+    this.donorGroups = this.donorGroups.filter((g) => g._id !== groupId);
+    const ok = await this.push(api.donors.deleteGroup, {
+      groupId: asId<'donorGroups'>(groupId)
+    });
+    if (ok) {
+      this.showToast(displayName ? `Unlinked “${displayName}”` : 'Family link removed', 'info');
+    }
+    return ok;
+  }
+
+  async dismissDonorSuggestion(keys: string[]): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
+    const unique = [...new Set(keys.map((k) => k.trim().toLowerCase()).filter(Boolean))];
+    if (unique.length < 2) return false;
+
+    const now = Date.now();
+    const existingKeys = new Set(this.dismissedDonorPairs.map((p) => p.pairKey));
+    const added: DismissedDonorPair[] = [];
+    for (let i = 0; i < unique.length; i++) {
+      for (let j = i + 1; j < unique.length; j++) {
+        const pairKey = canonicalDonorPairKey(unique[i], unique[j]);
+        if (!existingKeys.has(pairKey)) {
+          existingKeys.add(pairKey);
+          added.push({ _id: `dismiss_${pairKey}`, pairKey, dismissedAt: now });
+        }
+      }
+    }
+    if (added.length > 0) {
+      this.dismissedDonorPairs = [...this.dismissedDonorPairs, ...added];
+    }
+
+    const ok = await this.push(api.donors.dismissPair, { keys: unique });
+    if (ok) this.showToast('Marked as unrelated', 'info');
+    return ok;
   }
 
   // ── Metrics & Calculations ───────────────────────────────────────────
