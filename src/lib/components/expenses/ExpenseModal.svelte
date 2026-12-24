@@ -17,6 +17,7 @@
     ACCOUNT_META,
     EXPENSE_FORM_CATEGORIES,
     EXPENSE_CATEGORY_META,
+    expenseCategoryTracksDelivery,
     suggestAccountForPaymentMethod
   } from '$lib/finance/categories';
   import { formatUSD, parseMoneyInput } from '$lib/finance/currency';
@@ -170,6 +171,7 @@
 
   const parsedEstimate = $derived(parseMoneyInput(amount) ?? 0);
   const parsedFinalPaid = $derived(parseMoneyInput(finalPaidAmount));
+  const tracksDelivery = $derived(expenseCategoryTracksDelivery(category));
 
   function applyParsedReceipt(data: ParsedReceiptFile, force = false) {
     if (data.suggestedTitle && (force || !title.trim())) title = data.suggestedTitle;
@@ -249,11 +251,11 @@
                   : expense.paymentMethod,
               account,
               orderNumber: orderNumber.trim() || undefined,
-              trackingNumber: trackingNumber.trim() || undefined,
-              carrier: trackingNumber.trim() ? carrier : undefined,
-              expectedDeliveryDate: expectedDeliveryDate || undefined,
+              trackingNumber: tracksDelivery ? trackingNumber.trim() || undefined : undefined,
+              carrier: tracksDelivery && trackingNumber.trim() ? carrier : undefined,
+              expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
               date: purchaseDate || undefined,
-              deliveryStatus,
+              deliveryStatus: tracksDelivery ? deliveryStatus : undefined,
               donorName: status === 'donated' ? donorName.trim() || undefined : undefined,
               taxYear: status === 'donated' ? Number(taxYear) || undefined : undefined
             },
@@ -273,11 +275,11 @@
               paymentMethod: paymentMethod || undefined,
               account,
               orderNumber: orderNumber.trim() || undefined,
-              trackingNumber: trackingNumber.trim() || undefined,
-              carrier: trackingNumber.trim() ? carrier : undefined,
-              expectedDeliveryDate: expectedDeliveryDate || undefined,
+              trackingNumber: tracksDelivery ? trackingNumber.trim() || undefined : undefined,
+              carrier: tracksDelivery && trackingNumber.trim() ? carrier : undefined,
+              expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
               date: purchaseDate || undefined,
-              deliveryStatus: 'ordered',
+              deliveryStatus: tracksDelivery ? 'ordered' : undefined,
               itemLink: itemLink.trim() || undefined,
               receiptUrl: receiptUrl.trim() || undefined,
               linkedGrantId: linkedGrantId || undefined,
@@ -430,7 +432,7 @@
         </div>
       {/if}
 
-      <div class="grid sm:grid-cols-3 gap-3">
+      <div class={`grid gap-3 ${tracksDelivery ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
         <!-- Who bought it is stamped from the session, not typed. It reads
              back here so the record is legible, but there is no argument on
              `expenses.update` that would let this form set it. -->
@@ -441,14 +443,18 @@
           </p>
         </div>
         <M3Input label="Order / Confirmation #" placeholder="e.g. AM-2026-8812" inputClass="type-num" bind:value={orderNumber} />
-        <M3Select label="Delivery Status" bind:value={deliveryStatus as any} options={deliveryStatusOptions} />
+        {#if tracksDelivery}
+          <M3Select label="Delivery Status" bind:value={deliveryStatus as any} options={deliveryStatusOptions} />
+        {/if}
       </div>
 
-      <div class="grid sm:grid-cols-3 gap-3 pt-1">
-        <M3Select label="Carrier" bind:value={carrier as any} options={carrierOptions} />
-        <M3Input label="Tracking Number" placeholder="1Z999999..." inputClass="type-num" bind:value={trackingNumber} />
-        <M3Input label="Expected Delivery Date" type="date" inputClass="type-num" bind:value={expectedDeliveryDate} />
-      </div>
+      {#if tracksDelivery}
+        <div class="grid sm:grid-cols-3 gap-3 pt-1">
+          <M3Select label="Carrier" bind:value={carrier as any} options={carrierOptions} />
+          <M3Input label="Tracking Number" placeholder="1Z999999..." inputClass="type-num" bind:value={trackingNumber} />
+          <M3Input label="Expected Delivery Date" type="date" inputClass="type-num" bind:value={expectedDeliveryDate} />
+        </div>
+      {/if}
     </Card>
 
     <!-- Receipts & Product Link -->

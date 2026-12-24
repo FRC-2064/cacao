@@ -3,7 +3,11 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea, SegmentedToggle, type SegmentedOption } from '@frc2064/ui';
   import { Plus, ShoppingCart, UserCheck } from 'lucide-svelte';
-  import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
+  import {
+    EXPENSE_FORM_CATEGORIES,
+    EXPENSE_CATEGORY_META,
+    expenseCategoryTracksDelivery
+  } from '$lib/finance/categories';
   import { formatUSD, parseMoneyInput } from '$lib/finance/currency';
   import { defaultSeasonId, seasonLabelFor } from '$lib/components/finance/seasons';
   import { todayISO } from '$lib/finance/dates';
@@ -97,6 +101,7 @@
     value: id,
     label: EXPENSE_CATEGORY_META[id].label
   }));
+  const tracksDelivery = $derived(expenseCategoryTracksDelivery(category));
 
   function applyParsedReceipt(data: ParsedReceiptFile, force = false) {
     if (data.suggestedTitle && (force || (!touched.title && !title.trim()))) {
@@ -180,11 +185,12 @@
                 paymentMethod: 'personal_reimbursement',
                 date: purchaseDate || undefined,
                 orderNumber: orderNumber.trim() || undefined,
-                expectedDeliveryDate: expectedDeliveryDate || undefined,
-                deliveryStatus:
-                  expectedDeliveryDate && expectedDeliveryDate > todayISO()
+                expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
+                deliveryStatus: tracksDelivery
+                  ? expectedDeliveryDate && expectedDeliveryDate > todayISO()
                     ? 'ordered'
-                    : 'delivered',
+                    : 'delivered'
+                  : undefined,
                 receiptUrl: receiptUrl.trim() || undefined,
                 itemLink: itemLink.trim() || undefined,
                 linkedGrantId: linkedGrantId || undefined,
@@ -204,8 +210,8 @@
                 seasonId,
                 season,
                 orderNumber: orderNumber.trim() || undefined,
-                expectedDeliveryDate: expectedDeliveryDate || undefined,
-                deliveryStatus: 'ordered',
+                expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
+                deliveryStatus: tracksDelivery ? 'ordered' : undefined,
                 receiptUrl: receiptUrl.trim() || undefined,
                 itemLink: itemLink.trim() || undefined,
                 linkedGrantId: linkedGrantId || undefined,
@@ -323,7 +329,7 @@
         />
       </div>
 
-      {#if expectedDeliveryDate}
+      {#if tracksDelivery && expectedDeliveryDate}
         <M3Input
           label="Expected Delivery Date (Optional)"
           type="date"

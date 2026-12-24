@@ -2,7 +2,12 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { toneToStatusTone, type Expense, type PaymentMethod, type Tone } from '$lib/types';
   import { buildLedger, nonSpendExpenseEntry, type LedgerEntry } from '$lib/finance/ledger';
-  import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
+  import {
+    EXPENSE_FORM_CATEGORIES,
+    EXPENSE_CATEGORY_META,
+    expenseCategoryTracksDelivery,
+    isHcbFeeTransaction
+  } from '$lib/finance/categories';
   import { formatUSD } from '$lib/finance/currency';
   import CategorizeTransactionModal from '$lib/components/finance/CategorizeTransactionModal.svelte';
   import DateRangeFilter from '$lib/components/finance/DateRangeFilter.svelte';
@@ -23,6 +28,7 @@
     DataGrid,
     StatusPill,
     EmptyState,
+    Switch,
     type DataGridColumn,
     type FilterOption
   } from '@frc2064/ui';
@@ -54,6 +60,7 @@
   let statusFilter = $state<string>('all');
   let categoryFilter = $state<string>('all');
   let sourceFilter = $state<'all' | 'logged' | 'hcb'>('all');
+  let showHcbFees = $state(false);
   let datePreset = $state<DateRangePreset>('all');
   let customStart = $state('');
   let customEnd = $state('');
@@ -111,6 +118,19 @@
     )
   );
 
+  // Hack Club Bank's weekly fiscal sponsorship fees stay in `buildLedger` so
+  // balances and category totals remain exact, but they are hidden from the
+  // Expenses list by default so routine fee lines don't drown out purchases.
+  const hcbFeeCount = $derived(
+    outEntries.filter((e) => isHcbFeeTransaction(e.hcbTransaction)).length
+  );
+
+  const visibleBaseEntries = $derived(
+    showHcbFees
+      ? outEntries
+      : outEntries.filter((e) => !isHcbFeeTransaction(e.hcbTransaction))
+  );
+
   const expensesById = $derived(new Map(cacao.expenses.map((e) => [e._id, e])));
 
   function findExpense(row: LedgerEntry): Expense | undefined {
@@ -124,7 +144,7 @@
   }
 
   const rows = $derived.by(() => {
-    let list = outEntries;
+    let list = visibleBaseEntries;
     if (sourceFilter !== 'all') list = list.filter((e) => e.source === sourceFilter);
     if (statusFilter !== 'all') {
       // Bank-sourced rows have no status at all, so a status filter can only
@@ -176,7 +196,7 @@
    * no way to filter to them.
    */
   const uncategorizedCount = $derived(
-    outEntries.filter((e) => e.category === 'uncategorized').length
+    visibleBaseEntries.filter((e) => e.category === 'uncategorized').length
   );
 
   const expenseCategories = EXPENSE_FORM_CATEGORIES.map((id) => ({
@@ -329,7 +349,7 @@
         `"${e.orderNumber || ''}"`,
         e.carrier || '',
         `"${e.trackingNumber || ''}"`,
-        e.deliveryStatus || '',
+        expenseCategoryTracksDelivery(e.category) ? (e.deliveryStatus || '') : '',
         e.category,
         `"${e.requesterName ?? ''}"`,
         e.status,
@@ -417,7 +437,7 @@
               All
             </button>
             {#each expenseCategories as cat (cat.id)}
-              {@const count = outEntries.filter((e) => e.category === cat.id).length}
+              {@const count = visibleBaseEntries.filter((e) => e.category === cat.id).length}
               {#if count > 0}
                 <button
                   type="button"
@@ -452,7 +472,7 @@
             >
               <span>Logged</span>
               <span class="type-num opacity-70">
-                {outEntries.filter((e) => e.source === 'logged').length}
+                {visibleBaseEntries.filter((e) => e.source === 'logged').length}
               </span>
             </button>
             <button
@@ -463,11 +483,24 @@
             >
               <span>Bank only</span>
               <span class="type-num opacity-70">
-                {outEntries.filter((e) => e.source === 'hcb').length}
+                {visibleBaseEntries.filter((e) => e.source === 'hcb').length}
               </span>
             </button>
           </div>
         </div>
+
+        {#if hcbFeeCount > 0}
+          <div>
+            <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Bank fees</p>
+            <Switch
+              bind:checked={showHcbFees}
+              size="sm"
+              class="w-full type-num"
+              label="Show HCB fiscal sponsorship fees"
+              description={`${hcbFeeCount} ${hcbFeeCount === 1 ? 'fee' : 'fees'} · still counted in totals`}
+            />
+          </div>
+        {/if}
 
         <div>
           <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Date</p>
@@ -501,6 +534,7 @@
       {@const exp = findExpense(entry)}
       {@const meta = exp ? statusMeta(exp) : null}
       {@const pay = exp ? paymentMeta(exp.paymentMethod) : null}
+      {@const tracksDelivery = exp ? expenseCategoryTracksDelivery(exp.category) : false}
       {@const trackingUrl = exp ? getTrackingUrl(exp.carrier, exp.trackingNumber) : null}
       {@const displayAmount = displayAmountFor(entry)}
       {@const hasDiscount = exp ? exp.finalPaidAmount != null && exp.finalPaidAmount < exp.amount : false}
@@ -584,18 +618,20 @@
           {/if}
         </div>
 
-        {#if exp?.status === 'purchased'}
+        {#if exp?.status === 'purchased' && (tracksDelivery || trackingUrl)}
           <div class="type-label-sm flex flex-wrap items-center gap-1.5">
-            {#if exp.deliveryStatus === 'delivered'}
-              <span class="inline-flex items-center gap-1" style="color: var(--color-success)">
-                <PackageCheck size={13} aria-hidden="true" /> In shop
-              </span>
-            {:else if exp.deliveryStatus === 'shipped'}
-              <span class="inline-flex items-center gap-1" style="color: var(--color-on-surface-variant)">
-                <Truck size={13} aria-hidden="true" /> In transit
-              </span>
-            {:else}
-              <span style="color: var(--color-on-surface-subtle)">Processing</span>
+            {#if tracksDelivery}
+              {#if exp.deliveryStatus === 'delivered'}
+                <span class="inline-flex items-center gap-1" style="color: var(--color-success)">
+                  <PackageCheck size={13} aria-hidden="true" /> In shop
+                </span>
+              {:else if exp.deliveryStatus === 'shipped'}
+                <span class="inline-flex items-center gap-1" style="color: var(--color-on-surface-variant)">
+                  <Truck size={13} aria-hidden="true" /> In transit
+                </span>
+              {:else}
+                <span style="color: var(--color-on-surface-subtle)">Processing</span>
+              {/if}
             {/if}
 
             {#if trackingUrl}
@@ -652,7 +688,7 @@
             {/if}
           {/if}
 
-          {#if exp.status === 'purchased' && exp.deliveryStatus !== 'delivered'}
+          {#if exp.status === 'purchased' && exp.deliveryStatus !== 'delivered' && tracksDelivery}
             <button
               type="button"
               class="btn btn-secondary btn-sm"
