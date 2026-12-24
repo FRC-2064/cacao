@@ -1,5 +1,6 @@
 "use node";
 
+import { gzipSync } from "node:zlib";
 import { internalAction } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -106,9 +107,18 @@ async function importMessage(ctx: ActionCtx, token: string, mailbox: string, lab
     month: "2-digit",
     day: "2-digit",
   }).format(new Date(Number(meta.internalDate)));
-  const original = bytes
-    ? await ctx.storage.store(new Blob([bytes], { type: "message/rfc822" }))
-    : undefined;
+  let original: Doc<"receipts">["original"];
+  let originalEncoding: Doc<"receipts">["originalEncoding"];
+  if (bytes) {
+    const compressed = gzipSync(bytes, { level: 9 });
+    const useGzip = compressed.byteLength < bytes.byteLength * 0.95;
+    original = await ctx.storage.store(
+      new Blob([useGzip ? new Uint8Array(compressed) : bytes], {
+        type: useGzip ? "application/gzip" : "message/rfc822",
+      }),
+    );
+    originalEncoding = useGzip ? "gzip" : undefined;
+  }
   await ctx.runMutation(internal.receipts.ingest, {
     mailbox,
     messageId: id,
@@ -119,6 +129,7 @@ async function importMessage(ctx: ActionCtx, token: string, mailbox: string, lab
     ...suggestions,
     excerpt: text.slice(0, 12000),
     original,
+    originalEncoding,
     attachments: attachments.slice(0, 50),
     notice,
   });

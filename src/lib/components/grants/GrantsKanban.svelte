@@ -7,6 +7,7 @@
     type BoardGrantStatus
   } from '$lib/types';
   import GrantCard from './GrantCard.svelte';
+  import { formatUSD } from '$lib/finance/currency';
   import { PageHeader, StatusPill } from '@frc2064/ui';
   import { Plus } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
@@ -115,7 +116,7 @@
           <h2 class="type-title truncate" title={col.description}>{col.title}</h2>
           {#if columnTotal > 0}
             <p class="type-body-sm type-num" style="color: var(--color-on-surface-subtle)">
-              ${columnTotal.toLocaleString()}
+              {formatUSD(columnTotal)}
             </p>
           {/if}
         </div>

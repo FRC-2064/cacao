@@ -1,15 +1,299 @@
 import { notifyExpense } from "./notifications";
-import { v, ConvexError } from "convex/values";
+import { v, ConvexError, type Infer } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
-import { actorFields, getActor, requireAdmin } from "./auth";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { actorFields, getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
 import { assertRef, logAudit } from "./lib";
 import {
   accountKeyValidator,
   expenseCategoryValidator,
   receiptFields,
   receiptStatus,
+  receiptUploadValidator,
 } from "./validators";
+
+export const MAX_RECEIPT_UPLOAD_BYTES = 5 * 1024 * 1024;
+const ALLOWED_UPLOAD_MIMES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+const ALLOWED_GZIP_MIMES = new Set([
+  "application/gzip",
+  "application/x-gzip",
+  "application/octet-stream",
+]);
+const EXTENSION_FOR_MIME: Record<string, string> = {
+  "application/pdf": ".pdf",
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+};
+
+export type ReceiptUploadInput = Infer<typeof receiptUploadValidator>;
+
+function isValidIsoDay(day: string | undefined): day is string {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const ms = Date.parse(day + "T12:00:00Z");
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day;
+}
+
+function todayNyIso(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function sanitizeFilename(raw: string, mimeType: string): string {
+  const leaf = raw.split(/[\\/]/).pop() ?? "";
+  const cleaned = leaf
+    .replace(/[\x00-\x1f\x7f"\\]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+  if (cleaned) return cleaned;
+  return `receipt${EXTENSION_FOR_MIME[mimeType] ?? ".bin"}`;
+}
+
+function summarizeReceipt(r: Doc<"receipts">) {
+  return {
+    _id: r._id,
+    subject: r.subject,
+    vendor: r.vendor,
+    date: r.date,
+    total: r.total,
+    orderNumber: r.orderNumber,
+    shipping: r.shipping,
+    status: r.status,
+    source: (r.source ?? "gmail") as "gmail" | "upload",
+    originalName: r.originalName,
+    originalMimeType: r.originalMimeType,
+    expectedDeliveryDate: r.expectedDeliveryDate,
+    suggestedTitle: r.suggestedTitle,
+    expenseId: r.expenseId,
+    depositId: r.depositId,
+    hcbTransactionId: r.hcbTransactionId,
+  };
+}
+
+type UploadTarget =
+  | { status: "pending" }
+  | {
+      status: "linked";
+      expenseId: Id<"expenses">;
+      fallbackSubject?: string;
+      fallbackVendor?: string;
+      fallbackDate?: string;
+      fallbackTotal?: number;
+      fallbackOrderNumber?: string;
+    }
+  | {
+      status: "linked";
+      depositId: Id<"incomeDeposits">;
+      fallbackSubject?: string;
+      fallbackDate?: string;
+      fallbackTotal?: number;
+    };
+
+/**
+ * Validate a file already posted to Convex storage and insert its private
+ * `receipts` record. Shared by standalone inbox uploads, direct attachments,
+ * and atomic expense/deposit creation.
+ */
+export async function insertUploadedReceipt(
+  ctx: MutationCtx,
+  actor: Doc<"users">,
+  upload: ReceiptUploadInput,
+  target: UploadTarget,
+): Promise<Id<"receipts">> {
+  const alreadyUsed = await ctx.db
+    .query("receipts")
+    .withIndex("by_original", (q) => q.eq("original", upload.storageId))
+    .first();
+  if (alreadyUsed) {
+    throw new ConvexError("This file is already attached to a receipt.");
+  }
+
+  const meta = await ctx.db.system.get("_storage", upload.storageId);
+  if (!meta) {
+    throw new ConvexError("Uploaded receipt file was not found. Please try again.");
+  }
+  if (meta.size <= 0 || meta.size > MAX_RECEIPT_UPLOAD_BYTES) {
+    await ctx.storage.delete(upload.storageId);
+    throw new ConvexError("Compressed receipt files must be non-empty and 5 MB or smaller.");
+  }
+  if (meta.contentType) {
+    const storedMime = meta.contentType.split(";")[0].trim().toLowerCase();
+    const allowed = upload.encoding === "gzip" ? ALLOWED_GZIP_MIMES : ALLOWED_UPLOAD_MIMES;
+    if (!allowed.has(storedMime)) {
+      await ctx.storage.delete(upload.storageId);
+      throw new ConvexError("Upload a PDF, PNG, JPEG, or WebP receipt.");
+    }
+  }
+
+  const safeFilename = sanitizeFilename(upload.filename, upload.mimeType);
+  const rawTotal =
+    upload.total !== undefined && Number.isFinite(upload.total) && upload.total > 0
+      ? Math.round(upload.total * 100) / 100
+      : undefined;
+  const fallbackTotal =
+    "fallbackTotal" in target &&
+    target.fallbackTotal !== undefined &&
+    Number.isFinite(target.fallbackTotal) &&
+    target.fallbackTotal > 0
+      ? Math.round(target.fallbackTotal * 100) / 100
+      : undefined;
+  const date = isValidIsoDay(upload.date)
+    ? upload.date
+    : "fallbackDate" in target && isValidIsoDay(target.fallbackDate)
+      ? target.fallbackDate
+      : todayNyIso();
+  const expectedDeliveryDate = isValidIsoDay(upload.expectedDeliveryDate)
+    ? upload.expectedDeliveryDate
+    : undefined;
+  const vendor = (
+    upload.vendor?.trim() ||
+    ("fallbackVendor" in target ? target.fallbackVendor?.trim() : "") ||
+    ""
+  ).slice(0, 200);
+  const suggestedTitle = upload.suggestedTitle?.trim().slice(0, 200) || undefined;
+  const fallbackSubject =
+    "fallbackSubject" in target ? target.fallbackSubject?.trim() : undefined;
+  const subject = (suggestedTitle || fallbackSubject || safeFilename).slice(0, 400);
+  const orderNumber = (
+    upload.orderNumber?.trim() ||
+    ("fallbackOrderNumber" in target ? target.fallbackOrderNumber?.trim() : "") ||
+    ""
+  ).slice(0, 120) || undefined;
+  const excerpt = (upload.excerpt ?? "").slice(0, 12000);
+  const notice = upload.notice?.trim().slice(0, 300) || undefined;
+
+  const receiptId = await ctx.db.insert("receipts", {
+    mailbox: "upload",
+    messageId: String(upload.storageId),
+    source: "upload",
+    originalName: safeFilename,
+    originalMimeType: upload.mimeType,
+    originalEncoding: upload.encoding,
+    uploadedById: actor._id,
+    subject,
+    vendor,
+    date,
+    excerpt,
+    total: rawTotal ?? fallbackTotal,
+    orderNumber,
+    expectedDeliveryDate,
+    suggestedTitle,
+    shipping: false,
+    original: upload.storageId,
+    attachments: [],
+    notice,
+    status: target.status,
+    expenseId: "expenseId" in target ? target.expenseId : undefined,
+    depositId: "depositId" in target ? target.depositId : undefined,
+  });
+
+  await logAudit(ctx, actorFields(actor), {
+    action: "create",
+    entityType: "system",
+    entityId: receiptId,
+    change: {
+      field: "receipt upload",
+      from: "",
+      to:
+        target.status === "pending"
+          ? "inbox"
+          : "expenseId" in target
+            ? "expense"
+            : "deposit",
+    },
+  });
+
+  return receiptId;
+}
+
+export const generateUploadUrl = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireWriter(ctx);
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
+export const attachUpload = mutation({
+  args: {
+    expenseId: v.optional(v.id("expenses")),
+    depositId: v.optional(v.id("incomeDeposits")),
+    upload: receiptUploadValidator,
+  },
+  handler: async (ctx, { expenseId, depositId, upload }) => {
+    const actor = await requireWriter(ctx);
+    if (Boolean(expenseId) === Boolean(depositId)) {
+      throw new ConvexError("Choose either an expense or a deposit to attach this receipt to.");
+    }
+    if (expenseId) {
+      const expense = await ctx.db.get("expenses", expenseId);
+      if (!expense) throw new ConvexError("Expense not found.");
+      return await insertUploadedReceipt(ctx, actor, upload, {
+        status: "linked",
+        expenseId,
+        fallbackSubject: expense.title,
+        fallbackVendor: expense.vendor,
+        fallbackDate: expense.date,
+        fallbackTotal: expense.finalPaidAmount ?? expense.amount,
+        fallbackOrderNumber: expense.orderNumber,
+      });
+    }
+    const deposit = await ctx.db.get("incomeDeposits", depositId!);
+    if (!deposit) throw new ConvexError("Deposit not found.");
+    return await insertUploadedReceipt(ctx, actor, upload, {
+      status: "linked",
+      depositId: depositId!,
+      fallbackSubject: deposit.title,
+      fallbackDate: deposit.date,
+      fallbackTotal: deposit.amount,
+    });
+  },
+});
+
+export const uploadToInbox = mutation({
+  args: {
+    upload: receiptUploadValidator,
+  },
+  handler: async (ctx, { upload }) => {
+    const actor = await requireAdmin(ctx);
+    const id = await insertUploadedReceipt(ctx, actor, upload, { status: "pending" });
+    const row = await ctx.db.get("receipts", id);
+    if (!row) throw new ConvexError("Receipt could not be loaded after upload.");
+    return summarizeReceipt(row);
+  },
+});
+
+export const remove = mutation({
+  args: { id: v.id("receipts") },
+  handler: async (ctx, { id }) => {
+    const actor = await requireAdmin(ctx);
+    const r = await ctx.db.get("receipts", id);
+    if (!r) return;
+    if ((r.source ?? "gmail") !== "upload") {
+      throw new ConvexError("Gmail receipts cannot be deleted; dismiss them instead.");
+    }
+    if (r.original) {
+      await ctx.storage.delete(r.original);
+    }
+    await ctx.db.delete("receipts", id);
+    await logAudit(ctx, actorFields(actor), {
+      action: "delete",
+      entityType: "system",
+      entityId: id,
+    });
+  },
+});
 
 export const unseen = internalQuery({
   args: { mailbox: v.string(), ids: v.array(v.string()) },
@@ -40,7 +324,7 @@ export const ingest = internalMutation({
         await ctx.storage.delete(receipt.original);
       return existing._id;
     }
-    return await ctx.db.insert("receipts", { ...receipt, status: "pending" });
+    return await ctx.db.insert("receipts", { ...receipt, source: "gmail", status: "pending" });
   },
 });
 
@@ -49,6 +333,7 @@ export const list = query({
     status: receiptStatus,
     paginationOpts: paginationOptsValidator,
     expense: v.optional(v.string()),
+    deposit: v.optional(v.string()),
     bank: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -56,26 +341,19 @@ export const list = query({
     const rows = ctx.db.query("receipts");
     const expenseId = args.expense && ctx.db.normalizeId("expenses", args.expense);
     if (args.expense && !expenseId) throw new ConvexError("Invalid expense.");
+    const depositId = args.deposit && ctx.db.normalizeId("incomeDeposits", args.deposit);
+    if (args.deposit && !depositId) throw new ConvexError("Invalid deposit.");
     const filtered = expenseId
       ? rows.withIndex("by_expense", (q) => q.eq("expenseId", expenseId))
-      : args.bank
-        ? rows.withIndex("by_charge", (q) => q.eq("hcbTransactionId", args.bank))
-        : rows.withIndex("by_status", (q) => q.eq("status", args.status));
+      : depositId
+        ? rows.withIndex("by_deposit", (q) => q.eq("depositId", depositId))
+        : args.bank
+          ? rows.withIndex("by_charge", (q) => q.eq("hcbTransactionId", args.bank))
+          : rows.withIndex("by_status", (q) => q.eq("status", args.status));
     const result = await filtered.order("desc").paginate(args.paginationOpts);
     return {
       ...result,
-      page: result.page.map((r) => ({
-        _id: r._id,
-        subject: r.subject,
-        vendor: r.vendor,
-        date: r.date,
-        total: r.total,
-        orderNumber: r.orderNumber,
-        shipping: r.shipping,
-        status: r.status,
-        expenseId: r.expenseId,
-        hcbTransactionId: r.hcbTransactionId,
-      })),
+      page: result.page.map(summarizeReceipt),
     };
   },
 });
@@ -86,13 +364,20 @@ export const detail = query({
     await requireAdmin(ctx);
     const r = await ctx.db.get("receipts", id);
     if (!r) throw new ConvexError("Receipt no longer exists.");
+    const relatedMailboxes = r.mailbox === "upload" ? ["upload"] : [r.mailbox, "upload"];
     const related = r.orderNumber
-      ? await ctx.db
-          .query("receipts")
-          .withIndex("by_order", (q) =>
-            q.eq("mailbox", r.mailbox).eq("orderNumber", r.orderNumber).eq("status", "linked"),
+      ? (
+          await Promise.all(
+            relatedMailboxes.map((mailbox) =>
+              ctx.db
+                .query("receipts")
+                .withIndex("by_order", (q) =>
+                  q.eq("mailbox", mailbox).eq("orderNumber", r.orderNumber).eq("status", "linked"),
+                )
+                .collect(),
+            ),
           )
-          .collect()
+        ).flat()
       : [];
     const thread = r.threadId
       ? await ctx.db
@@ -103,19 +388,32 @@ export const detail = query({
           .collect()
       : [];
     const sameOrder = related.filter(
-      (p) => p.vendor && p.vendor.toLowerCase() === r.vendor.toLowerCase(),
+      (p) => p._id !== r._id && p.vendor && p.vendor.toLowerCase() === r.vendor.toLowerCase(),
     );
     const matches = [
       ...sameOrder,
-      ...thread.filter((p) => !p.orderNumber || !r.orderNumber || r.orderNumber === p.orderNumber),
+      ...thread.filter(
+        (p) => p._id !== r._id && (!p.orderNumber || !r.orderNumber || r.orderNumber === p.orderNumber),
+      ),
     ];
+    const source = (r.source ?? "gmail") as "gmail" | "upload";
+    const names = r.uploadedById ? await resolveNames(ctx, [r.uploadedById]) : null;
     return {
       matches: matches.map((p) => ({ expenseId: p.expenseId, bankId: p.hcbTransactionId })),
       excerpt: r.excerpt,
       attachments: r.attachments,
       archived: !!r.original,
       notice: r.notice,
-      gmailUrl: `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(r.mailbox)}#all/${encodeURIComponent(r.threadId ?? r.messageId)}`,
+      source,
+      originalName: r.originalName,
+      originalMimeType: r.originalMimeType,
+      uploadedByName: r.uploadedById ? names?.get(r.uploadedById) : undefined,
+      expectedDeliveryDate: r.expectedDeliveryDate,
+      suggestedTitle: r.suggestedTitle,
+      gmailUrl:
+        source === "gmail"
+          ? `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(r.mailbox)}#all/${encodeURIComponent(r.threadId ?? r.messageId)}`
+          : undefined,
     };
   },
 });
@@ -126,7 +424,17 @@ export const downloadFile = internalQuery({
   handler: async (ctx, { id }) => {
     if ((await getActor(ctx))?.role !== "admin") return null;
     const key = ctx.db.normalizeId("receipts", id);
-    return key ? ((await ctx.db.get("receipts", key))?.original ?? null) : null;
+    if (!key) return null;
+    const r = await ctx.db.get("receipts", key);
+    if (!r?.original) return null;
+    const isUpload = (r.source ?? "gmail") === "upload";
+    return {
+      storageId: r.original,
+      filename: isUpload ? (r.originalName ?? "receipt") : "receipt.eml",
+      mimeType: isUpload ? (r.originalMimeType ?? "application/octet-stream") : "application/octet-stream",
+      encoding: r.originalEncoding,
+      isUpload,
+    };
   },
 });
 
@@ -135,6 +443,7 @@ const payment = {
   date: v.string(),
   account: v.union(accountKeyValidator, v.literal("none")),
   orderNumber: v.optional(v.string()),
+  expectedDeliveryDate: v.optional(v.string()),
 };
 const decision = v.union(
   v.object({ kind: v.literal("dismiss") }),
@@ -166,15 +475,16 @@ export const review = mutation({
       if (r.shipping) throw new ConvexError("Attach shipping updates to an existing purchase.");
       const day = Date.parse(d.date + "T12:00:00Z");
       if (
-        !/^\d{4}-\d{2}-\d{2}$/.test(d.date) ||
-        !Number.isFinite(day) ||
-        new Date(day).toISOString().slice(0, 10) !== d.date ||
+        !isValidIsoDay(d.date) ||
         !Number.isFinite(d.total) ||
         d.total <= 0 ||
         !Number.isSafeInteger(Math.round(d.total * 100)) ||
         Math.round(d.total * 100) / 100 !== d.total
       )
         throw new ConvexError("Enter a valid date and USD amount.");
+      if (d.expectedDeliveryDate && !isValidIsoDay(d.expectedDeliveryDate)) {
+        throw new ConvexError("Enter a valid expected delivery date.");
+      }
       const key = d.account;
       const account =
         key === "none"
@@ -203,6 +513,7 @@ export const review = mutation({
         await ctx.db.patch("expenses", e._id, {
           ...paid,
           orderNumber: d.orderNumber || e.orderNumber,
+          expectedDeliveryDate: d.expectedDeliveryDate || e.expectedDeliveryDate,
           paymentMethod:
             e.paymentMethod === "hcb_card" && key !== "hcb_bank" ? undefined : e.paymentMethod,
           deliveryStatus: e.deliveryStatus ?? "ordered",
@@ -222,6 +533,7 @@ export const review = mutation({
           requesterId: actor._id,
           seasonId: d.seasonId,
           orderNumber: d.orderNumber,
+          expectedDeliveryDate: d.expectedDeliveryDate,
           deliveryStatus: "ordered",
         });
       }

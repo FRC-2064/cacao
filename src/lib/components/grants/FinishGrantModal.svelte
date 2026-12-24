@@ -17,6 +17,7 @@
     StatusPill
   } from '@frc2064/ui';
   import { ACCOUNT_META } from '$lib/finance/categories';
+  import { formatUSD, roundCents } from '$lib/finance/currency';
   import { todayISO } from '$lib/finance/dates';
   import { Check } from 'lucide-svelte';
 
@@ -44,7 +45,7 @@
   $effect(() => {
     if (open && grant) {
       outcome = null;
-      amount = grant.amount || '';
+      amount = grant.amount ? grant.amount.toFixed(2) : '';
       date = todayISO();
       depositAccount = 'school_account';
     }
@@ -63,7 +64,7 @@
       await cacao.finishGrant(
         grant._id,
         outcome,
-        outcome === 'awarded' ? { amount: parsedAmount, date, depositAccount } : undefined
+        outcome === 'awarded' ? { amount: roundCents(parsedAmount), date, depositAccount } : undefined
       );
       onclose();
     } finally {
@@ -127,9 +128,12 @@
           <M3Input
             label="Amount awarded"
             type="number"
+            min="0.01"
+            step="0.01"
+            inputClass="type-num"
             bind:value={amount}
             required
-            helper={grant && grant.amount ? `Asked for $${grant.amount.toLocaleString('en-US')}` : undefined}
+            helper={grant && grant.amount ? `Asked for ${formatUSD(grant.amount)}` : undefined}
           />
           <M3Input label="Date received" type="date" bind:value={date} required />
         </div>

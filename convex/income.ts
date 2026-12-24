@@ -1,9 +1,11 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import { assertRef, logAudit } from "./lib";
 import { resolveDonorByName } from "./donors";
-import { depositStatusValidator, incomeCategoryValidator } from "./validators";
+import { depositStatusValidator, incomeCategoryValidator, receiptUploadValidator } from "./validators";
 import { actorFields, getActor, requireWriter, resolveNames } from "./auth";
+import { insertUploadedReceipt } from "./receipts";
 
 /**
  * Public by design -- see PUBLIC_DATA in convex/auth.ts -- but every row is
@@ -21,6 +23,18 @@ export const list = query({
     const actor = await getActor(ctx);
     const names = actor ? await resolveNames(ctx, deposits.map((d) => d.loggedById)) : null;
     const isAdmin = actor?.role === "admin";
+    const receiptCountByDeposit = isAdmin ? new Map<Id<"incomeDeposits">, number>() : null;
+    if (receiptCountByDeposit) {
+      const linked = await ctx.db
+        .query("receipts")
+        .withIndex("by_status", (q) => q.eq("status", "linked"))
+        .collect();
+      for (const r of linked) {
+        if (r.depositId) {
+          receiptCountByDeposit.set(r.depositId, (receiptCountByDeposit.get(r.depositId) ?? 0) + 1);
+        }
+      }
+    }
 
     const accounts = await ctx.db.query("accounts").take(50);
     const slugById = new Map(accounts.map((a) => [a._id, a.key]));
@@ -108,6 +122,7 @@ export const list = query({
         loggedByName: names?.get(d.loggedById),
         // A receipt image usually carries a name. Admin only.
         receiptUrl: isAdmin ? d.receiptUrl : undefined,
+        receiptCount: receiptCountByDeposit ? (receiptCountByDeposit.get(d._id) ?? 0) : undefined,
       };
     });
   },
@@ -133,6 +148,7 @@ export const add = mutation({
      */
     donorName: v.optional(v.string()),
     taxYear: v.optional(v.number()),
+    receiptUpload: v.optional(receiptUploadValidator),
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
@@ -142,7 +158,7 @@ export const add = mutation({
     await assertRef(ctx, "accounts", args.accountId);
     await assertRef(ctx, "seasons", args.seasonId);
 
-    const { donorName, status, ...fields } = args;
+    const { donorName, status, receiptUpload, ...fields } = args;
     const now = Date.now();
     const id = await ctx.db.insert("incomeDeposits", {
       ...fields,
@@ -151,6 +167,16 @@ export const add = mutation({
       loggedById: actor._id,
       updatedAt: now,
     });
+
+    if (receiptUpload) {
+      await insertUploadedReceipt(ctx, actor, receiptUpload, {
+        status: "linked",
+        depositId: id,
+        fallbackSubject: fields.title,
+        fallbackDate: fields.date,
+        fallbackTotal: fields.amount,
+      });
+    }
 
     await logAudit(ctx, actorFields(actor), {
       action: "create",
@@ -202,10 +228,11 @@ export const update = mutation({
      */
     donorName: v.optional(v.string()),
     taxYear: v.optional(v.number()),
+    receiptUpload: v.optional(receiptUploadValidator),
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
-    const { id, donorName, status, ...fields } = args;
+    const { id, donorName, status, receiptUpload, ...fields } = args;
     const existing = await ctx.db.get("incomeDeposits", id);
     if (!existing) throw new Error("Deposit not found");
     await assertRef(ctx, "accounts", fields.accountId);
@@ -228,6 +255,16 @@ export const update = mutation({
       ...donorPatch,
       updatedAt: Date.now(),
     });
+
+    if (receiptUpload) {
+      await insertUploadedReceipt(ctx, actor, receiptUpload, {
+        status: "linked",
+        depositId: id,
+        fallbackSubject: fields.title,
+        fallbackDate: fields.date,
+        fallbackTotal: fields.amount,
+      });
+    }
 
     await logAudit(ctx, actorFields(actor), {
       action: "update",

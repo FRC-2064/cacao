@@ -8,6 +8,7 @@
   } from '$lib/types';
   import { PageHeader, Card, StatusPill, EmptyState } from '@frc2064/ui';
   import { formatDay } from '$lib/finance/dates';
+  import { formatUSD } from '$lib/finance/currency';
   import { Undo2, ExternalLink, Archive } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
@@ -30,7 +31,7 @@
     })).filter((group) => group.grants.length > 0)
   );
 
-  const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
+  const usd = formatUSD;
 
   async function reopen(e: MouseEvent, grant: Grant) {
     e.stopPropagation();

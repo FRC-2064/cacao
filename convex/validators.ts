@@ -226,6 +226,28 @@ export const entityTypeValidator = v.union(
 );
 
 export const receiptStatus = v.union(v.literal("pending"), v.literal("linked"), v.literal("dismissed"));
+export const receiptSourceValidator = v.union(v.literal("gmail"), v.literal("upload"));
+export const receiptEncodingValidator = v.literal("gzip");
+export const receiptMimeTypeValidator = v.union(
+  v.literal("application/pdf"),
+  v.literal("image/png"),
+  v.literal("image/jpeg"),
+  v.literal("image/webp"),
+);
+export const receiptUploadValidator = v.object({
+  storageId: v.id("_storage"),
+  filename: v.string(),
+  mimeType: receiptMimeTypeValidator,
+  encoding: v.optional(receiptEncodingValidator),
+  vendor: v.optional(v.string()),
+  date: v.optional(v.string()),
+  total: v.optional(v.number()),
+  orderNumber: v.optional(v.string()),
+  expectedDeliveryDate: v.optional(v.string()),
+  suggestedTitle: v.optional(v.string()),
+  excerpt: v.optional(v.string()),
+  notice: v.optional(v.string()),
+});
 export const receiptFields = {
   mailbox: v.string(),
   messageId: v.string(),
@@ -238,6 +260,7 @@ export const receiptFields = {
   orderNumber: v.optional(v.string()),
   shipping: v.boolean(),
   original: v.optional(v.id("_storage")),
+  originalEncoding: v.optional(receiptEncodingValidator),
   attachments: v.array(v.object({ index: v.number(), name: v.string() })),
   notice: v.optional(v.string()),
 };

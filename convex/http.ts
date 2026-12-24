@@ -352,6 +352,13 @@ http.route({
   }),
 });
 
+const SAFE_UPLOAD_CONTENT_TYPES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+
 function receiptHeaders() {
   return { ...authCorsHeaders(), "Access-Control-Allow-Methods": "GET, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization", "Cache-Control": "private, no-store",
@@ -360,12 +367,33 @@ function receiptHeaders() {
 http.route({ path: "/receipts/original", method: "OPTIONS", handler: httpAction(async () =>
   new Response(null, { status: 204, headers: receiptHeaders() })) });
 http.route({ path: "/receipts/original", method: "GET", handler: httpAction(async (ctx, req) => {
-  const id = new URL(req.url).searchParams.get("id") ?? "";
+  const url = new URL(req.url);
+  const id = url.searchParams.get("id") ?? "";
   const file = await ctx.runQuery(internal.receipts.downloadFile, { id });
-  const blob = file && await ctx.storage.get(file);
-  if (!blob) return new Response(null, { status: 404, headers: receiptHeaders() });
-  return new Response(blob, { headers: { ...receiptHeaders(), "Content-Type": "application/octet-stream",
-    "Content-Disposition": 'attachment; filename="receipt.eml"' } });
+  const blob = file && await ctx.storage.get(file.storageId);
+  if (!file || !blob) return new Response(null, { status: 404, headers: receiptHeaders() });
+  const contentType =
+    file.isUpload && SAFE_UPLOAD_CONTENT_TYPES.has(file.mimeType)
+      ? file.mimeType
+      : "application/octet-stream";
+  const safeName = file.filename.replace(/[\x00-\x1f\x7f"\\]/g, "_").slice(0, 180) || "receipt";
+  const disposition =
+    url.searchParams.get("disposition") === "inline" && file.isUpload ? "inline" : "attachment";
+  const headers: Record<string, string> = {
+    ...receiptHeaders(),
+    "Content-Type": contentType,
+    "Content-Disposition": `${disposition}; filename="${safeName}"`,
+  };
+  if (file.encoding === "gzip") {
+    const acceptsGzip = (req.headers.get("Accept-Encoding") ?? "").toLowerCase().includes("gzip");
+    headers["Vary"] = "Origin, Accept-Encoding";
+    if (acceptsGzip) {
+      headers["Content-Encoding"] = "gzip";
+      return new Response(blob, { headers });
+    }
+    return new Response(blob.stream().pipeThrough(new DecompressionStream("gzip")), { headers });
+  }
+  return new Response(blob, { headers });
 }) });
 
 export default http;

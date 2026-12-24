@@ -7,6 +7,7 @@
     INCOME_CATEGORY_META,
     migrateAccount
   } from '$lib/finance/categories';
+  import { formatUSD } from '$lib/finance/currency';
   import CategorizeTransactionModal from '$lib/components/finance/CategorizeTransactionModal.svelte';
   import DateRangeFilter from '$lib/components/finance/DateRangeFilter.svelte';
   import {
@@ -326,7 +327,7 @@
       </div>
 
       <span class="type-title type-num md:text-right" style="color: var(--color-success)">
-        +${entry.amount.toFixed(2)}
+        +{formatUSD(entry.amount)}
       </span>
 
       <div class="flex flex-wrap items-center gap-1.5">
@@ -377,12 +378,24 @@
               <span>Clear</span>
             </button>
           {/if}
+          {#if cacao.currentUser.role === 'admin' && dep.receiptCount && dep.receiptCount > 0}
+            <a
+              href={`/money/receipts?deposit=${encodeURIComponent(dep._id)}`}
+              class="btn btn-tonal btn-sm type-num"
+              onclick={(e) => e.stopPropagation()}
+              title={`View ${dep.receiptCount} attached ${dep.receiptCount === 1 ? 'file' : 'files'}`}
+            >
+              <Receipt size={15} />
+              <span>{dep.receiptCount}</span>
+            </a>
+          {/if}
           {#if dep.receiptUrl}
             <a
               href={dep.receiptUrl}
               target="_blank"
               rel="noopener noreferrer"
               class="icon-btn icon-btn-sm"
+              onclick={(e) => e.stopPropagation()}
               aria-label={`View deposit slip for ${dep.title}`}
               title="Deposit slip"
             >

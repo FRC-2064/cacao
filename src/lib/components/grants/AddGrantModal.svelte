@@ -3,6 +3,7 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, Card, StatusPill } from '@frc2064/ui';
   import { seasonIdOptions, defaultSeasonId } from '$lib/components/finance/seasons';
+  import { roundCents } from '$lib/finance/currency';
   import { Plus, X } from 'lucide-svelte';
 
   interface Props {
@@ -82,7 +83,7 @@
     cacao.addGrant({
       title: title.trim(),
       funder: funder.trim(),
-      amount: Number(amount) || 0,
+      amount: roundCents(Number(amount) || 0),
       currency: 'USD',
       status,
       priority,
@@ -149,7 +150,7 @@
         bind:value={funder}
         required
       />
-      <M3Input label="Value ($)" type="number" bind:value={amount} required />
+      <M3Input label="Value ($)" type="number" min="0" step="0.01" inputClass="type-num" bind:value={amount} required />
     </div>
 
     <div>

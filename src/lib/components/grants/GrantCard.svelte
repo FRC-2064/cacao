@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { type Grant } from '$lib/types';
+  import { formatUSD } from '$lib/finance/currency';
   import { Avatar, StatusPill } from '@frc2064/ui';
   import { Calendar, FileText, ExternalLink, Check } from 'lucide-svelte';
 
@@ -62,7 +63,7 @@
 
   <h3 class="type-title mb-2 line-clamp-2">{grant.title}</h3>
 
-  <p class="type-title-lg type-num mb-3">${grant.amount.toLocaleString()}</p>
+  <p class="type-title-lg type-num mb-3">{formatUSD(grant.amount)}</p>
 
   {#if totalReqs > 0}
     <div class="mb-3">

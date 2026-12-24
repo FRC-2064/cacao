@@ -3,6 +3,7 @@
   import { cacao, type GrantEdit } from '$lib/stores/cacaoStore.svelte';
   import { M3Drawer, M3Input, M3Select, M3Textarea, Card, Checkbox } from '@frc2064/ui';
   import { seasonIdOptions } from '$lib/components/finance/seasons';
+  import { roundCents } from '$lib/finance/currency';
   import { Plus, Trash2, Save, Flag } from 'lucide-svelte';
 
   interface Props {
@@ -85,6 +86,7 @@
     if (!draft._id) return;
     cacao.updateGrant({
       ...draft,
+      amount: roundCents(Number(draft.amount) || 0),
       deadline: draft.deadlineType === 'fixed' ? blankToUndefined(draft.deadline) : undefined,
       deadlineNote: draft.deadlineType === 'fixed' ? undefined : blankToUndefined(draft.deadlineNote),
       assigneeId: blankToUndefined(draft.assigneeId),
@@ -153,7 +155,7 @@
             bind:value={draft.funder}
             required
           />
-          <M3Input label="Grant value ($)" type="number" bind:value={draft.amount} required />
+          <M3Input label="Grant value ($)" type="number" min="0" step="0.01" inputClass="type-num" bind:value={draft.amount} required />
         </div>
       </div>
 

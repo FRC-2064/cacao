@@ -2,6 +2,7 @@
   import type { Sponsor, AnnualOutreachRecord } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea } from '@frc2064/ui';
+  import { roundCents } from '$lib/finance/currency';
   import { Send } from 'lucide-svelte';
 
   interface Props {
@@ -50,7 +51,7 @@
       sponsorId: sponsor._id,
       year: Number(year),
       status,
-      amount: Number(amount) || undefined,
+      amount: Number(amount) ? roundCents(Number(amount)) : undefined,
       notes: notes.trim() || undefined,
       contactedDate: new Date().toISOString().split('T')[0]
     });
@@ -74,6 +75,9 @@
       <M3Input
         label="Amount / pledge ($)"
         type="number"
+        min="0"
+        step="0.01"
+        inputClass="type-num"
         bind:value={amount}
       />
 

@@ -576,6 +576,8 @@ export interface Expense {
   deliveryStatus?: DeliveryStatus;
   /** Admin-only: a receipt image usually carries a buyer's name. */
   receiptUrl?: string;
+  /** Admin-only: count of private receipts linked in Convex storage. */
+  receiptCount?: number;
   itemLink?: string;
   notes?: string;
   /**
@@ -679,6 +681,8 @@ export interface IncomeDeposit {
   season: string;
   /** Admin-only: a deposit slip or receipt image usually carries a name. */
   receiptUrl?: string;
+  /** Admin-only: count of private receipts linked in Convex storage. */
+  receiptCount?: number;
   notes?: string;
   /**
    * The donor's display name, resolved from `donorId`. Set when this deposit
@@ -841,6 +845,23 @@ export const WISHLIST_SOURCE_META: Record<WishlistSource, { label: string; tone:
   purchase: { label: 'Direct purchase', tone: 'secondary' }
 };
 
+export type ReceiptMimeType = 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+
+export interface ReceiptUploadPayload {
+  storageId: string;
+  filename: string;
+  mimeType: ReceiptMimeType;
+  encoding?: 'gzip';
+  vendor?: string;
+  date?: string;
+  total?: number;
+  orderNumber?: string;
+  expectedDeliveryDate?: string;
+  suggestedTitle?: string;
+  excerpt?: string;
+  notice?: string;
+}
+
 /** Summary returned only to mentors. The message body and files are loaded on demand. */
 export interface ReceiptSummary {
   _id: string;
@@ -851,6 +872,12 @@ export interface ReceiptSummary {
   orderNumber?: string;
   shipping: boolean;
   status: 'pending' | 'linked' | 'dismissed';
+  source: 'gmail' | 'upload';
+  originalName?: string;
+  originalMimeType?: ReceiptMimeType;
+  expectedDeliveryDate?: string;
+  suggestedTitle?: string;
   expenseId?: string;
+  depositId?: string;
   hcbTransactionId?: string;
 }

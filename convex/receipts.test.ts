@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
-import { extractReceipt } from "./receiptParsing";
+import { extractReceipt, extractUploadedReceipt } from "./receiptParsing";
 
 const sample = {
   mailbox: "frc@2064.team",
@@ -277,4 +277,335 @@ test("Gmail backfill, duplicate history events, label removal and cursor recover
   });
   expect(rawReads).toBe(1);
   expect((await mentor.query(api.receiptSync.status, {})).lastSuccess).toBeTruthy();
+});
+
+test("extracts vendor, amount, named-month date, order #, delivery date, and item title from Staples PDF text without PII", () => {
+  const staplesText = [
+    "Thank you for your order, levi!",
+    "A confirmation email has been sent to",
+    "Order Number: 9942131969",
+    "Order Date: December 24, 2026",
+    "Shipping & Billing address",
+    "levi fitzpatrick",
+    "541 Benson Rd",
+    "Middlebury, CT 06762-3224",
+    "(203) 206-9419",
+    "Payment method(s)",
+    "Master•••• 4588",
+    "$37.39 charged",
+    "Order summary",
+    "Items (4) $35.16",
+    "Coupons $0.00",
+    "Shipping FREE",
+    "Estimated Tax $2.23",
+    "Total $37.39",
+    "Ordered (4 items)",
+    "Delivery by Friday, January 01 (4 items)",
+    "Address: 541 Benson Rd, Middlebury, CT",
+    '24" x 48" Corrugated Corrugated Pad, Kraft, 5/Bundle (SP2448)',
+    "Item #: 946708 | Model #: SP2448",
+    "4 @ $8.79 $35.16",
+    "Order Confirmation Page https://www.staples.com/cc/sparq/ocp?cartId=b4bd60e3-ffd6",
+  ].join("\n");
+
+  const parsed = extractUploadedReceipt("corrigated-cardboard-reciept.pdf", staplesText);
+  expect(parsed).toEqual({
+    vendor: "Staples",
+    suggestedTitle: '24" x 48" Corrugated Corrugated Pad, Kraft, 5/Bundle (SP2448)',
+    total: 37.39,
+    purchaseDate: "2026-12-24",
+    orderNumber: "9942131969",
+    expectedDeliveryDate: "2027-01-01",
+    shipping: false,
+  });
+  expect(JSON.stringify(parsed)).not.toMatch(/fitzpatrick|541 Benson|206-9419|4588/i);
+});
+
+test("extracts FRC vendors and multi-item summaries and handles empty scanned PDFs cleanly", () => {
+  const multiItem = [
+    "https://www.andymark.com/orders/AM-2026-4412",
+    "Order #: AM-2026-4412",
+    "Order Placed: October 5, 2026",
+    "HiGrip 4 in. Wheel",
+    "SKU: am-0940a",
+    "Hex Hub 1/2 in.",
+    "SKU: am-2568",
+    "Order Total: $142.50",
+  ].join("\n");
+
+  expect(extractUploadedReceipt("andymark.pdf", multiItem)).toEqual({
+    vendor: "AndyMark",
+    suggestedTitle: "HiGrip 4 in. Wheel (+1 more)",
+    total: 142.5,
+    purchaseDate: "2026-10-05",
+    orderNumber: "AM-2026-4412",
+    expectedDeliveryDate: undefined,
+    shipping: false,
+  });
+
+  expect(extractUploadedReceipt("scan.pdf", "")).toEqual({
+    vendor: undefined,
+    suggestedTitle: undefined,
+    total: undefined,
+    purchaseDate: undefined,
+    orderNumber: undefined,
+    expectedDeliveryDate: undefined,
+    shipping: false,
+  });
+});
+
+test("student uploads receipt atomically on reimbursement request; mentor can preview, download, and delete it while student cannot read it", async () => {
+  const { t, mentor, seasonId } = await setup();
+  const student = t.withIdentity({ tokenIdentifier: "student-uploader" });
+  const studentId = await student.mutation(api.auth.ensureUser, {});
+  await t.run((ctx) =>
+    ctx.db.patch("users", studentId, { role: "student", firstName: "Levi", lastInitial: "F" }),
+  );
+
+  // Writer can mint an upload URL.
+  const uploadUrl = await student.mutation(api.receipts.generateUploadUrl, {});
+  expect(uploadUrl).toContain("http");
+
+  const storageId = await t.run((ctx) =>
+    ctx.storage.store(new Blob(["%PDF-1.4\nStaples order"], { type: "application/pdf" })),
+  );
+
+  const expenseId = await student.mutation(api.expenses.add, {
+    title: "Corrugated cardboard",
+    vendor: "Staples",
+    amount: 37.39,
+    finalPaidAmount: 37.39,
+    currency: "USD",
+    category: "outreach_events",
+    status: "pending_approval",
+    seasonId,
+    paymentMethod: "personal_reimbursement",
+    date: "2026-12-24",
+    orderNumber: "9942131969",
+    receiptUpload: {
+      storageId,
+      filename: "corrigated-cardboard-reciept.pdf",
+      mimeType: "application/pdf",
+      vendor: "Staples",
+      date: "2026-12-24",
+      total: 37.39,
+      orderNumber: "9942131969",
+      expectedDeliveryDate: "2027-01-01",
+      suggestedTitle: '24" x 48" Corrugated Pad',
+      excerpt: "Private billing address line",
+    },
+  });
+
+  // Public and student views never leak receiptCount or excerpt.
+  const [publicExpense] = await t.query(api.expenses.list, {});
+  expect(publicExpense.receiptCount).toBeUndefined();
+  expect(JSON.stringify(publicExpense)).not.toContain("Private billing address");
+
+  const [studentExpense] = await student.query(api.expenses.list, {});
+  expect(studentExpense.receiptCount).toBeUndefined();
+
+  // Mentor sees the linked count and full detail without raw uploadedById.
+  const [adminExpense] = await mentor.query(api.expenses.list, {});
+  expect(adminExpense.receiptCount).toBe(1);
+
+  const linked = await mentor.query(api.receipts.list, {
+    status: "linked",
+    expense: expenseId,
+    paginationOpts: { cursor: null, numItems: 20 },
+  });
+  expect(linked.page).toHaveLength(1);
+  expect(linked.page[0]).toMatchObject({
+    source: "upload",
+    originalName: "corrigated-cardboard-reciept.pdf",
+    originalMimeType: "application/pdf",
+    vendor: "Staples",
+    total: 37.39,
+    orderNumber: "9942131969",
+    expectedDeliveryDate: "2027-01-01",
+  });
+
+  const detail = await mentor.query(api.receipts.detail, { id: linked.page[0]._id });
+  expect(detail.source).toBe("upload");
+  expect(detail.gmailUrl).toBeUndefined();
+  expect(detail.uploadedByName).toBe("Levi F");
+  expect((detail as Record<string, unknown>).uploadedById).toBeUndefined();
+
+  // Reuse of the same storageId is rejected.
+  await expect(
+    student.mutation(api.receipts.attachUpload, {
+      expenseId,
+      upload: { storageId, filename: "dup.pdf", mimeType: "application/pdf" },
+    }),
+  ).rejects.toThrow("already attached");
+
+  // HTTP download stays admin-only, serves PDF Content-Type, and supports inline preview.
+  expect((await t.fetch(`/receipts/original?id=${linked.page[0]._id}`)).status).toBe(404);
+  expect((await student.fetch(`/receipts/original?id=${linked.page[0]._id}`)).status).toBe(404);
+
+  const downloadRes = await mentor.fetch(`/receipts/original?id=${linked.page[0]._id}`);
+  expect(downloadRes.status).toBe(200);
+  expect(downloadRes.headers.get("Content-Type")).toBe("application/pdf");
+  expect(downloadRes.headers.get("Content-Disposition")).toBe(
+    'attachment; filename="corrigated-cardboard-reciept.pdf"',
+  );
+  expect(downloadRes.headers.get("Cache-Control")).toContain("no-store");
+
+  const inlineRes = await mentor.fetch(
+    `/receipts/original?id=${linked.page[0]._id}&disposition=inline`,
+  );
+  expect(inlineRes.status).toBe(200);
+  expect(inlineRes.headers.get("Content-Disposition")).toBe(
+    'inline; filename="corrigated-cardboard-reciept.pdf"',
+  );
+
+  // Mentor can delete uploaded receipts, cleaning up storage, while Gmail receipts cannot be deleted.
+  await mentor.mutation(api.receipts.remove, { id: linked.page[0]._id });
+  expect((await mentor.fetch(`/receipts/original?id=${linked.page[0]._id}`)).status).toBe(404);
+});
+
+test("mentor inbox upload creates expense with expected delivery date; deposit uploads link cleanly; empty files are rejected", async () => {
+  const { t, mentor, seasonId, accountId, id: gmailReceiptId } = await setup();
+
+  // Gmail receipt cannot be deleted.
+  await expect(mentor.mutation(api.receipts.remove, { id: gmailReceiptId })).rejects.toThrow(
+    "Gmail receipts cannot be deleted",
+  );
+
+  // Empty file is rejected and deleted from storage.
+  const emptyStorageId = await t.run((ctx) => ctx.storage.store(new Blob([])));
+  await expect(
+    mentor.mutation(api.receipts.uploadToInbox, {
+      upload: { storageId: emptyStorageId, filename: "empty.pdf", mimeType: "application/pdf" },
+    }),
+  ).rejects.toThrow("non-empty");
+
+  // Mentor uploads a Staples PDF to the inbox and creates an expense from it.
+  const inboxFile = await t.run((ctx) =>
+    ctx.storage.store(new Blob(["%PDF-1.4\nStaples"], { type: "application/pdf" })),
+  );
+  const createdReceipt = await mentor.mutation(api.receipts.uploadToInbox, {
+    upload: {
+      storageId: inboxFile,
+      filename: "staples.pdf",
+      mimeType: "application/pdf",
+      vendor: "Staples",
+      date: "2026-12-24",
+      total: 37.39,
+      orderNumber: "9942131969",
+      expectedDeliveryDate: "2027-01-01",
+      suggestedTitle: "Corrugated cardboard",
+    },
+  });
+  expect(createdReceipt.status).toBe("pending");
+  expect(createdReceipt.source).toBe("upload");
+
+  await mentor.mutation(api.receipts.review, {
+    id: createdReceipt._id,
+    decision: {
+      kind: "create",
+      title: "Corrugated cardboard",
+      vendor: "Staples",
+      seasonId,
+      category: "outreach_events",
+      account: "school_account",
+      total: 37.39,
+      date: "2026-12-24",
+      orderNumber: "9942131969",
+      expectedDeliveryDate: "2027-01-01",
+    },
+  });
+
+  const expenses = await mentor.query(api.expenses.list, {});
+  expect(expenses).toHaveLength(1);
+  expect(expenses[0]).toMatchObject({
+    title: "Corrugated cardboard",
+    vendor: "Staples",
+    finalPaidAmount: 37.39,
+    orderNumber: "9942131969",
+    expectedDeliveryDate: "2027-01-01",
+    receiptCount: 1,
+  });
+
+  // Deposit upload links atomically and is filterable by deposit id.
+  const slipFile = await t.run((ctx) =>
+    ctx.storage.store(new Blob(["fake-png-bytes"], { type: "image/png" })),
+  );
+  const depositId = await mentor.mutation(api.income.add, {
+    title: "Bake Sale",
+    amount: 125.5,
+    category: "fundraising",
+    accountId,
+    date: "2026-12-20",
+    seasonId,
+    receiptUpload: {
+      storageId: slipFile,
+      filename: "deposit-slip.png",
+      mimeType: "image/png",
+    },
+  });
+
+  const [adminDeposit] = await mentor.query(api.income.list, {});
+  expect(adminDeposit.receiptCount).toBe(1);
+  const [publicDeposit] = await t.query(api.income.list, {});
+  expect(publicDeposit.receiptCount).toBeUndefined();
+
+  const depositReceipts = await mentor.query(api.receipts.list, {
+    status: "linked",
+    deposit: depositId,
+    paginationOpts: { cursor: null, numItems: 20 },
+  });
+  expect(depositReceipts.page).toHaveLength(1);
+  expect(depositReceipts.page[0].originalName).toBe("deposit-slip.png");
+});
+
+test("gzipped uploads stream compressed to gzip-capable browsers, decompress for plain clients, and enforce the 5 MB cap", async () => {
+  const { t, mentor } = await setup();
+
+  // Over-limit file (> 5 MB) is rejected and deleted from storage.
+  const hugeId = await t.run((ctx) =>
+    ctx.storage.store(new Blob([new Uint8Array(5 * 1024 * 1024 + 1024)])),
+  );
+  await expect(
+    mentor.mutation(api.receipts.uploadToInbox, {
+      upload: { storageId: hugeId, filename: "huge.pdf", mimeType: "application/pdf" },
+    }),
+  ).rejects.toThrow("5 MB");
+
+  // Store a gzipped PDF payload and verify both Accept-Encoding: gzip and fallback decompression.
+  const originalText = "%PDF-1.4\nStaples order confirmation 9942131969\n".repeat(40);
+  const originalBytes = new TextEncoder().encode(originalText);
+  const gzStream = new Blob([originalBytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  const gzBytes = new Uint8Array(await new Response(gzStream).arrayBuffer());
+  expect(gzBytes.byteLength).toBeLessThan(originalBytes.byteLength);
+
+  const gzStorageId = await t.run((ctx) =>
+    ctx.storage.store(new Blob([gzBytes], { type: "application/gzip" })),
+  );
+  const uploaded = await mentor.mutation(api.receipts.uploadToInbox, {
+    upload: {
+      storageId: gzStorageId,
+      filename: "compressed-order.pdf",
+      mimeType: "application/pdf",
+      encoding: "gzip",
+      vendor: "Staples",
+      total: 37.39,
+    },
+  });
+
+  // Browser client advertising Accept-Encoding: gzip receives compressed bytes directly (saves Convex bandwidth).
+  const gzRes = await mentor.fetch(`/receipts/original?id=${uploaded._id}`, {
+    headers: { "Accept-Encoding": "gzip, deflate, br" },
+  });
+  expect(gzRes.status).toBe(200);
+  expect(gzRes.headers.get("Content-Type")).toBe("application/pdf");
+  expect(gzRes.headers.get("Content-Encoding")).toBe("gzip");
+  expect(gzRes.headers.get("Vary")).toContain("Accept-Encoding");
+  expect(new Uint8Array(await gzRes.arrayBuffer())).toEqual(gzBytes);
+
+  // Plain client without Accept-Encoding: gzip receives transparently decompressed original PDF bytes.
+  const plainRes = await mentor.fetch(`/receipts/original?id=${uploaded._id}`);
+  expect(plainRes.status).toBe(200);
+  expect(plainRes.headers.get("Content-Type")).toBe("application/pdf");
+  expect(plainRes.headers.get("Content-Encoding")).toBeNull();
+  expect(await plainRes.text()).toBe(originalText);
 });

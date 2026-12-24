@@ -16,6 +16,7 @@
     StatusPill,
     EmptyState
   } from '@frc2064/ui';
+  import { formatUSD, roundCents } from '$lib/finance/currency';
   import { Plus, Pencil, Trash2, ExternalLink, Sparkles } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
@@ -40,7 +41,7 @@
     { value: 'purchase', label: 'Direct purchase' }
   ];
 
-  const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
+  const usd = formatUSD;
 
   function openAdd() {
     tool = '';
@@ -77,7 +78,7 @@
     const fields = {
       tool: tool.trim(),
       company: company.trim() || undefined,
-      cost: parsedCost,
+      cost: roundCents(parsedCost),
       source,
       priority: Math.min(10, Math.max(1, Math.round(Number(priority)) || 5)),
       description: description.trim() || undefined,
@@ -227,7 +228,7 @@
 
     <div class="grid gap-4 sm:grid-cols-2">
       <M3Input label="Company" bind:value={company} placeholder="XTOOL" />
-      <M3Input label="Cost" type="number" bind:value={cost} required placeholder="18250" />
+      <M3Input label="Cost" type="number" min="0" step="0.01" inputClass="type-num" bind:value={cost} required placeholder="18250.00" />
     </div>
 
     <div class="grid gap-4 sm:grid-cols-2">

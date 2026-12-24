@@ -3,6 +3,7 @@
   import { toneToStatusTone, type Expense, type PaymentMethod, type Tone } from '$lib/types';
   import { buildLedger, nonSpendExpenseEntry, type LedgerEntry } from '$lib/finance/ledger';
   import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
+  import { formatUSD } from '$lib/finance/currency';
   import CategorizeTransactionModal from '$lib/components/finance/CategorizeTransactionModal.svelte';
   import DateRangeFilter from '$lib/components/finance/DateRangeFilter.svelte';
   import {
@@ -546,13 +547,13 @@
       </div>
 
       <div class="md:text-right">
-        <span class="type-title type-num">${displayAmount.toFixed(2)}</span>
+        <span class="type-title type-num">{formatUSD(displayAmount)}</span>
         {#if hasDiscount && exp}
           <span class="type-body-sm type-num ml-1.5 line-through opacity-60">
-            ${exp.amount.toFixed(2)}
+            {formatUSD(exp.amount)}
           </span>
           <span class="type-label-sm type-num block" style="color: var(--color-success)">
-            Saved ${(exp.amount - displayAmount).toFixed(2)}
+            Saved {formatUSD(exp.amount - displayAmount)}
           </span>
         {/if}
       </div>
@@ -663,8 +664,16 @@
             </button>
           {/if}
 
-          {#if cacao.currentUser.role === 'admin'}
-            <a href={`/money/receipts?expense=${encodeURIComponent(exp._id)}`} class="btn btn-text btn-sm">Linked receipts</a>
+          {#if cacao.currentUser.role === 'admin' && exp.receiptCount && exp.receiptCount > 0}
+            <a
+              href={`/money/receipts?expense=${encodeURIComponent(exp._id)}`}
+              class="btn btn-tonal btn-sm type-num"
+              onclick={(e) => e.stopPropagation()}
+              title={`View ${exp.receiptCount} attached ${exp.receiptCount === 1 ? 'receipt' : 'receipts'}`}
+            >
+              <Receipt size={15} />
+              <span>{exp.receiptCount}</span>
+            </a>
           {/if}
           {#if exp.receiptUrl}
             <a
@@ -672,8 +681,9 @@
               target="_blank"
               rel="noopener noreferrer"
               class="icon-btn icon-btn-sm"
-              aria-label={`View receipt for ${exp.title}`}
-              title="View receipt"
+              onclick={(e) => e.stopPropagation()}
+              aria-label={`View external receipt link for ${exp.title}`}
+              title="External receipt link"
             >
               <Receipt size={16} />
             </a>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Expense, PaymentMethod, CarrierType, DeliveryStatus } from '$lib/types';
+  import type { Expense, PaymentMethod, CarrierType, DeliveryStatus, ExpenseAccount } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, Card, StatusPill, Avatar } from '@frc2064/ui';
   import { ShoppingCart, Check, TrendingDown, AlertCircle } from 'lucide-svelte';
@@ -8,8 +8,10 @@
     EXPENSE_CATEGORY_META,
     suggestAccountForPaymentMethod
   } from '$lib/finance/categories';
+  import { formatUSD, parseMoneyInput } from '$lib/finance/currency';
   import { todayISO } from '$lib/finance/dates';
-  import type { ExpenseAccount } from '$lib/types';
+  import { uploadReceiptToStorage, type ParsedReceiptFile } from '$lib/receipts/client';
+  import ReceiptUploadField from './ReceiptUploadField.svelte';
 
   interface Props {
     expense: Expense | null;
@@ -19,7 +21,7 @@
 
   let { expense, open = $bindable(false), onclose }: Props = $props();
 
-  let finalPaidAmount = $state<number>(0);
+  let finalPaidAmount = $state<string | number>(0);
   let paymentMethod = $state<PaymentMethod>('personal_reimbursement');
   let orderNumber = $state('');
   let carrier = $state<CarrierType>('UPS');
@@ -30,10 +32,22 @@
   let account = $state<ExpenseAccount>('none');
   let accountTouched = $state(false);
   let purchaseDate = $state('');
+  let receiptFile = $state<File | null>(null);
+  let parsedReceipt = $state<ParsedReceiptFile | null>(null);
+  let parsingReceipt = $state(false);
+  let saving = $state(false);
+  let formError = $state('');
+
+  let touched = $state({
+    finalPaidAmount: false,
+    purchaseDate: false,
+    orderNumber: false,
+    expectedDeliveryDate: false
+  });
 
   $effect(() => {
     if (expense) {
-      finalPaidAmount = expense.finalPaidAmount ?? expense.amount;
+      finalPaidAmount = (expense.finalPaidAmount ?? expense.amount).toFixed(2);
       paymentMethod = expense.paymentMethod || 'personal_reimbursement';
       orderNumber = expense.orderNumber || '';
       carrier = expense.carrier || 'UPS';
@@ -42,10 +56,21 @@
       deliveryStatus = expense.deliveryStatus || 'ordered';
       receiptUrl = expense.receiptUrl || '';
       account = expense.account ?? suggestAccountForPaymentMethod(expense.paymentMethod);
+      accountTouched = false;
       // Today is the right default here -- this form is normally filled in as
       // the order is placed -- but the order may have gone in days ago, so it
       // stays editable and an already-set date wins.
       purchaseDate = expense.date || todayISO();
+      receiptFile = null;
+      parsedReceipt = null;
+      parsingReceipt = false;
+      formError = '';
+      touched = {
+        finalPaidAmount: false,
+        purchaseDate: false,
+        orderNumber: false,
+        expectedDeliveryDate: false
+      };
     }
   });
 
@@ -90,25 +115,75 @@
     { value: 'delivered', label: 'Delivered' }
   ];
 
-  const savings = $derived(expense ? expense.amount - Number(finalPaidAmount || 0) : 0);
+  const parsedPaidAmount = $derived(parseMoneyInput(finalPaidAmount) ?? 0);
+  const savings = $derived(expense ? expense.amount - parsedPaidAmount : 0);
 
-  function handleSubmit() {
-    if (!expense) return;
+  function applyParsedReceipt(data: ParsedReceiptFile, force = false) {
+    if (data.total !== undefined && (force || !touched.finalPaidAmount)) {
+      finalPaidAmount = data.total.toFixed(2);
+    }
+    if (data.purchaseDate && (force || !touched.purchaseDate)) {
+      purchaseDate = data.purchaseDate;
+    }
+    if (data.orderNumber && (force || (!touched.orderNumber && !orderNumber.trim()))) {
+      orderNumber = data.orderNumber;
+    }
+    if (
+      data.expectedDeliveryDate &&
+      (force || (!touched.expectedDeliveryDate && !expectedDeliveryDate))
+    ) {
+      expectedDeliveryDate = data.expectedDeliveryDate;
+    }
+  }
 
-    cacao.recordPurchase(expense._id, {
-      finalPaidAmount: Number(finalPaidAmount) || 0,
-      paymentMethod,
-      account,
-      date: purchaseDate || undefined,
-      orderNumber: orderNumber.trim() || undefined,
-      carrier,
-      trackingNumber: trackingNumber.trim() || undefined,
-      expectedDeliveryDate: expectedDeliveryDate || undefined,
-      deliveryStatus,
-      receiptUrl: receiptUrl.trim() || undefined
-    });
+  const hasUnappliedSuggestions = $derived.by(() => {
+    if (!parsedReceipt) return false;
+    const p = parsedReceipt;
+    if (p.total !== undefined && parseMoneyInput(finalPaidAmount) !== p.total) return true;
+    if (p.purchaseDate && purchaseDate !== p.purchaseDate) return true;
+    if (p.orderNumber && orderNumber.trim() !== p.orderNumber) return true;
+    if (p.expectedDeliveryDate && expectedDeliveryDate !== p.expectedDeliveryDate) return true;
+    return false;
+  });
 
-    onclose();
+  async function handleSubmit() {
+    if (!expense || saving || parsingReceipt) return;
+    const paid = parseMoneyInput(finalPaidAmount);
+    if (paid === undefined || paid < 0) {
+      formError = 'Enter a valid USD amount paid.';
+      return;
+    }
+    formError = '';
+    saving = true;
+
+    try {
+      const receiptUpload = receiptFile
+        ? await uploadReceiptToStorage(receiptFile, parsedReceipt)
+        : undefined;
+
+      const ok = await cacao.recordPurchase(
+        expense._id,
+        {
+          finalPaidAmount: paid,
+          paymentMethod,
+          account,
+          date: purchaseDate || undefined,
+          orderNumber: orderNumber.trim() || undefined,
+          carrier,
+          trackingNumber: trackingNumber.trim() || undefined,
+          expectedDeliveryDate: expectedDeliveryDate || undefined,
+          deliveryStatus,
+          receiptUrl: receiptUrl.trim() || undefined
+        },
+        receiptUpload
+      );
+
+      if (ok) onclose();
+    } catch (e) {
+      formError = e instanceof Error ? e.message : 'Could not upload receipt or record order.';
+    } finally {
+      saving = false;
+    }
   }
 </script>
 
@@ -119,7 +194,21 @@
     title={`Mark Purchased: ${expense.vendor}`}
     description={`Record payment details, markdowns, and tracking for "${expense.title}"`}
   >
-    <form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }} class="space-y-4">
+    <form onsubmit={(e) => { e.preventDefault(); void handleSubmit(); }} class="space-y-4">
+      <ReceiptUploadField
+        bind:file={receiptFile}
+        bind:parsed={parsedReceipt}
+        bind:parsing={parsingReceipt}
+        bind:legacyUrl={receiptUrl}
+        expenseId={expense._id}
+        disabled={saving}
+        label="Order confirmation or receipt (optional)"
+        helper="Upload a PDF or photo right here — PDFs auto-fill amount paid, purchase date, order #, and delivery date."
+        {hasUnappliedSuggestions}
+        onparsed={(data) => applyParsedReceipt(data, false)}
+        onapplyall={(data) => applyParsedReceipt(data, true)}
+      />
+
       <!-- Item Summary & Price Markdown Comparison -->
       <Card variant="recessed" padding="md" class="space-y-2.5">
         <div class="flex items-start justify-between gap-3">
@@ -131,7 +220,7 @@
           </div>
           <div class="shrink-0 text-right">
             <span class="type-label-sm block" style="color: var(--color-on-surface-variant)">Estimate</span>
-            <span class="type-title type-num">${expense.amount.toFixed(2)}</span>
+            <span class="type-title type-num">{formatUSD(expense.amount)}</span>
           </div>
         </div>
 
@@ -139,19 +228,23 @@
           <M3Input
             label="Actual Amount Paid ($ USD)"
             type="number"
+            min="0"
+            step="0.01"
+            inputClass="type-num"
             bind:value={finalPaidAmount}
+            oninput={() => (touched.finalPaidAmount = true)}
             required
             helper="Adjust if discounted or tax-exempt"
           />
 
           <div class="flex items-center sm:min-h-[44px] sm:mt-[22px]">
-            {#if savings > 0}
+            {#if savings > 0.004}
               <StatusPill tone="success" icon={TrendingDown} class="type-num">
-                Saved ${savings.toFixed(2)}
+                Saved {formatUSD(savings)}
               </StatusPill>
-            {:else if savings < 0}
+            {:else if savings < -0.004}
               <StatusPill tone="warning" icon={AlertCircle} class="type-num">
-                +${Math.abs(savings).toFixed(2)} over estimate
+                +{formatUSD(Math.abs(savings))} over estimate
               </StatusPill>
             {:else}
               <StatusPill tone="neutral-canvas" icon={Check}>
@@ -200,27 +293,21 @@
         <M3Input
           label="Purchase Date"
           type="date"
+          inputClass="type-num"
           bind:value={purchaseDate}
+          oninput={() => (touched.purchaseDate = true)}
           helper="The day the order was actually placed"
         />
       </div>
 
-      <!-- Order # and Receipt Link -->
-      <div class="grid gap-3 sm:grid-cols-2">
-        <M3Input
-          label="Order / Confirmation #"
-          placeholder="e.g. AM-2026-8812"
-          bind:value={orderNumber}
-        />
-
-        <M3Input
-          label="Receipt / Invoice URL"
-          type="url"
-          placeholder="https://drive.google.com/..."
-          bind:value={receiptUrl}
-          helper="Google Drive or HCB transaction link"
-        />
-      </div>
+      <!-- Order # -->
+      <M3Input
+        label="Order / Confirmation #"
+        placeholder="e.g. AM-2026-8812"
+        inputClass="type-num"
+        bind:value={orderNumber}
+        oninput={() => (touched.orderNumber = true)}
+      />
 
       <!-- Shipping Carrier, Tracking # & Delivery Status -->
       <Card variant="recessed" padding="md" class="space-y-3">
@@ -230,23 +317,33 @@
 
         <div class="grid gap-3 sm:grid-cols-2">
           <M3Select label="Carrier" bind:value={carrier as any} options={carrierOptions} />
-          <M3Input label="Tracking Number" placeholder="1Z999999..." bind:value={trackingNumber} />
+          <M3Input label="Tracking Number" placeholder="1Z999999..." inputClass="type-num" bind:value={trackingNumber} />
         </div>
 
         <div class="grid gap-3 sm:grid-cols-2">
-          <M3Input label="Expected Delivery Date" type="date" bind:value={expectedDeliveryDate} />
+          <M3Input
+            label="Expected Delivery Date"
+            type="date"
+            inputClass="type-num"
+            bind:value={expectedDeliveryDate}
+            oninput={() => (touched.expectedDeliveryDate = true)}
+          />
           <M3Select label="Delivery Status" bind:value={deliveryStatus as any} options={deliveryStatusOptions} />
         </div>
       </Card>
 
+      {#if formError}
+        <p class="field-error" role="alert">{formError}</p>
+      {/if}
+
       <!-- Footer Buttons -->
       <div class="flex items-center justify-end gap-2 pt-2">
-        <button type="button" class="btn btn-text" onclick={onclose}>
+        <button type="button" class="btn btn-text" disabled={saving} onclick={onclose}>
           Cancel
         </button>
-        <button type="submit" class="btn btn-filled">
+        <button type="submit" class="btn btn-filled" disabled={saving || parsingReceipt}>
           <ShoppingCart size={14} />
-          <span>Record Order</span>
+          <span>{saving ? (receiptFile ? 'Uploading receipt…' : 'Saving…') : 'Record Order'}</span>
         </button>
       </div>
     </form>

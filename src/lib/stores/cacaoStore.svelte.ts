@@ -26,7 +26,8 @@ import type {
   TeamInfoField,
   WishlistItem,
   DeadlineType,
-  Priority
+  Priority,
+  ReceiptUploadPayload
 } from '$lib/types';
 import {
   captureSessionFromRedirect,
@@ -49,6 +50,7 @@ import {
   type HcbDonationRef
 } from '$lib/finance/donors';
 import { INCOME_CATEGORY_META, EXPENSE_CATEGORY_META, ACCOUNT_META } from '$lib/finance/categories';
+import { formatUSD } from '$lib/finance/currency';
 import type { IncomeCategory, ExpenseCategory, Account } from '$lib/finance/categories';
 
 /**
@@ -596,15 +598,17 @@ class CacaoStore {
   private async push<M extends FunctionReference<'mutation'>>(
     mutation: M,
     args: M['_args']
-  ): Promise<void> {
+  ): Promise<boolean> {
     const client = getConvexClient();
-    if (!client) return;
+    if (!client) return true;
     try {
       await client.mutation(mutation, args);
+      return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       console.error('Convex mutation failed:', e);
       this.showToast(`Could not save to the server: ${message}`, 'error');
+      return false;
     }
   }
 
@@ -978,7 +982,7 @@ class CacaoStore {
       });
       this.showToast(
         outcome === 'awarded'
-          ? `Awarded — $${award!.amount.toLocaleString('en-US')} recorded against ${ACCOUNT_META[depositAccount].label}`
+          ? `Awarded — ${formatUSD(award!.amount)} recorded against ${ACCOUNT_META[depositAccount].label}`
           : `Marked "${grant.title}" as ${outcome}`
       );
     } catch (e) {
@@ -1023,20 +1027,43 @@ class CacaoStore {
     this.showToast(`Deleted "${grant.title}"`, 'info');
   }
 
+  private toConvexReceiptUpload(upload?: ReceiptUploadPayload) {
+    if (!upload) return undefined;
+    return {
+      ...upload,
+      storageId: upload.storageId as Id<'_storage'>
+    };
+  }
+
   // ── Expenses & Purchase Requests Methods ─────────────────────────────
-  addExpense(newExpense: Omit<Expense, '_id' | 'createdAt' | 'updatedAt'>) {
-    if (!this.ensureCanEdit()) return;
+  async addExpense(
+    newExpense: Omit<Expense, '_id' | 'createdAt' | 'updatedAt'>,
+    receiptUpload?: ReceiptUploadPayload
+  ): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
     const now = Date.now();
     const id = `exp_${now}_${Math.random().toString(36).substring(2, 6)}`;
     const expense: Expense = {
       ...newExpense,
       _id: id,
+      receiptCount:
+        this.currentUser.role === 'admin' ? (receiptUpload ? 1 : 0) : newExpense.receiptCount,
       createdAt: now,
       updatedAt: now
     };
     this.expenses = [expense, ...this.expenses];
-    this.push(api.expenses.add, this.expenseMutationFields(newExpense));
-    this.showToast(`Logged expense request for $${expense.amount}!`);
+    const ok = await this.push(api.expenses.add, {
+      ...this.expenseMutationFields(newExpense),
+      ...(receiptUpload ? { receiptUpload: this.toConvexReceiptUpload(receiptUpload) } : {})
+    });
+    if (ok) {
+      this.showToast(
+        receiptUpload
+          ? `Logged expense request for ${formatUSD(expense.amount)} with receipt`
+          : `Logged expense request for ${formatUSD(expense.amount)}!`
+      );
+    }
+    return ok;
   }
 
   /**
@@ -1125,24 +1152,39 @@ class CacaoStore {
     return { linkedGrantId: e.linkedGrantId ? asId<'grants'>(e.linkedGrantId) : null };
   }
 
-  updateExpense(updated: Expense) {
-    if (!this.ensureCanEdit()) return;
+  async updateExpense(
+    updated: Expense,
+    receiptUpload?: ReceiptUploadPayload
+  ): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
     const index = this.expenses.findIndex((e) => e._id === updated._id);
-    if (index === -1) return;
+    if (index === -1) return false;
 
     const now = Date.now();
     const exp: Expense = {
       ...updated,
+      receiptCount:
+        receiptUpload && this.currentUser.role === 'admin'
+          ? (updated.receiptCount ?? 0) + 1
+          : updated.receiptCount,
       updatedAt: now
     };
     this.expenses[index] = exp;
     this.expenses = [...this.expenses];
 
-    this.push(api.expenses.update, {
+    const ok = await this.push(api.expenses.update, {
       id: asId<'expenses'>(updated._id),
-      ...this.expenseMutationFields(updated)
+      ...this.expenseMutationFields(updated),
+      ...(receiptUpload ? { receiptUpload: this.toConvexReceiptUpload(receiptUpload) } : {})
     });
-    this.showToast(`Saved changes to "${exp.title}"`);
+    if (ok) {
+      this.showToast(
+        receiptUpload
+          ? `Saved changes and attached receipt to "${exp.title}"`
+          : `Saved changes to "${exp.title}"`
+      );
+    }
+    return ok;
   }
 
   approveExpense(expenseId: string) {
@@ -1157,10 +1199,10 @@ class CacaoStore {
 
     this.expenses = [...this.expenses];
     this.push(api.expenses.approve, { id: asId<'expenses'>(expenseId) });
-    this.showToast(`Approved expense for $${exp.amount}!`);
+    this.showToast(`Approved expense for ${formatUSD(exp.amount)}!`);
   }
 
-  recordPurchase(
+  async recordPurchase(
     expenseId: string,
     details: {
       finalPaidAmount: number;
@@ -1173,11 +1215,12 @@ class CacaoStore {
       expectedDeliveryDate?: string;
       deliveryStatus?: DeliveryStatus;
       receiptUrl?: string;
-    }
-  ) {
-    if (!this.ensureCanEdit()) return;
+    },
+    receiptUpload?: ReceiptUploadPayload
+  ): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
     const exp = this.expenses.find((e) => e._id === expenseId);
-    if (!exp) return;
+    if (!exp) return false;
 
     const now = Date.now();
     exp.status = 'purchased';
@@ -1194,11 +1237,14 @@ class CacaoStore {
     exp.expectedDeliveryDate = details.expectedDeliveryDate;
     exp.deliveryStatus = details.deliveryStatus || 'ordered';
     if (details.receiptUrl) exp.receiptUrl = details.receiptUrl;
+    if (receiptUpload && this.currentUser.role === 'admin') {
+      exp.receiptCount = (exp.receiptCount ?? 0) + 1;
+    }
     exp.purchasedAt = now;
     exp.updatedAt = now;
 
     this.expenses = [...this.expenses];
-    this.push(api.expenses.recordPurchase, {
+    const ok = await this.push(api.expenses.recordPurchase, {
       id: asId<'expenses'>(expenseId),
       ...this.expenseAccountField(details.account),
       finalPaidAmount: details.finalPaidAmount,
@@ -1209,9 +1255,17 @@ class CacaoStore {
       carrier: details.carrier,
       expectedDeliveryDate: details.expectedDeliveryDate,
       deliveryStatus: details.deliveryStatus ?? 'ordered',
-      receiptUrl: details.receiptUrl
+      receiptUrl: details.receiptUrl,
+      ...(receiptUpload ? { receiptUpload: this.toConvexReceiptUpload(receiptUpload) } : {})
     });
-    this.showToast(`Recorded order for "${exp.title}" ($${details.finalPaidAmount})`);
+    if (ok) {
+      this.showToast(
+        receiptUpload
+          ? `Recorded order for "${exp.title}" (${formatUSD(details.finalPaidAmount)}) with receipt`
+          : `Recorded order for "${exp.title}" (${formatUSD(details.finalPaidAmount)})`
+      );
+    }
+    return ok;
   }
 
   markExpenseDelivered(expenseId: string) {
@@ -1272,15 +1326,18 @@ class CacaoStore {
   }
 
   // ── Fundraisers & Income Deposit Methods ──────────────────────────────
-  addIncomeDeposit(newDeposit: Omit<IncomeDeposit, '_id' | 'updatedAt'>) {
-    if (!this.ensureCanEdit()) return;
+  async addIncomeDeposit(
+    newDeposit: Omit<IncomeDeposit, '_id' | 'updatedAt'>,
+    receiptUpload?: ReceiptUploadPayload
+  ): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
     const accountId = this.accountIdFor(newDeposit.depositAccount);
     if (!accountId) {
       this.showToast(
         `No ${ACCOUNT_META[newDeposit.depositAccount].label} balance is configured yet — ask an admin to verify it first`,
         'error'
       );
-      return;
+      return false;
     }
 
     const now = Date.now();
@@ -1288,14 +1345,24 @@ class CacaoStore {
     const deposit: IncomeDeposit = {
       ...newDeposit,
       status: newDeposit.status ?? 'cleared',
+      receiptCount:
+        this.currentUser.role === 'admin' ? (receiptUpload ? 1 : 0) : newDeposit.receiptCount,
       _id: id,
       updatedAt: now
     };
     this.incomeDeposits = [deposit, ...this.incomeDeposits];
-    if (accountId) {
-      this.push(api.income.add, this.depositMutationFields(newDeposit, accountId));
+    const ok = await this.push(api.income.add, {
+      ...this.depositMutationFields(newDeposit, accountId),
+      ...(receiptUpload ? { receiptUpload: this.toConvexReceiptUpload(receiptUpload) } : {})
+    });
+    if (ok) {
+      this.showToast(
+        receiptUpload
+          ? `Logged ${formatUSD(deposit.amount)} deposit for ${deposit.title} with receipt`
+          : `Logged ${formatUSD(deposit.amount)} deposit for ${deposit.title}!`
+      );
     }
-    this.showToast(`Logged $${deposit.amount.toFixed(2)} deposit for ${deposit.title}!`);
+    return ok;
   }
 
   /**
@@ -1330,10 +1397,13 @@ class CacaoStore {
     };
   }
 
-  updateIncomeDeposit(updated: IncomeDeposit) {
-    if (!this.ensureCanEdit()) return;
+  async updateIncomeDeposit(
+    updated: IncomeDeposit,
+    receiptUpload?: ReceiptUploadPayload
+  ): Promise<boolean> {
+    if (!this.ensureCanEdit()) return false;
     const index = this.incomeDeposits.findIndex((d) => d._id === updated._id);
-    if (index === -1) return;
+    if (index === -1) return false;
 
     const accountId = this.accountIdFor(updated.depositAccount);
     if (!accountId) {
@@ -1341,18 +1411,31 @@ class CacaoStore {
         `No ${ACCOUNT_META[updated.depositAccount].label} balance is configured yet — ask an admin to verify it first`,
         'error'
       );
-      return;
+      return false;
     }
 
-    this.incomeDeposits[index] = { ...updated, updatedAt: Date.now() };
+    this.incomeDeposits[index] = {
+      ...updated,
+      receiptCount:
+        receiptUpload && this.currentUser.role === 'admin'
+          ? (updated.receiptCount ?? 0) + 1
+          : updated.receiptCount,
+      updatedAt: Date.now()
+    };
     this.incomeDeposits = [...this.incomeDeposits];
-    if (accountId) {
-      this.push(api.income.update, {
-        id: asId<'incomeDeposits'>(updated._id),
-        ...this.depositMutationFields(updated, accountId)
-      });
+    const ok = await this.push(api.income.update, {
+      id: asId<'incomeDeposits'>(updated._id),
+      ...this.depositMutationFields(updated, accountId),
+      ...(receiptUpload ? { receiptUpload: this.toConvexReceiptUpload(receiptUpload) } : {})
+    });
+    if (ok) {
+      this.showToast(
+        receiptUpload
+          ? `Saved changes and attached receipt to "${updated.title}"`
+          : `Saved changes to "${updated.title}"`
+      );
     }
-    this.showToast(`Saved changes to "${updated.title}"`);
+    return ok;
   }
 
   markDepositCleared(id: string, date?: string) {
@@ -1852,7 +1935,7 @@ class CacaoStore {
       ...(options && 'expiresOn' in options ? { expiresOn: options.expiresOn ?? null } : {}),
       ...(options && 'note' in options ? { note: options.note ?? null } : {})
     });
-    this.showToast(`${ACCOUNT_META[account].label} verified at $${openingBalance.toFixed(2)}`);
+    this.showToast(`${ACCOUNT_META[account].label} verified at ${formatUSD(openingBalance)}`);
   }
 
   addAccountTransfer(input: {
@@ -1895,7 +1978,7 @@ class CacaoStore {
       notes: input.notes?.trim() || undefined
     });
     this.showToast(
-      `Recorded $${input.amount.toFixed(2)} transfer from ${ACCOUNT_META[input.fromAccount].label} to ${ACCOUNT_META[input.toAccount].label}`
+      `Recorded ${formatUSD(input.amount)} transfer from ${ACCOUNT_META[input.fromAccount].label} to ${ACCOUNT_META[input.toAccount].label}`
     );
   }
 

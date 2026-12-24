@@ -10,8 +10,10 @@ import {
   expenseCategoryValidator,
   expenseStatusValidator,
   paymentMethodValidator,
+  receiptUploadValidator,
 } from "./validators";
 import { actorFields, getActor, requireWriter, resolveNames } from "./auth";
+import { insertUploadedReceipt } from "./receipts";
 
 /**
  * Public by design -- see PUBLIC_DATA in convex/auth.ts -- but every row is
@@ -33,6 +35,18 @@ export const list = query({
       ? await resolveNames(ctx, expenses.flatMap((e) => [e.requesterId, e.purchaserId]))
       : null;
     const isAdmin = actor?.role === "admin";
+    const receiptCountByExpense = isAdmin ? new Map<Id<"expenses">, number>() : null;
+    if (receiptCountByExpense) {
+      const linked = await ctx.db
+        .query("receipts")
+        .withIndex("by_status", (q) => q.eq("status", "linked"))
+        .collect();
+      for (const r of linked) {
+        if (r.expenseId) {
+          receiptCountByExpense.set(r.expenseId, (receiptCountByExpense.get(r.expenseId) ?? 0) + 1);
+        }
+      }
+    }
 
     const accounts = await ctx.db.query("accounts").take(50);
     const slugById = new Map(accounts.map((a) => [a._id, a.key]));
@@ -104,6 +118,7 @@ export const list = query({
       trackingNumber: isAdmin ? e.trackingNumber : undefined,
       carrier: isAdmin ? e.carrier : undefined,
       receiptUrl: isAdmin ? e.receiptUrl : undefined,
+      receiptCount: receiptCountByExpense ? (receiptCountByExpense.get(e._id) ?? 0) : undefined,
     }));
   },
 });
@@ -199,6 +214,7 @@ export const add = mutation({
     donorName: v.optional(v.string()),
     taxYear: v.optional(v.number()),
     linkedGrantId: optionalLinkedGrantId,
+    receiptUpload: v.optional(receiptUploadValidator),
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
@@ -210,7 +226,7 @@ export const add = mutation({
     await assertRef(ctx, "seasons", args.seasonId);
     await assertRef(ctx, "grants", linkedGrantIdOrUndefined(args.linkedGrantId));
 
-    const { donorName, accountId, linkedGrantId, ...fields } = args;
+    const { donorName, accountId, linkedGrantId, receiptUpload, ...fields } = args;
     const now = Date.now();
     const id = await ctx.db.insert("expenses", {
       ...fields,
@@ -222,6 +238,18 @@ export const add = mutation({
       requesterId: actor._id,
       updatedAt: now,
     });
+
+    if (receiptUpload) {
+      await insertUploadedReceipt(ctx, actor, receiptUpload, {
+        status: "linked",
+        expenseId: id,
+        fallbackSubject: fields.title,
+        fallbackVendor: fields.vendor,
+        fallbackDate: fields.date,
+        fallbackTotal: fields.finalPaidAmount ?? fields.amount,
+        fallbackOrderNumber: fields.orderNumber,
+      });
+    }
 
     await logAudit(ctx, actorFields(actor), {
       action: "create",
@@ -247,6 +275,7 @@ export const recordPurchase = mutation({
     expectedDeliveryDate: v.optional(v.string()),
     deliveryStatus: deliveryStatusValidator,
     receiptUrl: v.optional(v.string()),
+    receiptUpload: v.optional(receiptUploadValidator),
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
@@ -273,6 +302,18 @@ export const recordPurchase = mutation({
       purchasedAt: now,
       updatedAt: now,
     });
+
+    if (args.receiptUpload) {
+      await insertUploadedReceipt(ctx, actor, args.receiptUpload, {
+        status: "linked",
+        expenseId: args.id,
+        fallbackSubject: existing.title,
+        fallbackVendor: existing.vendor,
+        fallbackDate: args.date ?? existing.date,
+        fallbackTotal: args.finalPaidAmount,
+        fallbackOrderNumber: args.orderNumber ?? existing.orderNumber,
+      });
+    }
 
     await notifyExpense(ctx, actor._id, args.id, "purchased", existing.status);
     await logAudit(ctx, actorFields(actor), {
@@ -341,10 +382,11 @@ export const update = mutation({
     donorName: v.optional(v.string()),
     taxYear: v.optional(v.number()),
     linkedGrantId: optionalLinkedGrantId,
+    receiptUpload: v.optional(receiptUploadValidator),
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
-    const { id, donorName, accountId, linkedGrantId, ...fields } = args;
+    const { id, donorName, accountId, linkedGrantId, receiptUpload, ...fields } = args;
     const existing = await ctx.db.get("expenses", id);
     if (!existing) throw new Error("Expense not found");
     await assertRef(ctx, "accounts", accountIdOrUndefined(accountId));
@@ -362,6 +404,18 @@ export const update = mutation({
       ...donorPatch,
       updatedAt: Date.now(),
     });
+
+    if (receiptUpload) {
+      await insertUploadedReceipt(ctx, actor, receiptUpload, {
+        status: "linked",
+        expenseId: id,
+        fallbackSubject: fields.title,
+        fallbackVendor: fields.vendor,
+        fallbackDate: fields.date,
+        fallbackTotal: fields.finalPaidAmount ?? fields.amount,
+        fallbackOrderNumber: fields.orderNumber,
+      });
+    }
 
     if (existing.status !== fields.status) {
       await notifyExpense(ctx, actor._id, id, fields.status, existing.status);

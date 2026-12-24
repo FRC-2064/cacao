@@ -10,6 +10,7 @@
     type DataGridColumn
   } from '@frc2064/ui';
   import { Download, ExternalLink, FileText, Plus, Award } from 'lucide-svelte';
+  import { formatUSD } from '$lib/finance/currency';
 
   interface Props {
     onselectgrant: (grant: Grant) => void;
@@ -145,7 +146,7 @@
       {grant.funder}
     </span>
 
-    <span class="type-title type-num md:text-right">${grant.amount.toLocaleString()}</span>
+    <span class="type-title type-num md:text-right">{formatUSD(grant.amount)}</span>
 
     <div>
       <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">

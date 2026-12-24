@@ -544,3 +544,47 @@ describe('the caller\'s own row, live', () => {
     expect(hasRequestsFeed()).toBe(false);
   });
 });
+
+describe('receiptUpload forwarding on expenses and deposits', () => {
+  const UPLOAD = {
+    storageId: 'storage_123',
+    filename: 'corrigated-cardboard-reciept.pdf',
+    mimeType: 'application/pdf' as const,
+    vendor: 'Staples',
+    date: '2026-12-24',
+    total: 37.39,
+    orderNumber: '9942131969'
+  };
+
+  it('forwards receiptUpload on expenses.add when provided and omits it when absent', async () => {
+    const { _id, createdAt, updatedAt, ...input } = EXPENSE;
+    await cacao.addExpense(input);
+    expect('receiptUpload' in argsOf(api.expenses.add)).toBe(false);
+
+    await cacao.addExpense(input, UPLOAD);
+    expect(argsOf(api.expenses.add).receiptUpload).toEqual(UPLOAD);
+  });
+
+  it('forwards receiptUpload on expenses.recordPurchase and expenses.update when provided', async () => {
+    cacao.expenses = [EXPENSE];
+    await cacao.recordPurchase(
+      EXPENSE._id,
+      { finalPaidAmount: 37.39, paymentMethod: 'personal_reimbursement', deliveryStatus: 'ordered' },
+      UPLOAD
+    );
+    expect(argsOf(api.expenses.recordPurchase).receiptUpload).toEqual(UPLOAD);
+
+    await cacao.updateExpense(EXPENSE, UPLOAD);
+    expect(argsOf(api.expenses.update).receiptUpload).toEqual(UPLOAD);
+  });
+
+  it('forwards receiptUpload on income.add and income.update when provided', async () => {
+    const { _id, updatedAt, ...input } = DEPOSIT;
+    await cacao.addIncomeDeposit(input, UPLOAD);
+    expect(argsOf(api.income.add).receiptUpload).toEqual(UPLOAD);
+
+    cacao.incomeDeposits = [DEPOSIT];
+    await cacao.updateIncomeDeposit(DEPOSIT, UPLOAD);
+    expect(argsOf(api.income.update).receiptUpload).toEqual(UPLOAD);
+  });
+});

@@ -2,6 +2,7 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { UserRole } from '$lib/types';
   import { ACCOUNT_META, type Account } from '$lib/finance/categories';
+  import { formatUSD, roundCents } from '$lib/finance/currency';
   import { computeBalances, EPOCH_DATE, type AccountBalance } from '$lib/finance/balances';
   import {
     PageHeader,
@@ -77,7 +78,7 @@
     cacao.addAccountTransfer({
       fromAccount: transferFrom,
       toAccount: transferTo,
-      amount: parsed,
+      amount: roundCents(parsed),
       date: transferDate,
       notes: transferNotes.trim() || undefined
     });
@@ -123,8 +124,7 @@
     cash_box: Banknote
   };
 
-  const money = (n: number) =>
-    n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
+  const money = formatUSD;
 
   /**
    * How long ago an account was last checked. Colour is spent only on the rows
@@ -145,7 +145,7 @@
     if (existing) return existing;
     const never = bal.asOfDate === EPOCH_DATE;
     return {
-      openingBalance: never ? '' : String(bal.openingBalance),
+      openingBalance: never ? '' : bal.openingBalance.toFixed(2),
       asOfDate: never ? todayISO() : bal.asOfDate,
       expiresOn: bal.expiresOn ?? ''
     };
@@ -176,7 +176,7 @@
     asOfDate: string,
     expiresOn: string
   ) {
-    cacao.setAccountBalance(bal.account, openingBalance, asOfDate, {
+    cacao.setAccountBalance(bal.account, roundCents(openingBalance), asOfDate, {
       expiresOn: expiresOn.trim() || null
     });
     delete drafts[bal.account];
@@ -368,6 +368,8 @@
                 id="verified-balance-{bal.account}"
                 label="Balance on the statement ($)"
                 type="number"
+                step="0.01"
+                inputClass="type-num"
                 placeholder="0.00"
                 value={draft.openingBalance}
                 oninput={(e) => editDraft(bal, { openingBalance: e.currentTarget.value })}
@@ -444,6 +446,9 @@
             id="transfer-amount"
             label="Amount ($)"
             type="number"
+            min="0.01"
+            step="0.01"
+            inputClass="type-num"
             placeholder="0.00"
             bind:value={transferAmount}
           />

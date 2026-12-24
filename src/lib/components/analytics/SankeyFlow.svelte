@@ -1,5 +1,6 @@
 <script lang="ts">
   import { layoutSankey, type SankeyCategory } from '$lib/finance/sankey';
+  import { formatUSD } from '$lib/finance/currency';
   import { Card, EmptyState, inView } from '@frc2064/ui';
   import { ArrowLeftRight } from 'lucide-svelte';
 
@@ -45,8 +46,7 @@
   const totalNode = $derived(layout.nodes.find((n) => n.column === 'total'));
   const splitX = $derived(totalNode ? totalNode.x + totalNode.width / 2 : INNER_W / 2);
 
-  const money = (n: number) =>
-    n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  const money = formatUSD;
 
   // Percentages are taken against the larger of the two totals — the same
   // denominator on both sides once a Retained/Drawn-from-reserves node has
