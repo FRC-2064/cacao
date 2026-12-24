@@ -260,3 +260,184 @@ describe('an address typed into the donor box', () => {
     expect(donors[0].isAnonymous).toBe(false);
   });
 });
+
+describe('linking donors into families', () => {
+  let t: ReturnType<typeof convexTest>;
+  let student: ReturnType<ReturnType<typeof convexTest>['withIdentity']>;
+  let viewer: ReturnType<ReturnType<typeof convexTest>['withIdentity']>;
+
+  beforeEach(async () => {
+    t = convexTest(schema);
+    student = t.withIdentity({ tokenIdentifier: `${GOOGLE}|family-student` });
+    viewer = t.withIdentity({ tokenIdentifier: `${GOOGLE}|family-viewer` });
+    const studentId = await student.mutation(api.auth.ensureUser, {});
+    await viewer.mutation(api.auth.ensureUser, {});
+    await t.run(async (ctx) => {
+      await ctx.db.patch('users', studentId, { role: 'student' });
+    });
+  });
+
+  test('links two or more names into one public family group without leaking updatedById', async () => {
+    const groupId = await student.mutation(api.donors.linkGroup, {
+      displayName: 'Ruth & Paul Harrison',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+    });
+
+    // Public query: strangers see the merged family definition without person IDs.
+    const publicGroups = await t.query(api.donors.listGroups, {});
+    expect(publicGroups).toHaveLength(1);
+    expect(publicGroups[0]._id).toBe(groupId);
+    expect(publicGroups[0].displayName).toBe('Ruth & Paul Harrison');
+    expect(publicGroups[0].members).toEqual([
+      { normalizedKey: 'paul harrison', displayName: 'Paul Harrison' },
+      { normalizedKey: 'ruth harrison', displayName: 'Ruth Harrison' }
+    ]);
+    expect((publicGroups[0] as Record<string, unknown>).updatedById).toBeUndefined();
+  });
+
+  test('adding a member to an existing group keeps existing members and updates the display name', async () => {
+    const groupId = await student.mutation(api.donors.linkGroup, {
+      displayName: 'Ruth & Paul Harrison',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+    });
+
+    await student.mutation(api.donors.linkGroup, {
+      groupId,
+      displayName: 'Harrison Family',
+      members: [{ displayName: 'The Harrison Family' }]
+    });
+
+    const groups = await t.query(api.donors.listGroups, {});
+    expect(groups).toHaveLength(1);
+    expect(groups[0].displayName).toBe('Harrison Family');
+    expect(groups[0].members.map((m) => m.normalizedKey)).toEqual([
+      'paul harrison',
+      'ruth harrison',
+      'the harrison family'
+    ]);
+  });
+
+  test('linking members from two existing groups merges them cleanly without orphans', async () => {
+    await student.mutation(api.donors.linkGroup, {
+      displayName: 'Ruth & Paul Harrison',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+    });
+    await student.mutation(api.donors.linkGroup, {
+      displayName: 'Sam & Alex Harrison',
+      members: [{ displayName: 'Sam Harrison' }, { displayName: 'Alex Harrison' }]
+    });
+
+    await student.mutation(api.donors.linkGroup, {
+      displayName: 'Harrison Family',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Sam Harrison' }]
+    });
+
+    const groups = await t.query(api.donors.listGroups, {});
+    expect(groups).toHaveLength(1);
+    expect(groups[0].displayName).toBe('Harrison Family');
+    expect(groups[0].members.map((m) => m.normalizedKey).sort()).toEqual([
+      'alex harrison',
+      'paul harrison',
+      'ruth harrison',
+      'sam harrison'
+    ]);
+  });
+
+  test('rejects fewer than two distinct names, emails, and anonymous entries', async () => {
+    await expect(
+      student.mutation(api.donors.linkGroup, {
+        displayName: 'Just Ruth',
+        members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Dr. Ruth Harrison' }]
+      })
+    ).rejects.toThrow(/at least two/i);
+
+    await expect(
+      student.mutation(api.donors.linkGroup, {
+        displayName: 'Harrison Family',
+        members: [{ displayName: 'Ruth Harrison' }, { displayName: 'paul@example.com' }]
+      })
+    ).rejects.toThrow(/email/i);
+
+    await expect(
+      student.mutation(api.donors.linkGroup, {
+        displayName: 'Harrison Family',
+        members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Anonymous Donor' }]
+      })
+    ).rejects.toThrow(/anonymous/i);
+  });
+
+  test('renaming, unlinking a single member, and auto-dissolving a 2-member group', async () => {
+    const groupId = await student.mutation(api.donors.linkGroup, {
+      displayName: 'Harrison Family',
+      members: [
+        { displayName: 'Ruth Harrison' },
+        { displayName: 'Paul Harrison' },
+        { displayName: 'Sam Harrison' }
+      ]
+    });
+
+    await student.mutation(api.donors.renameGroup, {
+      groupId,
+      displayName: 'The Harrison Household'
+    });
+    expect((await t.query(api.donors.listGroups, {}))[0].displayName).toBe(
+      'The Harrison Household'
+    );
+
+    // Unlink 1 of 3 -> group survives with 2 members.
+    await student.mutation(api.donors.unlinkMember, {
+      groupId,
+      normalizedKey: 'sam harrison'
+    });
+    let groups = await t.query(api.donors.listGroups, {});
+    expect(groups).toHaveLength(1);
+    expect(groups[0].members).toHaveLength(2);
+
+    // Unlink 1 of 2 -> group dissolves completely so no 1-member wrapper lingers.
+    await student.mutation(api.donors.unlinkMember, {
+      groupId,
+      normalizedKey: 'paul harrison'
+    });
+    groups = await t.query(api.donors.listGroups, {});
+    expect(groups).toEqual([]);
+  });
+
+  test('deleteGroup dissolves the entire family and leaves no member rows behind', async () => {
+    const groupId = await student.mutation(api.donors.linkGroup, {
+      displayName: 'Harrison Family',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+    });
+
+    await student.mutation(api.donors.deleteGroup, { groupId });
+    expect(await t.query(api.donors.listGroups, {})).toEqual([]);
+    const leftoverMembers = await t.run((ctx) => ctx.db.query('donorGroupMembers').collect());
+    expect(leftoverMembers).toEqual([]);
+  });
+
+  test('dismissPair persists unrelated pairs and linking clears prior dismissals between them', async () => {
+    await student.mutation(api.donors.dismissPair, {
+      keys: ['Paul Harrison', 'Ruth Harrison', 'paul harrison']
+    });
+    // Idempotent second call creates no duplicate.
+    await student.mutation(api.donors.dismissPair, {
+      keys: ['ruth harrison', 'paul harrison']
+    });
+
+    const dismissed = await student.query(api.donors.listDismissedPairs, {});
+    expect(dismissed.map((d) => d.pairKey)).toEqual(['paul harrison|ruth harrison']);
+
+    // Stranger cannot read dismissed pairs; signed-in viewer can read but not write.
+    await expect(t.query(api.donors.listDismissedPairs, {})).rejects.toThrow('Not signed in.');
+    expect(await viewer.query(api.donors.listDismissedPairs, {})).toHaveLength(1);
+    await expect(
+      viewer.mutation(api.donors.dismissPair, { keys: ['a b', 'c d'] })
+    ).rejects.toThrow(/Viewer/);
+
+    // Later linking those members cleans up the stale dismissal.
+    await student.mutation(api.donors.linkGroup, {
+      displayName: 'Ruth & Paul Harrison',
+      members: [{ displayName: 'Ruth Harrison' }, { displayName: 'Paul Harrison' }]
+    });
+    expect(await student.query(api.donors.listDismissedPairs, {})).toEqual([]);
+  });
+});

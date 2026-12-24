@@ -21,6 +21,7 @@
    */
   import { onMount } from 'svelte';
   import { getConvexClient } from '$lib/convex/client';
+  import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { api } from '../../../../convex/_generated/api';
   import type { Donor } from '$lib/types';
 
@@ -57,6 +58,25 @@
     );
   });
 
+  // Offer stored Convex donors alongside HCB donors and linked family names,
+  // so logging a check for an online HCB donor reuses their exact spelling.
+  const donorSuggestions = $derived.by(() => {
+    const seen = new Map<string, string>();
+    const add = (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const lower = trimmed.toLowerCase();
+      if (!seen.has(lower)) seen.set(lower, trimmed);
+    };
+    for (const donor of donors) {
+      if (!donor.isAnonymous) add(donor.displayName);
+    }
+    for (const name of cacao.knownDonorNames()) {
+      add(name);
+    }
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  });
+
   const listId = $derived(`${id}_options`);
 </script>
 
@@ -66,8 +86,8 @@
   {/if}
   <input {id} type="text" {placeholder} list={listId} bind:value class="text-input" />
   <datalist id={listId}>
-    {#each donors as donor (donor._id)}
-      <option value={donor.displayName}></option>
+    {#each donorSuggestions as name (name)}
+      <option value={name}></option>
     {/each}
   </datalist>
   {#if helper}

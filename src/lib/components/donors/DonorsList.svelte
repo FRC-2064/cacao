@@ -4,13 +4,16 @@
     donorsToCsv,
     giftsToCsv,
     CSV_CAVEAT,
+    type DonorMatchSuggestion,
     type DonorTotals,
-    type GiftSource
+    type GiftSource,
+    type MatchReason
   } from '$lib/finance/donors';
   import {
     PageHeader,
     FilterBar,
     Banner,
+    Card,
     DataGrid,
     StatusPill,
     Avatar,
@@ -19,17 +22,30 @@
     type FilterOption,
     type StatusTone
   } from '@frc2064/ui';
-  import { Download, RefreshCw, ChevronDown, HeartHandshake } from 'lucide-svelte';
+  import {
+    Download,
+    RefreshCw,
+    ChevronDown,
+    HeartHandshake,
+    Link2,
+    Users,
+    X
+  } from 'lucide-svelte';
+  import LinkDonorsModal from './LinkDonorsModal.svelte';
 
   const ALL = 'all' as const;
 
   let selectedYear = $state<number | typeof ALL>(new Date().getFullYear());
   let query = $state('');
   let expandedKey = $state<string | null>(null);
-  let dismissed = $state<string[]>([]);
   let sortBy = $state<string | undefined>('total');
   let sortDir = $state<'asc' | 'desc'>('desc');
 
+  let linkModalOpen = $state(false);
+  let linkSuggestion = $state<DonorMatchSuggestion | null>(null);
+  let linkDonor = $state<DonorTotals | null>(null);
+
+  const canEdit = $derived(cacao.currentUser.role !== 'viewer');
   const years = $derived(cacao.donorTaxYears());
   const data = $derived(cacao.donorData(selectedYear));
 
@@ -41,7 +57,12 @@
   const filteredDonors = $derived.by(() => {
     const q = query.trim().toLowerCase();
     if (!q) return data.donors;
-    return data.donors.filter((d) => d.displayName.toLowerCase().includes(q));
+    return data.donors.filter(
+      (d) =>
+        d.displayName.toLowerCase().includes(q) ||
+        (d.linkedMembers ?? []).some((m) => m.displayName.toLowerCase().includes(q)) ||
+        d.gifts.some((g) => g.donorName.toLowerCase().includes(q))
+    );
   });
 
   const donors = $derived.by(() => {
@@ -57,11 +78,7 @@
     return list;
   });
 
-  const pairKey = (keys: [string, string]) => [...keys].sort().join('|');
-
-  const suggestions = $derived(
-    data.suggestions.filter((s) => !dismissed.includes(pairKey(s.keys)))
-  );
+  const suggestions = $derived(data.suggestions);
 
   const periodLabel = $derived(selectedYear === ALL ? 'all time' : String(selectedYear));
 
@@ -81,6 +98,13 @@
     in_kind: 'violet'
   };
 
+  const REASON_TONES: Record<MatchReason, StatusTone> = {
+    shared_surname: 'teal',
+    joint_gift: 'violet',
+    same_person: 'info',
+    typo: 'warning'
+  };
+
   const columns: DataGridColumn[] = [
     { key: 'displayName', label: 'Donor', sortable: true },
     { key: 'gifts', label: 'Gifts', align: 'right', sortable: true },
@@ -89,6 +113,27 @@
     { key: 'total', label: 'Total', align: 'right', sortable: true },
     { key: 'actions', label: 'Export', align: 'right' }
   ];
+
+  function openLinkModal(opts?: {
+    suggestion?: DonorMatchSuggestion | null;
+    donor?: DonorTotals | null;
+  }) {
+    linkSuggestion = opts?.suggestion ?? null;
+    linkDonor = opts?.donor ?? null;
+    linkModalOpen = true;
+  }
+
+  function closeLinkModal() {
+    linkModalOpen = false;
+    linkSuggestion = null;
+    linkDonor = null;
+  }
+
+  function hasMultipleGivers(donor: DonorTotals): boolean {
+    if (donor.groupId) return true;
+    const names = new Set(donor.gifts.map((g) => g.donorName));
+    return names.size > 1;
+  }
 
   /**
    * The two list tabs each hand-roll a `downloadCSV(headers, rows, name)`
@@ -136,6 +181,12 @@
       <Download size={18} />
       <span>Export CSV</span>
     </button>
+    {#if canEdit}
+      <button type="button" class="btn btn-filled" onclick={() => openLinkModal()}>
+        <Link2 size={18} />
+        <span>Link family</span>
+      </button>
+    {/if}
   {/snippet}
 </PageHeader>
 
@@ -146,34 +197,48 @@
     onchange={(v) => (selectedYear = v === ALL ? ALL : Number(v))}
     bind:search={query}
     showSearch
-    searchPlaceholder="Search donors by name…"
+    searchPlaceholder="Search donors or family members…"
   />
 
   <Banner tone="info">
     {CSV_CAVEAT}
   </Banner>
 
-  {#if suggestions.length > 0}
-    <Banner tone="warning" title="Possible duplicates">
-      <div class="mt-2 space-y-2">
-        {#each suggestions as suggestion (pairKey(suggestion.keys))}
+  {#if canEdit && suggestions.length > 0}
+    <Banner tone="warning" title="Possible families & duplicates">
+      <div class="mt-2 space-y-2.5">
+        {#each suggestions as suggestion (suggestion.id)}
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="type-body-sm">
-              “{suggestion.displayNames[0]}” and “{suggestion.displayNames[1]}” look like the same
-              person.
-            </span>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              onclick={() => (dismissed = [...dismissed, pairKey(suggestion.keys)])}
-            >
-              Dismiss
-            </button>
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <StatusPill tone={REASON_TONES[suggestion.reason]} size="sm">
+                {suggestion.reasonLabel}
+              </StatusPill>
+              <span class="type-body-sm">
+                {suggestion.candidates.map((c) => `“${c.displayName}”`).join(' · ')}
+              </span>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                class="btn btn-tonal btn-sm"
+                onclick={() => openLinkModal({ suggestion })}
+              >
+                <Link2 size={14} />
+                <span>Link…</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                onclick={() => void cacao.dismissDonorSuggestion(suggestion.memberKeys)}
+              >
+                Not related
+              </button>
+            </div>
           </div>
         {/each}
         <p class="type-body-sm opacity-85">
-          These are only suggestions — nothing has been combined. To merge them, rename one on its
-          original deposit or expense so both spellings match.
+          Linking combines totals across Hack Club Bank, checks, and in-kind gifts without changing
+          the underlying records, and can be unlinked anytime.
         </p>
       </div>
     </Banner>
@@ -210,6 +275,14 @@
               <StatusPill size="sm" title="Every anonymous gift, added together">
                 Anonymous
               </StatusPill>
+            {:else if donor.groupId && (donor.linkedMembers?.length ?? 0) > 0}
+              <StatusPill
+                tone="teal"
+                size="sm"
+                title="Combined family or linked donor names"
+              >
+                {donor.linkedMembers!.length} linked
+              </StatusPill>
             {/if}
           </div>
           <span class="type-body-sm type-num md:hidden" style="color: var(--color-on-surface-variant)">
@@ -242,7 +315,10 @@
         <button
           type="button"
           class="btn btn-tonal btn-sm"
-          onclick={() => exportOne(donor)}
+          onclick={(e) => {
+            e.stopPropagation();
+            exportOne(donor);
+          }}
         >
           <Download size={15} />
           <span>Export</span>
@@ -251,26 +327,95 @@
     {/snippet}
 
     {#snippet detail(donor)}
-      <div class="space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
-            Itemized gifts ({donor.gifts.length})
-          </span>
-        </div>
-        <ul class="space-y-2">
-          {#each donor.gifts as gift (gift.id)}
-            <li class="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span class="type-body-sm type-num shrink-0" style="color: var(--color-on-surface-variant)">
-                {gift.date}
+      {@const showGiver = hasMultipleGivers(donor)}
+      <div class="space-y-3">
+        {#if donor.groupId && (donor.linkedMembers?.length ?? 0) > 0}
+          <Card variant="recessed" padding="sm" class="space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span
+                class="type-label-sm type-num inline-flex items-center gap-1.5"
+                style="color: var(--color-on-surface-variant)"
+              >
+                <Users size={14} aria-hidden="true" />
+                <span>Linked names ({donor.linkedMembers!.length})</span>
               </span>
-              <StatusPill tone={SOURCE_TONES[gift.source]} size="sm">
-                {SOURCE_LABELS[gift.source]}
-              </StatusPill>
-              <span class="type-body-sm min-w-0 flex-1 truncate">{gift.description}</span>
-              <span class="type-label type-num shrink-0">{money(gift.amount)}</span>
-            </li>
-          {/each}
-        </ul>
+              {#if canEdit}
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  onclick={() => openLinkModal({ donor })}
+                >
+                  <Link2 size={14} />
+                  <span>Manage family</span>
+                </button>
+              {/if}
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              {#each donor.linkedMembers! as member (member.normalizedKey)}
+                <span
+                  class="inline-flex items-center gap-1 rounded-full px-2.5 py-1 type-label-sm"
+                  style="background: var(--color-surface-container-high); color: var(--color-on-surface)"
+                >
+                  <span>{member.displayName}</span>
+                  {#if canEdit}
+                    <button
+                      type="button"
+                      class="inline-flex items-center justify-center rounded-full p-0.5 transition-opacity hover:opacity-75"
+                      style="color: var(--color-on-surface-variant)"
+                      title={`Unlink ${member.displayName}`}
+                      aria-label={`Unlink ${member.displayName}`}
+                      onclick={() =>
+                        void cacao.unlinkDonorMember(
+                          donor.groupId!,
+                          member.normalizedKey,
+                          member.displayName
+                        )}
+                    >
+                      <X size={12} />
+                    </button>
+                  {/if}
+                </span>
+              {/each}
+            </div>
+          </Card>
+        {/if}
+
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
+              Itemized gifts ({donor.gifts.length})
+            </span>
+            {#if canEdit && !donor.groupId && !donor.isAnonymous}
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                onclick={() => openLinkModal({ donor })}
+              >
+                <Link2 size={14} />
+                <span>Link with another donor</span>
+              </button>
+            {/if}
+          </div>
+          <ul class="space-y-2">
+            {#each donor.gifts as gift (gift.id)}
+              <li class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span class="type-body-sm type-num shrink-0" style="color: var(--color-on-surface-variant)">
+                  {gift.date}
+                </span>
+                <StatusPill tone={SOURCE_TONES[gift.source]} size="sm">
+                  {SOURCE_LABELS[gift.source]}
+                </StatusPill>
+                {#if showGiver}
+                  <span class="type-label-sm shrink-0" style="color: var(--color-on-surface)">
+                    {gift.donorName}
+                  </span>
+                {/if}
+                <span class="type-body-sm min-w-0 flex-1 truncate">{gift.description}</span>
+                <span class="type-label type-num shrink-0">{money(gift.amount)}</span>
+              </li>
+            {/each}
+          </ul>
+        </div>
       </div>
     {/snippet}
 
@@ -287,3 +432,10 @@
     {/snippet}
   </DataGrid>
 </div>
+
+<LinkDonorsModal
+  bind:open={linkModalOpen}
+  onclose={closeLinkModal}
+  initialSuggestion={linkSuggestion}
+  initialDonor={linkDonor}
+/>
