@@ -496,7 +496,7 @@ class CacaoStore {
     track(
       client.onUpdate(
         api.audit.list,
-        { limit: 200 },
+        {},
         (rows) => {
           this.auditLogs = rows;
           settle('auditLogs');

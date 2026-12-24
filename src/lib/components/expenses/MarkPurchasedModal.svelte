@@ -6,6 +6,7 @@
   import {
     ACCOUNT_META,
     EXPENSE_CATEGORY_META,
+    expenseCategoryTracksDelivery,
     suggestAccountForPaymentMethod
   } from '$lib/finance/categories';
   import { formatUSD, parseMoneyInput } from '$lib/finance/currency';
@@ -117,6 +118,7 @@
 
   const parsedPaidAmount = $derived(parseMoneyInput(finalPaidAmount) ?? 0);
   const savings = $derived(expense ? expense.amount - parsedPaidAmount : 0);
+  const tracksDelivery = $derived(expense ? expenseCategoryTracksDelivery(expense.category) : true);
 
   function applyParsedReceipt(data: ParsedReceiptFile, force = false) {
     if (data.total !== undefined && (force || !touched.finalPaidAmount)) {
@@ -169,10 +171,10 @@
           account,
           date: purchaseDate || undefined,
           orderNumber: orderNumber.trim() || undefined,
-          carrier,
-          trackingNumber: trackingNumber.trim() || undefined,
-          expectedDeliveryDate: expectedDeliveryDate || undefined,
-          deliveryStatus,
+          carrier: tracksDelivery ? carrier : undefined,
+          trackingNumber: tracksDelivery ? trackingNumber.trim() || undefined : undefined,
+          expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
+          deliveryStatus: tracksDelivery ? deliveryStatus : undefined,
           receiptUrl: receiptUrl.trim() || undefined
         },
         receiptUpload
@@ -310,27 +312,29 @@
       />
 
       <!-- Shipping Carrier, Tracking # & Delivery Status -->
-      <Card variant="recessed" padding="md" class="space-y-3">
-        <span class="field-label block">
-          Fulfillment &amp; shipping tracking
-        </span>
+      {#if tracksDelivery}
+        <Card variant="recessed" padding="md" class="space-y-3">
+          <span class="field-label block">
+            Fulfillment &amp; shipping tracking
+          </span>
 
-        <div class="grid gap-3 sm:grid-cols-2">
-          <M3Select label="Carrier" bind:value={carrier as any} options={carrierOptions} />
-          <M3Input label="Tracking Number" placeholder="1Z999999..." inputClass="type-num" bind:value={trackingNumber} />
-        </div>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <M3Select label="Carrier" bind:value={carrier as any} options={carrierOptions} />
+            <M3Input label="Tracking Number" placeholder="1Z999999..." inputClass="type-num" bind:value={trackingNumber} />
+          </div>
 
-        <div class="grid gap-3 sm:grid-cols-2">
-          <M3Input
-            label="Expected Delivery Date"
-            type="date"
-            inputClass="type-num"
-            bind:value={expectedDeliveryDate}
-            oninput={() => (touched.expectedDeliveryDate = true)}
-          />
-          <M3Select label="Delivery Status" bind:value={deliveryStatus as any} options={deliveryStatusOptions} />
-        </div>
-      </Card>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <M3Input
+              label="Expected Delivery Date"
+              type="date"
+              inputClass="type-num"
+              bind:value={expectedDeliveryDate}
+              oninput={() => (touched.expectedDeliveryDate = true)}
+            />
+            <M3Select label="Delivery Status" bind:value={deliveryStatus as any} options={deliveryStatusOptions} />
+          </div>
+        </Card>
+      {/if}
 
       {#if formError}
         <p class="field-error" role="alert">{formError}</p>

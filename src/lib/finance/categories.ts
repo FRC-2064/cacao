@@ -221,6 +221,31 @@ export function classifyHcbTransaction(txn: HcbTransactionLike): HcbClassificati
   return { direction, category: 'uncategorized' };
 }
 
+/**
+ * Whether a Hack Club Bank transaction is an automatic fiscal sponsorship or
+ * bank fee (e.g. "Fiscal sponsorship fee for 11/2 to 11/8"). These are real
+ * outflows and stay in balances and totals, but the Expenses list hides them
+ * by default so weekly fee lines don't crowd out actual purchases.
+ */
+export function isHcbFeeTransaction(
+  txn?: Pick<HcbTransactionLike, 'type' | 'memo'> | null
+): boolean {
+  if (!txn) return false;
+  if (txn.type === 'hcb_fee' || txn.type === 'bank_fee') return true;
+  return /fiscal sponsorship fee/i.test(txn.memo || '');
+}
+
+/**
+ * Whether an expense category represents physical goods that ship to the shop.
+ * Registration fees and competition travel (hotels, buses, food, fuel) are
+ * never shipped packages, so they shouldn't show "In shop" / "In transit" /
+ * "Arrived" fulfillment badges or shipping fields.
+ */
+export function expenseCategoryTracksDelivery(category: string): boolean {
+  const normalized = migrateExpenseCategory(category);
+  return normalized !== 'registration_fees' && normalized !== 'competition_travel';
+}
+
 export function suggestAccountForPaymentMethod(method?: string): ExpenseAccount {
   switch (method) {
     case 'hcb_card':

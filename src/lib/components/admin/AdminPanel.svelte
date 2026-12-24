@@ -682,6 +682,9 @@
             <option value="sponsor">Sponsors</option>
             <option value="contact">Contacts</option>
             <option value="user">Users</option>
+            <option value="team_info">Team info</option>
+            <option value="wishlist">Wishlist</option>
+            <option value="system">Finances &amp; system</option>
           </select>
         {/snippet}
       </SectionHeader>

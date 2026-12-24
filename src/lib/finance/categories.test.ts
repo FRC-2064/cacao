@@ -9,6 +9,8 @@ import {
   migrateExpenseCategory,
   migrateAccount,
   classifyHcbTransaction,
+  isHcbFeeTransaction,
+  expenseCategoryTracksDelivery,
   suggestAccountForPaymentMethod,
   isIncomeCategory,
   isExpenseCategory,
@@ -189,5 +191,41 @@ describe('migrateAccount', () => {
 
   it('falls back to the school account for anything unrecognised', () => {
     expect(migrateAccount('mattress')).toBe('school_account');
+  });
+});
+
+describe('isHcbFeeTransaction', () => {
+  it('identifies HCB fiscal sponsorship and bank fee transactions', () => {
+    expect(
+      isHcbFeeTransaction({ type: 'hcb_fee', memo: 'Fiscal sponsorship fee for 11/2 to 11/8' })
+    ).toBe(true);
+    expect(isHcbFeeTransaction({ type: 'bank_fee', memo: 'Wire fee' })).toBe(true);
+    expect(
+      isHcbFeeTransaction({ type: 'card_charge', memo: 'Fiscal sponsorship fee adjustment' })
+    ).toBe(true);
+  });
+
+  it('returns false for regular purchases, donations, and absent transactions', () => {
+    expect(isHcbFeeTransaction({ type: 'card_charge', memo: 'REV ROBOTICS' })).toBe(false);
+    expect(isHcbFeeTransaction({ type: 'donation', memo: 'Donation from Pat' })).toBe(false);
+    expect(isHcbFeeTransaction(undefined)).toBe(false);
+    expect(isHcbFeeTransaction(null)).toBe(false);
+  });
+});
+
+describe('expenseCategoryTracksDelivery', () => {
+  it('disables shop delivery tracking for registration fees and competition travel', () => {
+    expect(expenseCategoryTracksDelivery('registration_fees')).toBe(false);
+    expect(expenseCategoryTracksDelivery('competition_travel')).toBe(false);
+    // Legacy category migrates to competition_travel
+    expect(expenseCategoryTracksDelivery('events')).toBe(false);
+  });
+
+  it('keeps delivery tracking enabled for physical goods categories', () => {
+    expect(expenseCategoryTracksDelivery('robot_parts')).toBe(true);
+    expect(expenseCategoryTracksDelivery('tools_shop')).toBe(true);
+    expect(expenseCategoryTracksDelivery('outreach_events')).toBe(true);
+    expect(expenseCategoryTracksDelivery('team_operations')).toBe(true);
+    expect(expenseCategoryTracksDelivery('uncategorized')).toBe(true);
   });
 });

@@ -32,13 +32,13 @@ vi.mock('@frc2064/ui', () => ({ toasts: { show: vi.fn() } }));
  */
 
 const harness = vi.hoisted(() => {
-  type Sub = { query: unknown; onRows: (rows: unknown) => void };
+  type Sub = { query: unknown; args: unknown; onRows: (rows: unknown) => void };
   const subscriptions: Sub[] = [];
   const calls: Array<{ fn: unknown; args: Record<string, unknown> }> = [];
 
   const client = {
-    onUpdate(query: unknown, _args: unknown, onRows: (rows: unknown) => void) {
-      const sub = { query, onRows };
+    onUpdate(query: unknown, args: unknown, onRows: (rows: unknown) => void) {
+      const sub = { query, args, onRows };
       subscriptions.push(sub);
       return () => {
         const at = subscriptions.indexOf(sub);
@@ -710,5 +710,16 @@ describe('receiptUpload forwarding on expenses and deposits', () => {
     cacao.incomeDeposits = [DEPOSIT];
     await cacao.updateIncomeDeposit(DEPOSIT, UPLOAD);
     expect(argsOf(api.income.update).receiptUpload).toEqual(UPLOAD);
+  });
+});
+
+describe('live query subscriptions', () => {
+  it('subscribes to api.audit.list with empty args matching convex/audit.ts', () => {
+    // Passing extra keys like `{ limit: 200 }` passes TypeScript through the
+    // generic `onUpdate` signature but fails Convex's runtime argument validator
+    // on `audit.list` (`args: {}`), silently leaving the audit log empty.
+    const auditSub = harness.subscriptions.find((s) => nameOf(s.query) === 'audit:list');
+    expect(auditSub).toBeDefined();
+    expect(auditSub?.args).toEqual({});
   });
 });
