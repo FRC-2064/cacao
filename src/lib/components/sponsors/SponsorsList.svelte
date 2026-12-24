@@ -3,6 +3,7 @@
   import { toneToStatusTone, type Sponsor, type SponsorTier, type Tone } from '$lib/types';
   import SponsorModal from './SponsorModal.svelte';
   import LogOutreachModal from './LogOutreachModal.svelte';
+  import { formatUSD } from '$lib/finance/currency';
   import { PageHeader, Banner, Card, StatusPill, EmptyState } from '@frc2064/ui';
   import { Plus, Send, Mail, Clock, Handshake } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
@@ -126,14 +127,14 @@
                 <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
                   Lifetime
                 </span>
-                <p class="type-title type-num">${sponsor.totalDonated.toLocaleString()}</p>
+                <p class="type-title type-num">{formatUSD(sponsor.totalDonated)}</p>
               </div>
               <div>
                 <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
                   This year
                 </span>
                 <p class="type-title type-num">
-                  ${(sponsor.currentYearPledge || 0).toLocaleString()}
+                  {formatUSD(sponsor.currentYearPledge || 0)}
                 </p>
               </div>
             </Card>

@@ -13,7 +13,7 @@ const FORBIDDEN = [
   'loggedById', 'loggedByName', 'loggedByEmail',
   'setById', 'setByName', 'setByEmail',
   'assigneeId', 'assigneeName', 'finishedById', 'updatedById',
-  'trackingNumber', 'carrier', 'receiptUrl',
+  'trackingNumber', 'carrier', 'receiptUrl', 'receiptCount',
   'primaryContactName', 'primaryContactEmail', 'primaryContactId'
 ];
 
@@ -267,6 +267,7 @@ test('tracking and receipts are admin-only, not merely signed-in', async () => {
   const asStudent = studentRows[0];
   expect(asStudent.trackingNumber).toBeUndefined();
   expect(asStudent.receiptUrl).toBeUndefined();
+  expect(asStudent.receiptCount).toBeUndefined();
 
   await t.run(async (ctx) => { await ctx.db.patch('users', userId, { role: 'admin' }); });
   const adminRows = (await as.query(api.expenses.list, {})) as Record<string, unknown>[];
@@ -274,6 +275,7 @@ test('tracking and receipts are admin-only, not merely signed-in', async () => {
   const asAdmin = adminRows[0];
   expect(asAdmin.trackingNumber).toBeDefined();
   expect(asAdmin.receiptUrl).toBeDefined();
+  expect(asAdmin.receiptCount).toBe(0);
 });
 
 test('expenses.list maps accountId back to the hcb_bank slug for the dedup', async () => {

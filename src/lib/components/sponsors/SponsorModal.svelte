@@ -2,6 +2,7 @@
   import type { Sponsor, SponsorTier, SponsorCategory, SponsorStatus } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea, Card } from '@frc2064/ui';
+  import { roundCents } from '$lib/finance/currency';
   import { Save } from 'lucide-svelte';
 
   interface Props {
@@ -113,8 +114,8 @@
         category,
         tier,
         status,
-        totalDonated: Number(totalDonated) || 0,
-        currentYearPledge: Number(currentYearPledge) || 0,
+        totalDonated: roundCents(Number(totalDonated) || 0),
+        currentYearPledge: roundCents(Number(currentYearPledge) || 0),
         website: website.trim() || undefined,
         logoUrl: logoUrl.trim() || undefined,
         address: address.trim() || undefined,
@@ -127,8 +128,8 @@
         category,
         tier,
         status,
-        totalDonated: Number(totalDonated) || 0,
-        currentYearPledge: Number(currentYearPledge) || 0,
+        totalDonated: roundCents(Number(totalDonated) || 0),
+        currentYearPledge: roundCents(Number(currentYearPledge) || 0),
         website: website.trim() || undefined,
         logoUrl: logoUrl.trim() || undefined,
         address: address.trim() || undefined,
@@ -180,6 +181,9 @@
       <M3Input
         label="Pledge this season ($)"
         type="number"
+        min="0"
+        step="0.01"
+        inputClass="type-num"
         bind:value={currentYearPledge}
       />
     </div>

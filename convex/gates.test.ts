@@ -95,6 +95,8 @@ let contactId: Id<'contacts'>;
 let grantId: Id<'grants'>;
 let expenseId: Id<'expenses'>;
 let receiptId: Id<'receipts'>;
+let uploadedReceiptId: Id<'receipts'>;
+let storageId: Id<'_storage'>;
 let depositId: Id<'incomeDeposits'>;
 let teamInfoId: Id<'teamInfo'>;
 let wishlistId: Id<'wishlist'>;
@@ -117,6 +119,23 @@ beforeEach(async () => {
 
     receiptId = await ctx.db.insert('receipts', { status: 'pending', mailbox: 'team', messageId: 'one',
       vendor: 'Shop', subject: 'Order', date: '2026-09-10', excerpt: '', attachments: [], shipping: false });
+    storageId = await ctx.storage.store(new Blob(['%PDF-1.4\n'], { type: 'application/pdf' }));
+    const uploadedStorageId = await ctx.storage.store(new Blob(['%PDF-1.4\n'], { type: 'application/pdf' }));
+    uploadedReceiptId = await ctx.db.insert('receipts', {
+      status: 'pending',
+      source: 'upload',
+      mailbox: 'upload',
+      messageId: String(uploadedStorageId),
+      original: uploadedStorageId,
+      originalName: 'receipt.pdf',
+      originalMimeType: 'application/pdf',
+      vendor: 'Staples',
+      subject: 'Staples order',
+      date: '2026-12-24',
+      excerpt: '',
+      attachments: [],
+      shipping: false
+    });
     seasonId = await ctx.db.insert('seasons', {
       label: '2026-2027',
       startDate: '2026-09-01',
@@ -296,8 +315,18 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
     priority: 1,
   };
 
+  const uploadPayload = {
+    storageId,
+    filename: 'order.pdf',
+    mimeType: 'application/pdf' as const,
+  };
+
   return [
     { name: 'receipts.review', gate: 'admin', fn: api.receipts.review, args: { id: receiptId, decision: {kind:'dismiss'} } },
+    { name: 'receipts.generateUploadUrl', gate: 'writer', fn: api.receipts.generateUploadUrl, args: {} },
+    { name: 'receipts.attachUpload', gate: 'writer', fn: api.receipts.attachUpload, args: { expenseId, upload: uploadPayload } },
+    { name: 'receipts.uploadToInbox', gate: 'admin', fn: api.receipts.uploadToInbox, args: { upload: uploadPayload } },
+    { name: 'receipts.remove', gate: 'admin', fn: api.receipts.remove, args: { id: uploadedReceiptId } },
     // The one mutation any authenticated browser may call: it is how a roster
     // row comes into existence in the first place.
     { name: 'auth.ensureUser', gate: 'identity', fn: api.auth.ensureUser, args: {} },

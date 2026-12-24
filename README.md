@@ -8,7 +8,7 @@ Say we need to order bearings for the robot. There's the amount we think they're
 
 Anyone can choose **Browse without signing in** to look at the team's finances. To make changes, sign in with Google, open your profile and select **Request edit access**. A mentor has to approve the request. If you're signed in and **New request** is grayed out, check whether your profile still says **Viewer**.
 
-Go to **Money → Expenses → New request**. If the team is ordering the bearings, put in the vendor, what they're for and an estimate. If you already bought them with your own money, choose **Reimbursement Request** and enter what you paid and when.
+Go to **Money → Expenses → New request**. If the team is ordering the bearings, put in the vendor, what they're for and an estimate. If you already bought them with your own money, choose **Reimbursement Request**, upload your PDF receipt or photo directly in Cacao (PDFs auto-fill vendor, amount, date and order number) and confirm the details. Receipts are compressed in the browser before upload (photos resized to WebP/JPEG, large scanned PDFs compacted, and PDFs losslessly gzipped) and stored privately in Convex storage — only mentors can open or download them.
 
 ## Using Cacao on your phone
 
@@ -28,7 +28,7 @@ Tapping an alert opens Money or Grants. Names, amounts, purchase details and rec
 
 ## Reviewing receipts as a mentor
 
-Open **Money → Expenses → Receipt inbox**. For the bearings, look for an existing expense or a charge that only shows up in Hack Club Bank (HCB). Linking the receipt keeps that entry in the ledger. You can attach the shipping confirmation to the same record.
+Open **Money → Expenses → Receipt inbox**. Mentors can upload PDF or image receipts directly into the inbox, or review emails imported from the team mailbox. For the bearings, look for an existing expense or a charge that only shows up in Hack Club Bank (HCB). Linking the receipt keeps that entry in the ledger. You can attach the shipping confirmation to the same record.
 
 If the request was approved and the order went through, confirm the amount paid, purchase date and account before marking it purchased. Check the vendor, USD total and order number against the original. Cacao suggests values from the email and text in PDFs. It uses the email date if it can't find an order date. For scanned receipts or unclear totals, enter the details yourself.
 

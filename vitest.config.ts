@@ -39,7 +39,7 @@ export default defineConfig({
         resolve: { alias: libAlias },
         test: {
           name: 'unit',
-          include: ['src/lib/finance/**/*.test.ts'],
+          include: ['src/lib/finance/**/*.test.ts', 'src/lib/receipts/**/*.test.ts'],
           environment: 'node'
         }
       },

@@ -10,16 +10,19 @@
   } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea, Card } from '@frc2064/ui';
-  import { Plus, Receipt, Trash2, ShoppingCart } from 'lucide-svelte';
+  import { Plus } from 'lucide-svelte';
   import DonorNameInput from '$lib/components/donors/DonorNameInput.svelte';
+  import ReceiptUploadField from './ReceiptUploadField.svelte';
   import {
     ACCOUNT_META,
     EXPENSE_FORM_CATEGORIES,
     EXPENSE_CATEGORY_META,
     suggestAccountForPaymentMethod
   } from '$lib/finance/categories';
+  import { formatUSD, parseMoneyInput } from '$lib/finance/currency';
   import { defaultSeasonId, seasonLabelFor, seasonIdOptions } from '$lib/components/finance/seasons';
   import { todayISO } from '$lib/finance/dates';
+  import { uploadReceiptToStorage, type ParsedReceiptFile } from '$lib/receipts/client';
 
   interface Props {
     expense?: Expense | null;
@@ -31,14 +34,15 @@
 
   let title = $state('');
   let vendor = $state('');
-  let amount = $state<number>(50);
-  let finalPaidAmount = $state<number | undefined>(undefined);
+  let amount = $state<string | number>('');
+  let finalPaidAmount = $state<string | number>('');
   let category = $state<ExpenseCategory>(EXPENSE_FORM_CATEGORIES[0]);
   let itemLink = $state('');
   let receiptUrl = $state('');
   let linkedGrantId = $state('');
   let notes = $state('');
   let formError = $state('');
+  let saving = $state(false);
   let status = $state<ExpenseStatus>('pending_approval');
   let paymentMethod = $state<PaymentMethod>('personal_reimbursement');
   let account = $state<ExpenseAccount>('none');
@@ -53,12 +57,16 @@
   let purchaseDate = $state('');
   let seasonId = $state('');
 
+  let receiptFile = $state<File | null>(null);
+  let parsedReceipt = $state<ParsedReceiptFile | null>(null);
+  let parsingReceipt = $state(false);
+
   $effect(() => {
     if (expense) {
       title = expense.title;
       vendor = expense.vendor;
-      amount = expense.amount;
-      finalPaidAmount = expense.finalPaidAmount ?? expense.amount;
+      amount = expense.amount.toFixed(2);
+      finalPaidAmount = (expense.finalPaidAmount ?? expense.amount).toFixed(2);
       category = expense.category;
       itemLink = expense.itemLink || '';
       receiptUrl = expense.receiptUrl || '';
@@ -82,8 +90,8 @@
     } else {
       title = '';
       vendor = '';
-      amount = 50;
-      finalPaidAmount = undefined;
+      amount = '';
+      finalPaidAmount = '';
       category = EXPENSE_FORM_CATEGORIES[0];
       itemLink = '';
       receiptUrl = '';
@@ -103,6 +111,10 @@
       seasonId = defaultSeasonId(cacao.seasons, cacao.selectedSeason);
       purchaseDate = todayISO();
     }
+    receiptFile = null;
+    parsedReceipt = null;
+    parsingReceipt = false;
+    formError = '';
   });
 
   $effect(() => {
@@ -156,9 +168,44 @@
     { value: 'delivered', label: 'Delivered / In Shop' }
   ];
 
-  function handleSubmit() {
-    if (!title.trim() || !vendor.trim() || !amount) {
-      formError = 'An item description, vendor, and amount are all required.';
+  const parsedEstimate = $derived(parseMoneyInput(amount) ?? 0);
+  const parsedFinalPaid = $derived(parseMoneyInput(finalPaidAmount));
+
+  function applyParsedReceipt(data: ParsedReceiptFile, force = false) {
+    if (data.suggestedTitle && (force || !title.trim())) title = data.suggestedTitle;
+    if (data.vendor && (force || !vendor.trim())) vendor = data.vendor;
+    if (data.total !== undefined) {
+      if (force || String(finalPaidAmount).trim() === '') {
+        finalPaidAmount = data.total.toFixed(2);
+      }
+      if (!expense && (force || String(amount).trim() === '')) {
+        amount = data.total.toFixed(2);
+      }
+    }
+    if (data.purchaseDate && (force || !purchaseDate)) purchaseDate = data.purchaseDate;
+    if (data.orderNumber && (force || !orderNumber.trim())) orderNumber = data.orderNumber;
+    if (data.expectedDeliveryDate && (force || !expectedDeliveryDate)) {
+      expectedDeliveryDate = data.expectedDeliveryDate;
+    }
+  }
+
+  const hasUnappliedSuggestions = $derived.by(() => {
+    if (!parsedReceipt) return false;
+    const p = parsedReceipt;
+    if (p.suggestedTitle && title.trim() !== p.suggestedTitle) return true;
+    if (p.vendor && vendor.trim() !== p.vendor) return true;
+    if (p.total !== undefined && parseMoneyInput(finalPaidAmount) !== p.total) return true;
+    if (p.purchaseDate && purchaseDate !== p.purchaseDate) return true;
+    if (p.orderNumber && orderNumber.trim() !== p.orderNumber) return true;
+    if (p.expectedDeliveryDate && expectedDeliveryDate !== p.expectedDeliveryDate) return true;
+    return false;
+  });
+
+  async function handleSubmit() {
+    if (saving || parsingReceipt) return;
+    const parsedAmount = parseMoneyInput(amount);
+    if (!title.trim() || !vendor.trim() || parsedAmount === undefined || parsedAmount <= 0) {
+      formError = 'An item description, vendor, and amount greater than $0.00 are required.';
       return;
     }
     if (!seasonId) {
@@ -166,70 +213,88 @@
       return;
     }
     formError = '';
+    saving = true;
 
-    const season = seasonLabelFor(cacao.seasons, seasonId);
+    try {
+      const receiptUpload = receiptFile
+        ? await uploadReceiptToStorage(receiptFile, parsedReceipt)
+        : undefined;
+      const season = seasonLabelFor(cacao.seasons, seasonId);
+      const finalPaid = parseMoneyInput(finalPaidAmount);
 
-    if (expense) {
-      cacao.updateExpense({
-        ...expense,
-        title: title.trim(),
-        vendor: vendor.trim(),
-        amount: Number(amount) || 0,
-        finalPaidAmount: finalPaidAmount ? Number(finalPaidAmount) : undefined,
-        category,
-        itemLink: itemLink.trim() || undefined,
-        receiptUrl: receiptUrl.trim() || undefined,
-        // The key stays present even when the picker is on "General Team
-        // Funds": `expenseLinkedGrantField` reads a present-and-empty key as a
-        // deliberate unlink and sends `null`, and an absent one as "this form
-        // has no grant picker, leave the link alone". Drop the key here and
-        // unlinking a grant silently reverts on the next snapshot.
-        linkedGrantId: linkedGrantId || undefined,
-        notes: notes.trim() || undefined,
-        status,
-        seasonId,
-        season,
-        paymentMethod: (status === 'purchased' || status === 'reimbursed' || status === 'approved') ? paymentMethod : expense.paymentMethod,
-        account,
-        orderNumber: orderNumber.trim() || undefined,
-        trackingNumber: trackingNumber.trim() || undefined,
-        carrier: trackingNumber.trim() ? carrier : undefined,
-        expectedDeliveryDate: expectedDeliveryDate || undefined,
-        date: purchaseDate || undefined,
-        deliveryStatus,
-        donorName: status === 'donated' ? donorName.trim() || undefined : undefined,
-        taxYear: status === 'donated' ? Number(taxYear) || undefined : undefined
-      });
-    } else {
-      cacao.addExpense({
-        title: title.trim(),
-        vendor: vendor.trim(),
-        amount: Number(amount) || 0,
-        finalPaidAmount: finalPaidAmount ? Number(finalPaidAmount) : undefined,
-        currency: 'USD',
-        category,
-        status: cacao.currentUser.role === 'admin' ? 'approved' : 'pending_approval',
-        seasonId,
-        season,
-        paymentMethod: paymentMethod || undefined,
-        account,
-        orderNumber: orderNumber.trim() || undefined,
-        trackingNumber: trackingNumber.trim() || undefined,
-        carrier: trackingNumber.trim() ? carrier : undefined,
-        expectedDeliveryDate: expectedDeliveryDate || undefined,
-        date: purchaseDate || undefined,
-        deliveryStatus: 'ordered',
-        itemLink: itemLink.trim() || undefined,
-        receiptUrl: receiptUrl.trim() || undefined,
-        linkedGrantId: linkedGrantId || undefined,
-        notes: notes.trim() || undefined,
-        approvedAt: cacao.currentUser.role === 'admin' ? Date.now() : undefined,
-        donorName: status === 'donated' ? donorName.trim() || undefined : undefined,
-        taxYear: status === 'donated' ? Number(taxYear) || undefined : undefined
-      });
+      const ok = expense
+        ? await cacao.updateExpense(
+            {
+              ...expense,
+              title: title.trim(),
+              vendor: vendor.trim(),
+              amount: parsedAmount,
+              finalPaidAmount: finalPaid,
+              category,
+              itemLink: itemLink.trim() || undefined,
+              receiptUrl: receiptUrl.trim() || undefined,
+              // The key stays present even when the picker is on "General Team
+              // Funds": `expenseLinkedGrantField` reads a present-and-empty key as a
+              // deliberate unlink and sends `null`, and an absent one as "this form
+              // has no grant picker, leave the link alone". Drop the key here and
+              // unlinking a grant silently reverts on the next snapshot.
+              linkedGrantId: linkedGrantId || undefined,
+              notes: notes.trim() || undefined,
+              status,
+              seasonId,
+              season,
+              paymentMethod:
+                status === 'purchased' || status === 'reimbursed' || status === 'approved'
+                  ? paymentMethod
+                  : expense.paymentMethod,
+              account,
+              orderNumber: orderNumber.trim() || undefined,
+              trackingNumber: trackingNumber.trim() || undefined,
+              carrier: trackingNumber.trim() ? carrier : undefined,
+              expectedDeliveryDate: expectedDeliveryDate || undefined,
+              date: purchaseDate || undefined,
+              deliveryStatus,
+              donorName: status === 'donated' ? donorName.trim() || undefined : undefined,
+              taxYear: status === 'donated' ? Number(taxYear) || undefined : undefined
+            },
+            receiptUpload
+          )
+        : await cacao.addExpense(
+            {
+              title: title.trim(),
+              vendor: vendor.trim(),
+              amount: parsedAmount,
+              finalPaidAmount: finalPaid,
+              currency: 'USD',
+              category,
+              status: cacao.currentUser.role === 'admin' ? 'approved' : 'pending_approval',
+              seasonId,
+              season,
+              paymentMethod: paymentMethod || undefined,
+              account,
+              orderNumber: orderNumber.trim() || undefined,
+              trackingNumber: trackingNumber.trim() || undefined,
+              carrier: trackingNumber.trim() ? carrier : undefined,
+              expectedDeliveryDate: expectedDeliveryDate || undefined,
+              date: purchaseDate || undefined,
+              deliveryStatus: 'ordered',
+              itemLink: itemLink.trim() || undefined,
+              receiptUrl: receiptUrl.trim() || undefined,
+              linkedGrantId: linkedGrantId || undefined,
+              notes: notes.trim() || undefined,
+              approvedAt: cacao.currentUser.role === 'admin' ? Date.now() : undefined,
+              donorName: status === 'donated' ? donorName.trim() || undefined : undefined,
+              taxYear: status === 'donated' ? Number(taxYear) || undefined : undefined
+            },
+            receiptUpload
+          );
+
+      if (ok) onclose();
+    } catch (e) {
+      formError = e instanceof Error ? e.message : 'Could not upload receipt or save changes.';
+    } finally {
+      saving = false;
     }
-
-    onclose();
   }
 
   function handleDelete() {
@@ -248,7 +313,7 @@
   description="Request robot parts, tools, materials, or log receipts and payment details"
   maxWidth="xl"
 >
-  <form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }} class="space-y-4">
+  <form onsubmit={(e) => { e.preventDefault(); void handleSubmit(); }} class="space-y-4">
     <!-- Description & Vendor -->
     <M3Input
       label="Item Description / Purpose"
@@ -267,6 +332,10 @@
       <M3Input
         label="Requested Estimate ($ USD)"
         type="number"
+        min="0.01"
+        step="0.01"
+        placeholder="0.00"
+        inputClass="type-num"
         bind:value={amount}
         required
       />
@@ -290,7 +359,7 @@
         >
           <option value="">General Team Funds</option>
           {#each cacao.grants as g}
-            <option value={g._id}>{g.title} (${g.amount})</option>
+            <option value={g._id}>{g.title} ({formatUSD(g.amount)})</option>
           {/each}
         </select>
       </div>
@@ -310,9 +379,9 @@
         <span class="field-label block">
           Payment method &amp; order fulfillment
         </span>
-        {#if finalPaidAmount && finalPaidAmount < amount}
+        {#if parsedFinalPaid !== undefined && parsedFinalPaid < parsedEstimate}
           <span class="type-label-sm type-num" style="color: var(--color-success)">
-            Saved ${(amount - finalPaidAmount).toFixed(2)} on this purchase
+            Saved {formatUSD(parsedEstimate - parsedFinalPaid)} on this purchase
           </span>
         {/if}
       </div>
@@ -332,17 +401,18 @@
         <M3Input
           label="Transaction Date"
           type="date"
+          inputClass="type-num"
           bind:value={purchaseDate}
           helper="The day the money moved"
         />
         <M3Input
           label="Actual Amount Paid ($ USD)"
           type="number"
-          placeholder={amount.toString()}
-          bind:value={
-            () => finalPaidAmount ?? '',
-            (v) => (finalPaidAmount = v === '' ? undefined : Number(v))
-          }
+          min="0"
+          step="0.01"
+          placeholder={parsedEstimate ? parsedEstimate.toFixed(2) : '0.00'}
+          inputClass="type-num"
+          bind:value={finalPaidAmount}
           helper="Final price with discounts, tax-exempt or shipping"
         />
       </div>
@@ -356,7 +426,7 @@
             bind:value={donorName}
             helper="Credited on the donor totals view. Pick an existing name where there is one."
           />
-          <M3Input label="Tax year" type="number" bind:value={taxYear} />
+          <M3Input label="Tax year" type="number" inputClass="type-num" bind:value={taxYear} />
         </div>
       {/if}
 
@@ -370,30 +440,37 @@
             {expense?.purchaserName ?? 'Recorded when the purchase is marked'}
           </p>
         </div>
-        <M3Input label="Order / Confirmation #" placeholder="e.g. AM-2026-8812" bind:value={orderNumber} />
+        <M3Input label="Order / Confirmation #" placeholder="e.g. AM-2026-8812" inputClass="type-num" bind:value={orderNumber} />
         <M3Select label="Delivery Status" bind:value={deliveryStatus as any} options={deliveryStatusOptions} />
       </div>
 
       <div class="grid sm:grid-cols-3 gap-3 pt-1">
         <M3Select label="Carrier" bind:value={carrier as any} options={carrierOptions} />
-        <M3Input label="Tracking Number" placeholder="1Z999999..." bind:value={trackingNumber} />
-        <M3Input label="Expected Delivery Date" type="date" bind:value={expectedDeliveryDate} />
+        <M3Input label="Tracking Number" placeholder="1Z999999..." inputClass="type-num" bind:value={trackingNumber} />
+        <M3Input label="Expected Delivery Date" type="date" inputClass="type-num" bind:value={expectedDeliveryDate} />
       </div>
     </Card>
 
-    <!-- External Links -->
-    <Card variant="recessed" padding="md" class="grid sm:grid-cols-2 gap-3">
+    <!-- Receipts & Product Link -->
+    <Card variant="recessed" padding="md" class="space-y-4">
+      <ReceiptUploadField
+        bind:file={receiptFile}
+        bind:parsed={parsedReceipt}
+        bind:parsing={parsingReceipt}
+        bind:legacyUrl={receiptUrl}
+        expenseId={expense?._id}
+        disabled={saving}
+        label="Receipts & invoices"
+        {hasUnappliedSuggestions}
+        onparsed={(data) => applyParsedReceipt(data, false)}
+        onapplyall={(data) => applyParsedReceipt(data, true)}
+      />
+
       <M3Input
         label="Product / Cart Link"
         type="url"
         placeholder="https://www.andymark.com/products/..."
         bind:value={itemLink}
-      />
-      <M3Input
-        label="Receipt / Invoice URL"
-        type="url"
-        placeholder="https://drive.google.com/..."
-        bind:value={receiptUrl}
       />
     </Card>
 
@@ -415,6 +492,7 @@
         <button
           type="button"
           onclick={handleDelete}
+          disabled={saving}
           class="btn btn-text"
           style="color: var(--color-error)"
         >
@@ -425,12 +503,18 @@
       {/if}
 
       <div class="flex items-center gap-2">
-        <button type="button" class="btn btn-text" onclick={onclose}>
+        <button type="button" class="btn btn-text" disabled={saving} onclick={onclose}>
           Cancel
         </button>
-        <button type="submit" class="btn btn-filled">
+        <button type="submit" class="btn btn-filled" disabled={saving || parsingReceipt}>
           <Plus size={14} />
-          <span>{expense ? 'Save Changes' : 'Submit Request'}</span>
+          <span>
+            {#if saving}
+              {receiptFile ? 'Uploading receipt…' : 'Saving…'}
+            {:else}
+              {expense ? 'Save Changes' : 'Submit Request'}
+            {/if}
+          </span>
         </button>
       </div>
     </div>

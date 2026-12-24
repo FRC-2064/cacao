@@ -2,7 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
   accountKeyValidator,
-  receiptFields, receiptStatus,
+  receiptFields, receiptStatus, receiptSourceValidator, receiptMimeTypeValidator,
   auditActionValidator,
   depositStatusValidator,
   entityTypeValidator,
@@ -19,13 +19,21 @@ import {
 export default defineSchema({
   receipts: defineTable({
     ...receiptFields,
+    source: v.optional(receiptSourceValidator),
+    originalName: v.optional(v.string()),
+    originalMimeType: v.optional(receiptMimeTypeValidator),
+    uploadedById: v.optional(v.id("users")),
+    expectedDeliveryDate: v.optional(v.string()),
+    suggestedTitle: v.optional(v.string()),
     status: receiptStatus,
     expenseId: v.optional(v.id("expenses")),
+    depositId: v.optional(v.id("incomeDeposits")),
     hcbTransactionId: v.optional(v.string()),
     reviewedById: v.optional(v.id("users")),
     reviewedAt: v.optional(v.number()),
   }).index("by_message", ["mailbox", "messageId"]).index("by_status", ["status"])
-    .index("by_expense", ["expenseId"]).index("by_charge", ["hcbTransactionId"])
+    .index("by_expense", ["expenseId"]).index("by_deposit", ["depositId"])
+    .index("by_charge", ["hcbTransactionId"]).index("by_original", ["original"])
     .index("by_order", ["mailbox", "orderNumber", "status"])
     .index("by_thread", ["mailbox", "threadId", "status"]),
 
