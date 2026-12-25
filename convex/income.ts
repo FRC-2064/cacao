@@ -5,7 +5,7 @@ import { assertRef, logAudit } from "./lib";
 import { resolveDonorByName } from "./donors";
 import { depositStatusValidator, incomeCategoryValidator, receiptUploadValidator } from "./validators";
 import { actorFields, getActor, requireWriter, resolveNames } from "./auth";
-import { insertUploadedReceipt } from "./receipts";
+import { detachReceipts, insertUploadedReceipt } from "./receipts";
 
 /**
  * Public by design -- see PUBLIC_DATA in convex/auth.ts -- but every row is
@@ -197,6 +197,17 @@ export const remove = mutation({
     const existing = await ctx.db.get("incomeDeposits", args.id);
     if (!existing) throw new Error("Deposit not found");
 
+    await detachReceipts(ctx, { depositId: args.id });
+    const grants = await ctx.db
+      .query("grants")
+      .withIndex("by_linked_deposit", (q) => q.eq("linkedDepositId", args.id))
+      .collect();
+    for (const grant of grants) {
+      await ctx.db.patch("grants", grant._id, {
+        linkedDepositId: undefined,
+        updatedAt: Date.now(),
+      });
+    }
     await ctx.db.delete("incomeDeposits", args.id);
 
     await logAudit(ctx, actorFields(actor), {
