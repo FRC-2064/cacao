@@ -217,6 +217,26 @@ export async function insertUploadedReceipt(
   return receiptId;
 }
 
+// Run inside the parent deletion so the inbox never points at a missing record.
+export async function detachReceipts(
+  ctx: MutationCtx,
+  parent: { expenseId: Id<"expenses"> } | { depositId: Id<"incomeDeposits"> },
+) {
+  const receipts = ctx.db.query("receipts");
+  const linked = "expenseId" in parent
+    ? receipts.withIndex("by_expense", (q) => q.eq("expenseId", parent.expenseId))
+    : receipts.withIndex("by_deposit", (q) => q.eq("depositId", parent.depositId));
+  for (const receipt of await linked.collect()) {
+    await ctx.db.patch("receipts", receipt._id, {
+      status: "pending",
+      expenseId: undefined,
+      depositId: undefined,
+      reviewedById: undefined,
+      reviewedAt: undefined,
+    });
+  }
+}
+
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {

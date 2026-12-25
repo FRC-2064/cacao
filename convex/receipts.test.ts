@@ -609,3 +609,76 @@ test("gzipped uploads stream compressed to gzip-capable browsers, decompress for
   expect(plainRes.headers.get("Content-Encoding")).toBeNull();
   expect(await plainRes.text()).toBe(originalText);
 });
+
+test("removing an expense returns every linked receipt to review", async () => {
+  const { t, mentor, id, seasonId } = await setup();
+  const expenseId = await mentor.mutation(api.expenses.add, {
+    title: "Wheel",
+    vendor: sample.vendor,
+    amount: 30,
+    currency: "USD",
+    status: "approved",
+    category: "robot_parts",
+    seasonId,
+  });
+  const second = await t.mutation(internal.receipts.ingest, { ...sample, messageId: "second" });
+  for (const receiptId of [id, second]) {
+    await mentor.mutation(api.receipts.review, {
+      id: receiptId,
+      decision: { kind: "attach", expenseId },
+    });
+  }
+
+  await mentor.mutation(api.expenses.remove, { id: expenseId });
+  expect(await t.run((ctx) => ctx.db.get("expenses", expenseId))).toBeNull();
+  for (const receiptId of [id, second]) {
+    const receipt = await t.run((ctx) => ctx.db.get("receipts", receiptId));
+    expect(receipt?.status).toBe("pending");
+    expect(receipt?.expenseId).toBeUndefined();
+    expect(receipt?.reviewedById).toBeUndefined();
+    expect(receipt?.reviewedAt).toBeUndefined();
+    await mentor.mutation(api.receipts.review, { id: receiptId, decision: { kind: "dismiss" } });
+  }
+});
+
+test("removing an award deposit clears the grant link and keeps its upload reviewable", async () => {
+  const { t, mentor, seasonId } = await setup();
+  const grantId = await t.run((ctx) => ctx.db.insert("grants", {
+    title: "Robotics grant",
+    funder: "Foundation",
+    amount: 500,
+    currency: "USD",
+    status: "submitted",
+    deadlineType: "rolling",
+    priority: "high",
+    seasonId,
+    requirements: [],
+    order: 0,
+    updatedAt: 1,
+  }));
+  const depositId = await mentor.mutation(api.grants.finish, {
+    id: grantId,
+    outcome: "awarded",
+    awardedAmount: 500,
+    awardedDate: sample.date,
+  });
+  if (!depositId) throw new Error("Expected an award deposit");
+  const storageId = await t.run((ctx) =>
+    ctx.storage.store(new Blob(["slip"], { type: "image/png" })),
+  );
+  const id = await mentor.mutation(api.receipts.attachUpload, {
+    depositId,
+    upload: { storageId, filename: "slip.png", mimeType: "image/png" },
+  });
+
+  await mentor.mutation(api.income.remove, { id: depositId });
+  expect(await t.run((ctx) => ctx.db.get("incomeDeposits", depositId))).toBeNull();
+  const grant = await t.run((ctx) => ctx.db.get("grants", grantId));
+  expect(grant).toMatchObject({ status: "awarded", awardedAmount: 500 });
+  expect(grant?.linkedDepositId).toBeUndefined();
+  const receipt = await t.run((ctx) => ctx.db.get("receipts", id));
+  expect(receipt?.status).toBe("pending");
+  expect(receipt?.depositId).toBeUndefined();
+  expect(await t.run((ctx) => ctx.storage.getUrl(storageId))).toBeTruthy();
+  await mentor.mutation(api.receipts.review, { id, decision: { kind: "dismiss" } });
+});

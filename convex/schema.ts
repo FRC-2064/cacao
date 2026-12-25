@@ -83,6 +83,7 @@ export default defineSchema({
   })
     .index("by_status", ["status"])
     .index("by_season_id", ["seasonId"])
+    .index("by_linked_deposit", ["linkedDepositId"])
     .index("by_deadline", ["deadline"])
     .index("by_assignee_id", ["assigneeId"]),
 
