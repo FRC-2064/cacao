@@ -1972,48 +1972,54 @@ class CacaoStore {
     this.showToast(`${ACCOUNT_META[account].label} verified at ${formatUSD(openingBalance)}`);
   }
 
-  addAccountTransfer(input: {
+  async addAccountTransfer(input: {
     fromAccount: Account;
     toAccount: Account;
     amount: number;
     date: string;
     notes?: string;
-  }) {
+  }): Promise<boolean> {
     if (this.currentUser.role !== 'admin') {
       this.showToast('Only admins can record account transfers', 'error');
-      return;
+      return false;
     }
     if (input.fromAccount === input.toAccount) {
       this.showToast('Choose two different accounts for a transfer', 'error');
-      return;
+      return false;
     }
     if (!Number.isFinite(input.amount) || input.amount <= 0) {
       this.showToast('Transfer amount must be greater than zero', 'error');
-      return;
+      return false;
     }
 
     const now = Date.now();
+    const notes = input.notes?.trim() || undefined;
     const optimistic: AccountTransfer = {
       _id: `xfer_${now}_${Math.random().toString(36).substring(2, 6)}`,
       fromAccount: input.fromAccount,
       toAccount: input.toAccount,
       amount: input.amount,
       date: input.date,
-      notes: input.notes?.trim() || undefined,
+      notes,
       updatedAt: now,
       loggedByName: this.currentUser.displayName
     };
     this.accountTransfers = [optimistic, ...this.accountTransfers];
-    this.push(api.accounts.addTransfer, {
+    const ok = await this.push(api.accounts.addTransfer, {
       fromAccount: input.fromAccount,
       toAccount: input.toAccount,
       amount: input.amount,
       date: input.date,
-      notes: input.notes?.trim() || undefined
+      notes
     });
+    if (!ok) {
+      this.accountTransfers = this.accountTransfers.filter((t) => t._id !== optimistic._id);
+      return false;
+    }
     this.showToast(
       `Recorded ${formatUSD(input.amount)} transfer from ${ACCOUNT_META[input.fromAccount].label} to ${ACCOUNT_META[input.toAccount].label}`
     );
+    return true;
   }
 
   deleteAccountTransfer(id: string) {
