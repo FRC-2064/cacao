@@ -270,6 +270,16 @@ export const remove = mutation({
     const grant = await ctx.db.get("grants", args.id);
     if (!grant) return;
 
+    const expenses = await ctx.db
+      .query("expenses")
+      .withIndex("by_linked_grant", (q) => q.eq("linkedGrantId", args.id))
+      .collect();
+    for (const expense of expenses) {
+      await ctx.db.patch("expenses", expense._id, {
+        linkedGrantId: undefined,
+        updatedAt: Date.now(),
+      });
+    }
     await ctx.db.delete("grants", args.id);
 
     await logAudit(ctx, actorFields(actor), {
