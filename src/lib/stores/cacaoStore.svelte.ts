@@ -159,6 +159,28 @@ export function purgeLegacyStorage() {
   }
 }
 
+const HCB_PER_PAGE = 100;
+const HCB_MAX_PAGES = 10; // runaway guard, not an expected limit
+
+async function fetchHcbPages<T>(endpoint: string): Promise<T[]> {
+  const items: T[] = [];
+  for (let page = 1; page <= HCB_MAX_PAGES; page++) {
+    const res = await fetch(`${endpoint}?per_page=${HCB_PER_PAGE}&page=${page}`);
+    if (!res.ok) {
+      throw new Error(`HCB request failed (${res.status}) for ${endpoint} page ${page}`);
+    }
+    const batch: unknown = await res.json();
+    if (!Array.isArray(batch)) {
+      throw new Error(`HCB response for ${endpoint} page ${page} was not a list`);
+    }
+    items.push(...(batch as T[]));
+    if (batch.length < HCB_PER_PAGE) {
+      return items;
+    }
+  }
+  throw new Error(`HCB history for ${endpoint} exceeded ${HCB_MAX_PAGES} pages and may be truncated`);
+}
+
 function loadStored<T>(key: string, fallback: T): T {
   if (!browser) return fallback;
   try {
@@ -774,58 +796,49 @@ class CacaoStore {
 
     try {
       const slug = this.hcbSlug || 'the-panther-project';
+      const baseUrl = `https://hcb.hackclub.com/api/v3/organizations/${slug}`;
+
+      // Stage every endpoint before touching store state or localStorage so a
+      // failed request, mid-pagination error, or truncated run leaves the last
+      // complete snapshot and its sync timestamp intact.
 
       // 1. Fetch organization live balance and overview
-      const orgRes = await fetch(`https://hcb.hackclub.com/api/v3/organizations/${slug}`);
-      if (orgRes.ok) {
-        const orgData: HCBOrganization = await orgRes.json();
-        this.hcbOrg = orgData;
-        saveStored(STORAGE_KEYS.HCB_ORG, orgData);
+      const orgRes = await fetch(baseUrl);
+      if (!orgRes.ok) {
+        throw new Error(`HCB organization request failed (${orgRes.status})`);
       }
+      const orgData: unknown = await orgRes.json();
+      if (!orgData || typeof orgData !== 'object' || Array.isArray(orgData)) {
+        throw new Error('HCB organization response was invalid');
+      }
+      const stagedOrg = orgData as HCBOrganization;
 
       // 2. Page through the full transaction history. The org has a couple of
       // hundred records all-time, so a complete pull is cheap and the Sankey
       // needs more than the most recent page.
-      const all: HCBTransaction[] = [];
-      const PER_PAGE = 100;
-      const MAX_PAGES = 10; // runaway guard, not an expected limit
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const res = await fetch(
-          `https://hcb.hackclub.com/api/v3/organizations/${slug}/transactions?per_page=${PER_PAGE}&page=${page}`
-        );
-        if (!res.ok) break;
-        const batch: HCBTransaction[] = await res.json();
-        all.push(...batch);
-        if (batch.length < PER_PAGE) break;
-      }
-      if (all.length > 0) {
-        this.hcbTransactions = all;
-        saveStored(STORAGE_KEYS.HCB_TXNS, all);
-      }
+      const stagedTransactions = await fetchHcbPages<HCBTransaction>(`${baseUrl}/transactions`);
 
       // 3. Donations carry the donor's name and the date the donor gave, which
       // the transaction feed does not. The memo has the name too, but only as
       // free text -- this is the structured source, keyed by transaction id.
-      const donations: HCBDonation[] = [];
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const res = await fetch(
-          `https://hcb.hackclub.com/api/v3/organizations/${slug}/donations?per_page=${PER_PAGE}&page=${page}`
-        );
-        if (!res.ok) break;
-        const batch: HCBDonation[] = await res.json();
-        donations.push(...batch);
-        if (batch.length < PER_PAGE) break;
-      }
-      if (donations.length > 0) {
-        this.hcbDonations = donations;
-        saveStored(STORAGE_KEYS.HCB_DONATIONS, donations);
-      }
+      const stagedDonations = await fetchHcbPages<HCBDonation>(`${baseUrl}/donations`);
 
-      this.hcbLastSyncedAt = Date.now();
-      saveStored(STORAGE_KEYS.HCB_SYNC, this.hcbLastSyncedAt);
+      const syncedAt = Date.now();
+      this.hcbOrg = stagedOrg;
+      this.hcbTransactions = stagedTransactions;
+      this.hcbDonations = stagedDonations;
+      this.hcbLastSyncedAt = syncedAt;
+
+      saveStored(STORAGE_KEYS.HCB_ORG, stagedOrg);
+      saveStored(STORAGE_KEYS.HCB_TXNS, stagedTransactions);
+      saveStored(STORAGE_KEYS.HCB_DONATIONS, stagedDonations);
+      saveStored(STORAGE_KEYS.HCB_SYNC, syncedAt);
 
       if (showToastNotification) {
-        const bal = ((this.hcbOrg?.balances?.balance_cents || 0) / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+        const bal = ((stagedOrg.balances?.balance_cents || 0) / 100).toLocaleString('en-US', {
+          style: 'currency',
+          currency: 'USD'
+        });
         this.showToast(`Synced with Hack Club Bank! Balance: ${bal}`);
       }
     } catch (e) {

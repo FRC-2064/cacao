@@ -1,5 +1,11 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import type { IncomeDeposit } from '$lib/types';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toasts } from '@frc2064/ui';
+import type {
+  HCBDonation,
+  HCBOrganization,
+  HCBTransaction,
+  IncomeDeposit
+} from '$lib/types';
 
 // The store only calls toasts.show. Avoid compiling the entire component library
 // during the time-limited store setup on CI.
@@ -44,8 +50,8 @@ beforeAll(async () => {
   // constructor. This is also the only honest way to test it -- what matters
   // is that a browser holding the old keys is cleaned by loading the app.
   vi.stubGlobal('localStorage', localStorageStub);
-  // The constructor kicks off a background HCB sync. A non-ok response is the
-  // quiet way out of it -- a rejection would be caught and logged instead.
+  // The constructor kicks off a background HCB sync; keep it offline so module
+  // load never hits the network.
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 503 })));
 
   cells.set(
@@ -240,5 +246,337 @@ describe('getFinancialsForSeason', () => {
   it('still counts every deposit under "all"', () => {
     cacao.incomeDeposits = [deposit({}), deposit({ _id: 'dep_2', season: '2026-2027' })];
     expect(cacao.getFinancialsForSeason('all').depositsCount).toBe(2);
+  });
+});
+
+describe('syncHackClubBank', () => {
+  const HCB_ORG_KEY = 'cacao_hcb_org_v2';
+  const HCB_TXNS_KEY = 'cacao_hcb_txns_v2';
+  const HCB_DONATIONS_KEY = 'cacao_hcb_donations_v2';
+  const HCB_SYNC_KEY = 'cacao_hcb_sync_v2';
+  const PREV_SYNCED_AT = 1_700_000_000_000;
+
+  const makeOrg = (balanceCents: number): HCBOrganization => ({
+    id: 'org_2064',
+    name: 'The Panther Project',
+    slug: 'the-panther-project',
+    transparent: true,
+    balances: {
+      balance_cents: balanceCents,
+      fee_balance_cents: 0,
+      incoming_balance_cents: 0,
+      total_raised: balanceCents
+    }
+  });
+
+  const makeTxns = (count: number, prefix = 'txn'): HCBTransaction[] =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `${prefix}_${i + 1}`,
+      amount_cents: 1000,
+      memo: `Transaction ${i + 1}`,
+      date: '2026-01-15',
+      type: 'donation',
+      pending: false
+    }));
+
+  const makeDonations = (count: number, prefix = 'don'): HCBDonation[] =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `${prefix}_${i + 1}`,
+      amount_cents: 1000,
+      date: '2026-01-15',
+      donor: { name: `Donor ${i + 1}`, anonymous: false },
+      transaction: { id: `txn_${i + 1}` }
+    }));
+
+  const jsonResponse = (body: unknown, status = 200) =>
+    Promise.resolve({
+      ok: status >= 200 && status < 300,
+      status,
+      json: () => Promise.resolve(body)
+    });
+
+  const errorResponse = (status = 503) =>
+    Promise.resolve({
+      ok: false,
+      status,
+      json: () => Promise.resolve({ error: 'service unavailable' })
+    });
+
+  const seedCachedSnapshot = (txnCount = 150, donationCount = 2) => {
+    const cachedOrg = makeOrg(50_000);
+    const cachedTxns = makeTxns(txnCount, 'cached_txn');
+    const cachedDonations = makeDonations(donationCount, 'cached_don');
+
+    cacao.hcbOrg = cachedOrg;
+    cacao.hcbTransactions = cachedTxns;
+    cacao.hcbDonations = cachedDonations;
+    cacao.hcbLastSyncedAt = PREV_SYNCED_AT;
+
+    cells.set(HCB_ORG_KEY, JSON.stringify(cachedOrg));
+    cells.set(HCB_TXNS_KEY, JSON.stringify(cachedTxns));
+    cells.set(HCB_DONATIONS_KEY, JSON.stringify(cachedDonations));
+    cells.set(HCB_SYNC_KEY, JSON.stringify(PREV_SYNCED_AT));
+
+    return { cachedOrg, cachedTxns, cachedDonations };
+  };
+
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(async () => {
+    // Ensure the constructor's background sync has settled before each test.
+    await vi.waitFor(() => expect(cacao.isHcbSyncing).toBe(false));
+    vi.mocked(toasts.show).mockClear();
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+  });
+
+  it('preserves the complete cached snapshot when transactions page 2 fails', async () => {
+    const { cachedOrg, cachedTxns, cachedDonations } = seedCachedSnapshot(150, 2);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/organizations/the-panther-project')) {
+          return jsonResponse(makeOrg(99_900));
+        }
+        if (url.includes('/transactions?per_page=100&page=1')) {
+          return jsonResponse(makeTxns(100, 'new_txn_p1'));
+        }
+        if (url.includes('/transactions?per_page=100&page=2')) {
+          return errorResponse(503);
+        }
+        return jsonResponse([]);
+      })
+    );
+
+    await cacao.syncHackClubBank(true);
+
+    expect(cacao.isHcbSyncing).toBe(false);
+    expect(cacao.hcbOrg).toEqual(cachedOrg);
+    expect(cacao.hcbTransactions).toHaveLength(150);
+    expect(cacao.hcbTransactions).toEqual(cachedTxns);
+    expect(cacao.hcbDonations).toEqual(cachedDonations);
+    expect(cacao.hcbLastSyncedAt).toBe(PREV_SYNCED_AT);
+
+    expect(JSON.parse(cells.get(HCB_ORG_KEY)!)).toEqual(cachedOrg);
+    expect(JSON.parse(cells.get(HCB_TXNS_KEY)!)).toHaveLength(150);
+    expect(JSON.parse(cells.get(HCB_DONATIONS_KEY)!)).toEqual(cachedDonations);
+    expect(JSON.parse(cells.get(HCB_SYNC_KEY)!)).toBe(PREV_SYNCED_AT);
+
+    expect(toasts.show).toHaveBeenCalledTimes(1);
+    expect(toasts.show).toHaveBeenCalledWith(expect.any(String), 'error');
+  });
+
+  it('preserves the complete cached snapshot when donations page 2 fails', async () => {
+    const { cachedOrg, cachedTxns, cachedDonations } = seedCachedSnapshot(150, 120);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/organizations/the-panther-project')) {
+          return jsonResponse(makeOrg(88_800));
+        }
+        if (url.includes('/transactions?per_page=100&page=1')) {
+          return jsonResponse(makeTxns(40, 'new_txn'));
+        }
+        if (url.includes('/donations?per_page=100&page=1')) {
+          return jsonResponse(makeDonations(100, 'new_don_p1'));
+        }
+        if (url.includes('/donations?per_page=100&page=2')) {
+          return errorResponse(503);
+        }
+        return errorResponse(500);
+      })
+    );
+
+    await cacao.syncHackClubBank(true);
+
+    expect(cacao.hcbOrg).toEqual(cachedOrg);
+    expect(cacao.hcbTransactions).toEqual(cachedTxns);
+    expect(cacao.hcbDonations).toHaveLength(120);
+    expect(cacao.hcbDonations).toEqual(cachedDonations);
+    expect(cacao.hcbLastSyncedAt).toBe(PREV_SYNCED_AT);
+
+    expect(JSON.parse(cells.get(HCB_ORG_KEY)!)).toEqual(cachedOrg);
+    expect(JSON.parse(cells.get(HCB_TXNS_KEY)!)).toHaveLength(150);
+    expect(JSON.parse(cells.get(HCB_DONATIONS_KEY)!)).toHaveLength(120);
+    expect(JSON.parse(cells.get(HCB_SYNC_KEY)!)).toBe(PREV_SYNCED_AT);
+
+    expect(toasts.show).toHaveBeenCalledTimes(1);
+    expect(toasts.show).toHaveBeenCalledWith(expect.any(String), 'error');
+  });
+
+  it('preserves the cached snapshot and timestamp when the organization request fails', async () => {
+    const { cachedOrg, cachedTxns, cachedDonations } = seedCachedSnapshot(150, 2);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/organizations/the-panther-project')) {
+          return errorResponse(503);
+        }
+        return jsonResponse([]);
+      })
+    );
+
+    await cacao.syncHackClubBank(true);
+
+    expect(cacao.hcbOrg).toEqual(cachedOrg);
+    expect(cacao.hcbTransactions).toEqual(cachedTxns);
+    expect(cacao.hcbDonations).toEqual(cachedDonations);
+    expect(cacao.hcbLastSyncedAt).toBe(PREV_SYNCED_AT);
+    expect(JSON.parse(cells.get(HCB_SYNC_KEY)!)).toBe(PREV_SYNCED_AT);
+
+    expect(toasts.show).toHaveBeenCalledTimes(1);
+    expect(toasts.show).toHaveBeenCalledWith(expect.any(String), 'error');
+  });
+
+  it('does not advance hcbLastSyncedAt or show success when every endpoint fails on an empty cache', async () => {
+    cacao.hcbOrg = null;
+    cacao.hcbTransactions = [];
+    cacao.hcbDonations = [];
+    cacao.hcbLastSyncedAt = null;
+    cells.delete(HCB_ORG_KEY);
+    cells.delete(HCB_TXNS_KEY);
+    cells.delete(HCB_DONATIONS_KEY);
+    cells.delete(HCB_SYNC_KEY);
+
+    vi.stubGlobal('fetch', vi.fn(() => errorResponse(503)));
+
+    await cacao.syncHackClubBank(true);
+
+    expect(cacao.hcbOrg).toBeNull();
+    expect(cacao.hcbTransactions).toEqual([]);
+    expect(cacao.hcbDonations).toEqual([]);
+    expect(cacao.hcbLastSyncedAt).toBeNull();
+    expect(cells.has(HCB_SYNC_KEY)).toBe(false);
+
+    expect(toasts.show).toHaveBeenCalledTimes(1);
+    expect(toasts.show).toHaveBeenCalledWith(expect.any(String), 'error');
+  });
+
+  it('preserves the cached snapshot when pagination hits the page cap without terminating', async () => {
+    const { cachedOrg, cachedTxns, cachedDonations } = seedCachedSnapshot(150, 2);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/organizations/the-panther-project')) {
+          return jsonResponse(makeOrg(77_700));
+        }
+        if (url.includes('/transactions?per_page=100')) {
+          return jsonResponse(makeTxns(100, 'full_page'));
+        }
+        return jsonResponse([]);
+      })
+    );
+
+    await cacao.syncHackClubBank(true);
+
+    expect(cacao.hcbOrg).toEqual(cachedOrg);
+    expect(cacao.hcbTransactions).toEqual(cachedTxns);
+    expect(cacao.hcbDonations).toEqual(cachedDonations);
+    expect(cacao.hcbLastSyncedAt).toBe(PREV_SYNCED_AT);
+    expect(JSON.parse(cells.get(HCB_TXNS_KEY)!)).toHaveLength(150);
+    expect(JSON.parse(cells.get(HCB_SYNC_KEY)!)).toBe(PREV_SYNCED_AT);
+
+    expect(toasts.show).toHaveBeenCalledTimes(1);
+    expect(toasts.show).toHaveBeenCalledWith(expect.any(String), 'error');
+  });
+
+  it('stays quiet when a background sync fails with notifications disabled', async () => {
+    const { cachedOrg, cachedTxns, cachedDonations } = seedCachedSnapshot(150, 2);
+    vi.stubGlobal('fetch', vi.fn(() => errorResponse(503)));
+
+    await cacao.syncHackClubBank(false);
+
+    expect(cacao.hcbOrg).toEqual(cachedOrg);
+    expect(cacao.hcbTransactions).toEqual(cachedTxns);
+    expect(cacao.hcbDonations).toEqual(cachedDonations);
+    expect(cacao.hcbLastSyncedAt).toBe(PREV_SYNCED_AT);
+    expect(toasts.show).not.toHaveBeenCalled();
+  });
+
+  it('commits a successful empty history and advances hcbLastSyncedAt', async () => {
+    seedCachedSnapshot(150, 2);
+    const freshOrg = makeOrg(0);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/organizations/the-panther-project')) {
+          return jsonResponse(freshOrg);
+        }
+        if (url.includes('/transactions?per_page=100&page=1')) {
+          return jsonResponse([]);
+        }
+        if (url.includes('/donations?per_page=100&page=1')) {
+          return jsonResponse([]);
+        }
+        return errorResponse(500);
+      })
+    );
+
+    await cacao.syncHackClubBank(true);
+
+    expect(cacao.hcbOrg).toEqual(freshOrg);
+    expect(cacao.hcbTransactions).toEqual([]);
+    expect(cacao.hcbDonations).toEqual([]);
+    expect(cacao.hcbLastSyncedAt).toBeGreaterThan(PREV_SYNCED_AT);
+
+    expect(JSON.parse(cells.get(HCB_ORG_KEY)!)).toEqual(freshOrg);
+    expect(JSON.parse(cells.get(HCB_TXNS_KEY)!)).toEqual([]);
+    expect(JSON.parse(cells.get(HCB_DONATIONS_KEY)!)).toEqual([]);
+    expect(JSON.parse(cells.get(HCB_SYNC_KEY)!)).toBe(cacao.hcbLastSyncedAt);
+
+    expect(toasts.show).toHaveBeenCalledTimes(1);
+    expect(toasts.show).toHaveBeenCalledWith('Synced with Hack Club Bank! Balance: $0.00', 'success');
+  });
+
+  it('commits all pages atomically on a complete multi-page sync', async () => {
+    seedCachedSnapshot(10, 1);
+    const freshOrg = makeOrg(123_456);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/organizations/the-panther-project')) {
+          return jsonResponse(freshOrg);
+        }
+        if (url.includes('/transactions?per_page=100&page=1')) {
+          return jsonResponse(makeTxns(100, 'p1'));
+        }
+        if (url.includes('/transactions?per_page=100&page=2')) {
+          return jsonResponse(makeTxns(60, 'p2'));
+        }
+        if (url.includes('/donations?per_page=100&page=1')) {
+          return jsonResponse(makeDonations(100, 'd1'));
+        }
+        if (url.includes('/donations?per_page=100&page=2')) {
+          return jsonResponse(makeDonations(25, 'd2'));
+        }
+        return errorResponse(500);
+      })
+    );
+
+    await cacao.syncHackClubBank(true);
+
+    expect(cacao.hcbOrg).toEqual(freshOrg);
+    expect(cacao.hcbTransactions).toHaveLength(160);
+    expect(cacao.hcbDonations).toHaveLength(125);
+    expect(cacao.hcbLastSyncedAt).toBeGreaterThan(PREV_SYNCED_AT);
+
+    expect(JSON.parse(cells.get(HCB_TXNS_KEY)!)).toHaveLength(160);
+    expect(JSON.parse(cells.get(HCB_DONATIONS_KEY)!)).toHaveLength(125);
+    expect(JSON.parse(cells.get(HCB_SYNC_KEY)!)).toBe(cacao.hcbLastSyncedAt);
+
+    expect(toasts.show).toHaveBeenCalledTimes(1);
+    expect(toasts.show).toHaveBeenCalledWith(
+      'Synced with Hack Club Bank! Balance: $1,234.56',
+      'success'
+    );
   });
 });
