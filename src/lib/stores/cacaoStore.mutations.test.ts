@@ -1,6 +1,7 @@
 import { getFunctionName } from 'convex/server';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Expense, Grant, IncomeDeposit, Sponsor, User } from '$lib/types';
+import { toasts } from '@frc2064/ui';
+import type { AccountTransfer, Expense, Grant, IncomeDeposit, Sponsor, User } from '$lib/types';
 
 // The store only calls toasts.show. Avoid compiling the entire component library
 // during the time-limited store setup on CI.
@@ -721,5 +722,76 @@ describe('live query subscriptions', () => {
     const auditSub = harness.subscriptions.find((s) => nameOf(s.query) === 'audit:list');
     expect(auditSub).toBeDefined();
     expect(auditSub?.args).toEqual({});
+  });
+});
+
+describe('account transfers', () => {
+  const EXISTING_TRANSFER: AccountTransfer = {
+    _id: 'xfer_existing',
+    fromAccount: 'first_dashboard',
+    toAccount: 'school_account',
+    amount: 250,
+    date: '2026-12-01',
+    notes: 'Prior sweep',
+    updatedAt: 1000,
+    loggedByName: 'An Admin'
+  };
+
+  beforeEach(() => {
+    cacao.accountTransfers = [EXISTING_TRANSFER];
+    vi.mocked(toasts.show).mockClear();
+  });
+
+  const input = {
+    fromAccount: 'cash_box',
+    toAccount: 'school_account',
+    amount: 125,
+    date: '2026-12-15',
+    notes: '  Bank cashbox  '
+  } as const;
+
+  it('rolls back a rejected transfer and reports success only after a successful retry', async () => {
+    const error = new Error('Account "cash_box" is not configured yet. Verify its balance first.');
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mutation = vi.spyOn(harness.client, 'mutation').mockRejectedValueOnce(error);
+    try {
+      const attempt = cacao.addAccountTransfer(input);
+      expect(toasts.show).not.toHaveBeenCalled();
+      expect(await attempt).toBe(false);
+      expect(cacao.accountTransfers).toEqual([EXISTING_TRANSFER]);
+      expect(toasts.show).toHaveBeenCalledTimes(1);
+      expect(toasts.show).toHaveBeenCalledWith(expect.stringContaining(error.message), 'error');
+
+      vi.mocked(toasts.show).mockClear();
+      const retry = cacao.addAccountTransfer(input);
+      expect(toasts.show).not.toHaveBeenCalled();
+      expect(argsOf(api.accounts.addTransfer)).toEqual({ ...input, notes: 'Bank cashbox' });
+
+      // The live query can replace the optimistic row before the mutation resolves.
+      const sub = harness.subscriptions.find((s) => nameOf(s.query) === 'accounts:listTransfers');
+      if (!sub) throw new Error('Missing transfer subscription');
+      const saved = { ...EXISTING_TRANSFER, ...input, _id: 'xfer_saved', notes: 'Bank cashbox' };
+      sub.onRows([saved, EXISTING_TRANSFER]);
+
+      expect(await retry).toBe(true);
+      expect(cacao.accountTransfers).toEqual([saved, EXISTING_TRANSFER]);
+      expect(toasts.show).toHaveBeenCalledTimes(1);
+      expect(toasts.show).toHaveBeenCalledWith(
+        expect.stringContaining('Recorded $125.00 transfer'),
+        'success'
+      );
+    } finally {
+      mutation.mockRestore();
+      consoleError.mockRestore();
+    }
+  });
+
+  it('rejects invalid or unauthorized transfers before pushing', async () => {
+    expect(await cacao.addAccountTransfer({ ...input, toAccount: input.fromAccount })).toBe(false);
+    expect(await cacao.addAccountTransfer({ ...input, amount: 0 })).toBe(false);
+    cacao.currentUser = { ...ADMIN, role: 'student' };
+    expect(await cacao.addAccountTransfer(input)).toBe(false);
+    expect(cacao.accountTransfers).toEqual([EXISTING_TRANSFER]);
+    expect(harness.calls).toHaveLength(0);
   });
 });
