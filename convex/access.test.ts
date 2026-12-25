@@ -689,3 +689,48 @@ test('cash_box verification, FIRST expiration, account transfers, and pending de
   expect(rows[0].status).toBe('cleared');
   expect(rows[0].date).toBe('2026-12-16');
 });
+
+test('accounts.addTransfer rejects unconfigured accounts without saving a row and succeeds once configured', async () => {
+  const t = convexTest(schema);
+  const asAdmin = t.withIdentity({ tokenIdentifier: `${GOOGLE}|transfer-admin` });
+  const adminId = await asAdmin.mutation(api.auth.ensureUser, {});
+  await t.run(async (ctx) => {
+    await ctx.db.patch('users', adminId, { firstName: 'Brian', lastInitial: 'M', role: 'admin' });
+  });
+
+  await asAdmin.mutation(api.accounts.setBalance, {
+    key: 'school_account',
+    openingBalance: 1000,
+    asOfDate: '2026-12-08'
+  });
+
+  const transfer = {
+    fromAccount: 'cash_box',
+    toAccount: 'school_account',
+    amount: 125,
+    date: '2026-12-15',
+    notes: 'Bank cashbox'
+  } as const;
+  const missingAccount = /Account "cash_box" is not configured yet/;
+  await expect(asAdmin.mutation(api.accounts.addTransfer, transfer)).rejects.toThrow(missingAccount);
+  await expect(
+    asAdmin.mutation(api.accounts.addTransfer, {
+      ...transfer,
+      fromAccount: transfer.toAccount,
+      toAccount: transfer.fromAccount
+    })
+  ).rejects.toThrow(missingAccount);
+
+  expect(await t.query(api.accounts.listTransfers, {})).toEqual([]);
+
+  await asAdmin.mutation(api.accounts.setBalance, {
+    key: 'cash_box',
+    openingBalance: 300,
+    asOfDate: '2026-12-14'
+  });
+
+  await asAdmin.mutation(api.accounts.addTransfer, transfer);
+  const transfers = await asAdmin.query(api.accounts.listTransfers, {});
+  expect(transfers).toHaveLength(1);
+  expect(transfers[0]).toMatchObject(transfer);
+});
