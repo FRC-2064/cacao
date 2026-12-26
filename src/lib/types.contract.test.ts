@@ -121,7 +121,7 @@ type _AccountTransfer = Expect<
 
 type _Contact = Expect<Assignable<Row<FunctionReturnType<typeof api.contacts.list>>, Contact>>;
 type _User = Expect<Assignable<Row<FunctionReturnType<typeof api.users.listUsers>>, User>>;
-type _UserRequest = Expect<Assignable<Row<FunctionReturnType<typeof api.users.listRequests>>, User>>;
+type _UserRequest = Expect<Assignable<Row<FunctionReturnType<typeof api.users.listRequests>['page']>, User>>;
 // `me` answers without a session, so it is the one that can be null.
 type _Me = Expect<Assignable<NonNullable<FunctionReturnType<typeof api.users.me>>, User>>;
 type _AuditLog = Expect<Assignable<Row<FunctionReturnType<typeof api.audit.list>>, AuditLog>>;
