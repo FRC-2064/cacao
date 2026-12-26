@@ -228,6 +228,17 @@ export const remove = mutation({
     const sponsor = await ctx.db.get("sponsors", args.id);
     if (!sponsor) return;
 
+    const contacts = await ctx.db
+      .query("contacts")
+      .withIndex("by_sponsor", (q) => q.eq("sponsorId", args.id))
+      .collect();
+    for (const contact of contacts) {
+      await ctx.db.patch("contacts", contact._id, {
+        sponsorId: undefined,
+        updatedAt: Date.now(),
+      });
+    }
+    // Keep historical sponsorOutreach rows with their original sponsor ID.
     await ctx.db.delete("sponsors", args.id);
 
     await logAudit(ctx, actorFields(actor), {

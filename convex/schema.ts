@@ -125,6 +125,7 @@ export default defineSchema({
     primaryContactId: v.optional(v.id("contacts")),
     updatedAt: v.number(),
   })
+    .index("by_primary_contact", ["primaryContactId"])
     .index("by_tier", ["tier"])
     .index("by_status", ["status"]),
 
@@ -254,6 +255,7 @@ export default defineSchema({
     reimbursedAt: v.optional(v.number()),
     updatedAt: v.number(),
   })
+    .index("by_linked_grant", ["linkedGrantId"])
     .index("by_status", ["status"])
     .index("by_season_id", ["seasonId"]),
 
