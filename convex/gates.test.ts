@@ -533,7 +533,7 @@ test('the gated queries refuse the roles they are meant to', async () => {
     { name: 'donors.list', gate: 'actor', fn: api.donors.list, args: {} },
     { name: 'donors.listDismissedPairs', gate: 'actor', fn: api.donors.listDismissedPairs, args: {} },
     { name: 'audit.list', gate: 'actor', fn: api.audit.list, args: {} },
-    { name: 'users.listRequests', gate: 'admin', fn: api.users.listRequests, args: {} },
+    { name: 'users.listRequests', gate: 'admin', fn: api.users.listRequests, args: { paginationOpts: { cursor: null, numItems: 20 } } },
   ];
 
   for (const row of gated) {
