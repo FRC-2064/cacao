@@ -13,7 +13,7 @@ import {
   receiptUploadValidator,
 } from "./validators";
 import { actorFields, getActor, requireWriter, resolveNames } from "./auth";
-import { insertUploadedReceipt } from "./receipts";
+import { detachReceipts, insertUploadedReceipt } from "./receipts";
 
 /**
  * Public by design -- see PUBLIC_DATA in convex/auth.ts -- but every row is
@@ -518,6 +518,7 @@ export const remove = mutation({
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) return;
 
+    await detachReceipts(ctx, { expenseId: args.id });
     await ctx.db.delete("expenses", args.id);
 
     await logAudit(ctx, actorFields(actor), {
