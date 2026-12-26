@@ -279,6 +279,32 @@ describe('accountId on an expense', () => {
   });
 });
 
+describe('expense notes and shipping edits', () => {
+  it('sends explicit clears for emptied fields', async () => {
+    cacao.expenses = [EXPENSE];
+    await cacao.updateExpense({
+      ...EXPENSE, notes: undefined, orderNumber: undefined, trackingNumber: undefined,
+      carrier: undefined, expectedDeliveryDate: undefined, deliveryStatus: undefined
+    });
+    expect(argsOf(api.expenses.update)).toMatchObject({
+      notes: null, orderNumber: null, trackingNumber: null,
+      carrier: null, expectedDeliveryDate: null, deliveryStatus: null
+    });
+  });
+
+  it('leaves omitted fields and redacted tracking details untouched', async () => {
+    cacao.currentUser = { ...ADMIN, role: 'student' };
+    cacao.expenses = [EXPENSE];
+    const { orderNumber, ...partial } = EXPENSE;
+    await cacao.updateExpense({ ...partial, notes: 'Updated', trackingNumber: undefined, carrier: undefined });
+    const args = argsOf(api.expenses.update);
+    expect(args.notes).toBe('Updated');
+    expect(args.orderNumber).toBeUndefined();
+    expect(args.trackingNumber).toBeUndefined();
+    expect(args.carrier).toBeUndefined();
+  });
+});
+
 describe('linkedGrantId on an expense', () => {
   /**
    * "General Team Funds" is `ExpenseModal`'s default option and a real answer.
