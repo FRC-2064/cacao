@@ -4,6 +4,8 @@ import schema from './schema';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 
+const firstPage = { paginationOpts: { cursor: null, numItems: 20 } };
+
 /** A signed-in admin, with a roster row already promoted to `admin`. */
 async function withAdmin(t: ReturnType<typeof convexTest>, tokenIdentifier: string) {
   const as = t.withIdentity({ tokenIdentifier });
@@ -25,13 +27,51 @@ test('a request records a truncated initial and surfaces to admins', async () =>
     lastInitial: 'Fitzpatrick',
   });
 
-  const requests = await admin.query(api.users.listRequests, {});
+  const { page: requests } = await admin.query(api.users.listRequests, firstPage);
   expect(requests).toHaveLength(1);
   expect(requests[0].firstName).toBe('Levi');
   // The server truncates, regardless of what the form sent.
   expect(requests[0].lastInitial).toBe('F');
   expect(requests[0].requested).toBe(true);
   expect(requests[0].displayName).toBe('Levi F');
+});
+
+test('a request after 200 other users reaches the queue until approved', async () => {
+  const t = convexTest(schema);
+  const { as: admin } = await withAdmin(t, 'admin');
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 199; i++) {
+      await ctx.db.insert('users', { tokenIdentifier: `other-${i}`, role: 'viewer', requested: false });
+    }
+  });
+  const viewer = t.withIdentity({ tokenIdentifier: 'late-viewer' });
+  const userId = await viewer.mutation(api.auth.ensureUser, {});
+  await viewer.mutation(api.users.requestEditAccess, { firstName: 'Ada', lastInitial: 'L' });
+
+  const pending = async () => (await admin.query(api.users.listRequests, firstPage)).page;
+  expect((await pending()).map((row) => row._id)).toEqual([userId]);
+  await admin.mutation(api.users.approveRequest, { userId });
+  expect(await pending()).toEqual([]);
+});
+
+test('request cursors advance through only pending users', async () => {
+  const t = convexTest(schema);
+  const { as: admin } = await withAdmin(t, 'admin');
+  const ids = await t.run(async (ctx) => {
+    const pending = [];
+    for (const [i, requested] of [true, false, true].entries()) {
+      const id = await ctx.db.insert('users', { tokenIdentifier: `user-${i}`, role: 'viewer', requested });
+      if (requested) pending.push(id);
+    }
+    return pending;
+  });
+
+  const read = (cursor: string | null) =>
+    admin.query(api.users.listRequests, { paginationOpts: { cursor, numItems: 1 } });
+  const first = await read(null);
+  expect(first.isDone).toBe(false);
+  const second = await read(first.continueCursor);
+  expect([...first.page, ...second.page].map((row) => row._id)).toEqual(ids);
 });
 
 test('approving promotes to student', async () => {
@@ -72,7 +112,7 @@ test('declining clears the flag so the student can ask again', async () => {
 
   // Nothing about a decline stops the student from asking again.
   await viewer.mutation(api.users.requestEditAccess, { firstName: 'Grace', lastInitial: 'H' });
-  const requests = await admin.query(api.users.listRequests, {});
+  const { page: requests } = await admin.query(api.users.listRequests, firstPage);
   expect(requests.some((r) => r._id === viewerId)).toBe(true);
 });
 

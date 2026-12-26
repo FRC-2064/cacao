@@ -690,18 +690,37 @@ class CacaoStore {
 
     const client = getConvexClient();
     if (!client) return;
-    this.requestsUnsubscribe = client.onUpdate(
-      api.users.listRequests,
-      {},
-      (rows) => {
-        this.editRequests = rows;
-      },
-      (e) => {
-        // Deliberately quiet. The only way here is a role that changed under
-        // us, which the next `users.me` snapshot resolves by closing this.
-        console.error('The access-request feed failed:', e);
-      }
-    );
+    // Keep the full queue live for the admin badge. When a page boundary
+    // moves after approval, later subscriptions must follow the new cursor.
+    const pages: User[][] = [];
+    const subscriptions: Array<() => void> = [];
+    const closeFrom = (index: number) => {
+      for (const stop of subscriptions.splice(index)) stop();
+      pages.splice(index);
+    };
+    const watch = (cursor: string | null) => {
+      const index = subscriptions.length;
+      let nextCursor: string | null = null;
+      const unsubscribe = client.onUpdate(
+        api.users.listRequests,
+        { paginationOpts: { cursor, numItems: 200 } },
+        ({ page, isDone, continueCursor }) => {
+          if (subscriptions[index] !== unsubscribe) return;
+          pages[index] = page;
+          const next = isDone ? null : continueCursor;
+          if (next !== nextCursor) {
+            closeFrom(index + 1);
+            nextCursor = next;
+            if (next !== null) watch(next);
+          }
+          this.editRequests = pages.flat();
+        },
+        (e) => console.error('The access-request feed failed:', e)
+      );
+      subscriptions.push(unsubscribe);
+    };
+    watch(null);
+    this.requestsUnsubscribe = () => closeFrom(0);
   }
 
   /** Drop every live subscription. Only needed by tests and hot reloads. */

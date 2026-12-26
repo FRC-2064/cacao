@@ -525,6 +525,29 @@ describe('the caller\'s own row, live', () => {
     expect(cacao.editRequests).toEqual([]);
   });
 
+  it('follows request pages and drops obsolete cursors after approval or demotion', () => {
+    pushMe(ADMIN);
+    const feeds = () => harness.subscriptions.filter((s) => nameOf(s.query) === 'users:listRequests');
+    const first = feeds()[0];
+    const a = { _id: 'a', requested: true };
+    const b = { _id: 'b', requested: true };
+    first.onRows({ page: [a], isDone: false, continueCursor: 'after-a' });
+    const second = feeds()[1];
+    expect(second.args).toMatchObject({ paginationOpts: { cursor: 'after-a' } });
+    second.onRows({ page: [b], isDone: true, continueCursor: 'end' });
+    expect(cacao.editRequests).toEqual([a, b]);
+
+    first.onRows({ page: [b], isDone: false, continueCursor: 'after-b' });
+    expect(feeds()).toHaveLength(2);
+    expect(feeds()[1].args).toMatchObject({ paginationOpts: { cursor: 'after-b' } });
+    second.onRows({ page: [b], isDone: true, continueCursor: 'end' });
+    expect(cacao.editRequests).toEqual([b]);
+
+    pushMe({ ...ADMIN, role: 'student' });
+    expect(feeds()).toHaveLength(0);
+    expect(cacao.editRequests).toEqual([]);
+  });
+
   it('does not mistake the public view for a sign-out', () => {
     // `users.me` answers `null` for anyone without a session -- that is the
     // whole reason it is ungated -- so a null row on a browser that never

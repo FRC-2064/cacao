@@ -1,3 +1,4 @@
+import { paginationOptsValidator } from "convex/server";
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
@@ -184,12 +185,14 @@ export const requestEditAccess = mutation({
 
 /** Pending requests for the admin feed. */
 export const listRequests = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { paginationOpts }) => {
     await requireAdmin(ctx);
-    return (await ctx.db.query("users").take(200))
-      .filter((u) => u.requested)
-      .map(publicUserFields);
+    const result = await ctx.db
+      .query("users")
+      .withIndex("by_requested", (q) => q.eq("requested", true))
+      .paginate(paginationOpts);
+    return { ...result, page: result.page.map(publicUserFields) };
   },
 });
 
