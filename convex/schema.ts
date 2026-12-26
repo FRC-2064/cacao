@@ -163,7 +163,10 @@ export default defineSchema({
     requested: v.boolean(),
     approvedById: v.optional(v.id("users")),
     approvedAt: v.optional(v.number()),
-  }).index("by_token_identifier", ["tokenIdentifier"]).index("by_role", ["role"]),
+  })
+    .index("by_token_identifier", ["tokenIdentifier"])
+    .index("by_role", ["role"])
+    .index("by_requested", ["requested"]),
 
   auditLogs: defineTable({
     userId: v.id("users"),
