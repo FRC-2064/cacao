@@ -283,7 +283,7 @@
               finalPaidAmount: finalPaid,
               currency: 'USD',
               category,
-              status: cacao.currentUser.role === 'admin' ? 'approved' : 'pending_approval',
+              status,
               seasonId,
               season,
               paymentMethod: paymentMethod || undefined,
@@ -298,7 +298,6 @@
               receiptUrl: receiptUrl.trim() || undefined,
               linkedGrantId: linkedGrantId || undefined,
               notes: notes.trim() || undefined,
-              approvedAt: cacao.currentUser.role === 'admin' ? Date.now() : undefined,
               donorName: status === 'donated' ? donorName.trim() || undefined : undefined,
               taxYear: status === 'donated' ? Number(taxYear) || undefined : undefined
             },

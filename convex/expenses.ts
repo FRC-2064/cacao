@@ -291,7 +291,8 @@ export const recordPurchase = mutation({
     if (!existing) throw new Error("Expense not found");
     if (
       actor.role !== "admin" &&
-      (existing.status === "pending_approval" || existing.status === "rejected")
+      existing.status !== "approved" &&
+      existing.status !== "purchased"
     ) {
       throw new Error("Expenses must be approved by an admin before purchase.");
     }
@@ -413,7 +414,7 @@ export const update = mutation({
       }
       if (
         fields.status === "purchased" &&
-        (existing.status === "pending_approval" || existing.status === "rejected")
+        existing.status !== "approved"
       ) {
         throw new Error("Expenses must be approved by an admin before purchase.");
       }
@@ -504,7 +505,7 @@ export const purchase = mutation({
     if (!existing) throw new Error("Expense not found");
     if (
       actor.role !== "admin" &&
-      (existing.status === "pending_approval" || existing.status === "rejected")
+      existing.status !== "approved"
     ) {
       throw new Error("Expenses must be approved by an admin before purchase.");
     }

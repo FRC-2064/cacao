@@ -69,12 +69,15 @@ describe('mentor/admin-only expense approval', () => {
     }
   });
 
-  test('student cannot mark an unapproved expense as purchased', async () => {
+  test.each(['pending_approval', 'donated'] as const)('student cannot purchase a %s expense', async (status) => {
     const id = await asStudent.mutation(api.expenses.add, {
       ...baseExpense(),
-      status: 'pending_approval'
+      status
     });
 
+    await expect(
+      asStudent.mutation(api.expenses.update, { id, ...baseExpense(), status: 'purchased' })
+    ).rejects.toThrow(/admin/i);
     await expect(asStudent.mutation(api.expenses.purchase, { id })).rejects.toThrow(/admin/i);
     await expect(
       asStudent.mutation(api.expenses.recordPurchase, {
