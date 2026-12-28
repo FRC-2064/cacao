@@ -37,7 +37,7 @@ describe('which account paid', () => {
     as = t.withIdentity({ tokenIdentifier: `${GOOGLE}|writer` });
     const userId = await as.mutation(api.auth.ensureUser, {});
     await t.run(async (ctx) => {
-      await ctx.db.patch('users', userId, { role: 'student' });
+      await ctx.db.patch('users', userId, { role: 'admin' });
       seasonId = await ctx.db.insert('seasons', {
         label: '2026-2027',
         startDate: '2026-09-01',
