@@ -4,11 +4,23 @@ We use [Cacao](https://finance.2064.team) to keep track of Team 2064's money, gr
 
 Say we need to order bearings for the robot. There's the amount we think they're going to cost when we ask for them, and then there's what we actually paid once we included shipping. A week later we might have a purchase request, a charge on the team card and two emails from the vendor. We still only bought the bearings once. Cacao lets us keep all of that information together.
 
+## Dashboard
+
+**Team** remains the default financial view. Approved team members can switch to **My tasks** to see their assigned grant requirements, sponsor follow-ups set with an assignee and date in the sponsor editor, and their own purchase requests and deliveries. Mentors also see their buyer claims, outstanding payments and missing receipts on orders they recorded. Cacao does not include manual tasks or inventory.
+
 ## Requesting parts
 
 Anyone can choose **Browse without signing in** to look at the team's finances. To make changes, sign in with Google, open your profile and select **Request edit access**. A mentor has to approve the request. If you're signed in and **New request** is grayed out, check whether your profile still says **Viewer**.
 
-Go to **Money → Expenses → New request**. If the team is ordering the bearings, put in the vendor, what they're for and an estimate. If you already bought them with your own money, choose **Reimbursement Request**, upload your PDF receipt or photo directly in Cacao (PDFs auto-fill vendor, amount, date and order number) and confirm the details. Receipts are compressed in the browser before upload (photos resized to WebP/JPEG, large scanned PDFs compacted, and PDFs losslessly gzipped) and stored privately in Convex storage — only mentors can open or download them.
+Go to **Money → Purchasing → New request**. Enter the part, vendor, quantity, unit price, purpose and needed-by date. Add a product link or part number so other students can spot duplicates. Check **My requests** for progress. **Include closed** also shows completed, cancelled and declined requests. Earlier requests stay in **Expenses**.
+
+Mentors review requests and choose the funding account and optional grant. Approval reserves the estimate against projected funds. In **To buy**, claim the requests you plan to purchase together. Cacao groups compatible items by vendor, season, account, category and grant. Place the order on the vendor site, then record its order number and total including shipping and tax. Mentors can record ordered items without proof of purchase. For a checkout with one charge, link an existing expense if one already covers it. Otherwise record payment now or later in **Orders** or the receipt inbox. Payment replaces the reservation with the actual cost.
+
+Payment and check-in are independent. An order reaches **Reconciled** only when it is both paid and documented with a receipt. Until a receipt is linked, the order stays open with **Missing receipt**. From **Orders**, mentors can use **Add receipt** to upload a PDF or photo or explicitly review and attach a suggested confirmation from the private Gmail receipt inbox. A shipping confirmation alone does not qualify as receipt documentation, and linking a receipt alone does not record payment or alter reservations.
+
+Anyone with edit access can use **Orders → Check in** to enter the number that arrived in this delivery. Leave backordered units outstanding. Mentors can correct counts and return vendor-cancelled items to the buying queue. Reconcile refunds separately.
+
+If you bought something with personal funds, choose **Money → Expenses → Reimbursement**, upload a PDF receipt or photo and confirm the details. A mentor can link that reimbursement when recording the order and mark it repaid in **Orders**. Receipts are compressed in the browser before upload (photos resized to WebP/JPEG, large scanned PDFs compacted, and PDFs losslessly gzipped) and stored privately in Convex storage — only mentors can open or download them.
 
 ## Using Cacao on your phone
 

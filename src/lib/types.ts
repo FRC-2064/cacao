@@ -236,6 +236,13 @@ export interface Sponsor {
    */
   primaryContactId?: string;
   /**
+   * The `users` row id of the approved editor (`student` or `admin`) who owns
+   * this sponsor's next follow-up. Emitted to approved editors only -- absent
+   * for public visitors and read-only viewers, and absent when unassigned.
+   * Send `followUpAssigneeId: null` to clear; omit the field to leave it alone.
+   */
+  followUpAssigneeId?: string;
+  /**
    * Outreach history. Stored in its own `sponsorOutreach` table -- Convex
    * indexes only top-level fields, so as an embedded array "who did we
    * contact in 2024?" could not be asked across sponsors -- but
@@ -521,7 +528,7 @@ import type {
   ExpenseAccount,
   ExpenseCategory,
   IncomeCategory
-} from '$lib/finance/categories';
+} from './finance/categories';
 
 export type { Account, ExpenseAccount, ExpenseCategory, IncomeCategory };
 
@@ -552,6 +559,7 @@ export type DeliveryStatus = 'ordered' | 'shipped' | 'delivered';
  * table stores.
  */
 export interface Expense {
+  purchaseOrderId?: string;
   _id: string;
   title: string;
   vendor: string;
@@ -886,12 +894,14 @@ export interface ReceiptUploadPayload {
   orderNumber?: string;
   expectedDeliveryDate?: string;
   suggestedTitle?: string;
+  shipping?: boolean;
   excerpt?: string;
   notice?: string;
 }
 
 /** Summary returned only to mentors. The message body and files are loaded on demand. */
 export interface ReceiptSummary {
+  purchaseOrderId?: string;
   _id: string;
   subject: string;
   vendor: string;
@@ -908,4 +918,63 @@ export interface ReceiptSummary {
   expenseId?: string;
   depositId?: string;
   hcbTransactionId?: string;
+}
+
+export interface PurchaseRequest {
+  _id: string;
+  version: number;
+  title: string;
+  vendor: string;
+  quantity: number;
+  unitCents: number;
+  category: ExpenseCategory;
+  seasonId: string;
+  status: 'pending' | 'approved' | 'declined' | 'cancelled';
+  neededBy: string;
+  subsystem?: string;
+  partNumber?: string;
+  purpose?: string;
+  itemLink?: string;
+  reason?: string;
+  mine: boolean;
+  requesterName?: string;
+  claimed: boolean;
+  claimedByMe: boolean;
+  buyerName?: string;
+  account?: Account;
+  grantId?: string;
+  ordered: number;
+  received: number;
+}
+
+export interface PurchaseLine {
+  cancelled: number;
+  _id: string;
+  requestId: string;
+  quantity: number;
+  received: number;
+}
+
+export interface PurchaseOrder {
+  /** Only mentors see the state of private supporting documents. */
+  documentation?: 'missing' | 'linked' | 'reconciled';
+  _id: string;
+  seasonId: string;
+  vendor: string;
+  account: Account;
+  reference?: string;
+  expected?: string;
+  estimateCents: number;
+  totalCents: number;
+  cancelledCents: number;
+  payment: 'unpaid' | 'personal' | 'paid' | 'void';
+  expenseId?: string;
+  boughtByMe: boolean;
+  buyerName?: string;
+  lines: PurchaseLine[];
+}
+
+export interface Purchasing {
+  requests: PurchaseRequest[];
+  orders: PurchaseOrder[];
 }

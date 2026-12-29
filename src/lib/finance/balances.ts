@@ -140,6 +140,7 @@ export function computeBalances(input: {
   deposits: BalanceDeposit[];
   expenses: BalanceExpense[];
   transfers?: BalanceTransfer[];
+  reservedCents?: Partial<Record<Account, number>>;
   /** Live HCB balance in dollars, when the sync has succeeded. */
   hcbMeasuredBalance?: number;
   /**
@@ -182,7 +183,7 @@ export function computeBalances(input: {
       .filter((d) => d.depositAccount === account && d.status === 'pending')
       .reduce((sum, d) => sum + d.amount, 0);
 
-    const pendingOut = expenses
+    const pendingOut = (input.reservedCents?.[account] ?? 0) / 100 + expenses
       .filter((e) => expenseIsPendingOutflow(e) && e.account === account)
       .reduce((sum, e) => sum + (e.finalPaidAmount ?? e.amount), 0);
 

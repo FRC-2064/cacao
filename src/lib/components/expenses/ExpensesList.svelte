@@ -19,6 +19,9 @@
     type DateRangePreset
   } from '$lib/finance/dates';
   import ExpenseModal from './ExpenseModal.svelte';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import RequestModal from '../purchasing/RequestModal.svelte';
   import AddExpenseModal from './AddExpenseModal.svelte';
   import MarkPurchasedModal from './MarkPurchasedModal.svelte';
   import {
@@ -54,6 +57,8 @@
 
   let selectedExpenseForEdit = $state<Expense | null>(null);
   let selectedExpenseForPurchase = $state<Expense | null>(null);
+  const focusedExpense = $derived(page.url.searchParams.get('expense'));
+  let requesting = $state(false);
   let isAddExpenseModalOpen = $state(false);
   let entryToCategorize = $state<LedgerEntry | null>(null);
 
@@ -144,7 +149,7 @@
   }
 
   const rows = $derived.by(() => {
-    let list = visibleBaseEntries;
+    let list = focusedExpense ? visibleBaseEntries.filter(e => e.expense?._id === focusedExpense) : visibleBaseEntries;
     if (sourceFilter !== 'all') list = list.filter((e) => e.source === sourceFilter);
     if (statusFilter !== 'all') {
       // Bank-sourced rows have no status at all, so a status filter can only
@@ -245,9 +250,10 @@
   // Narrowed to exactly what this reads. A ledger entry's `expense` is a
   // `LedgerExpense` -- a structural subset of `Expense` -- so a call site
   // holding one of those needs no cast to call this.
-  function statusMeta(exp: Pick<Expense, 'status' | 'paymentMethod'>): { label: string; tone: Tone } {
+  function statusMeta(exp: Pick<Expense, 'status' | 'paymentMethod' | 'purchaseOrderId'>): { label: string; tone: Tone } {
     switch (exp.status) {
       case 'pending_approval':
+        if (exp.purchaseOrderId) return { label: 'Reimbursement due', tone: 'warning' };
         return { label: 'Pending review', tone: 'warning' };
       case 'approved':
         return exp.paymentMethod === 'personal_reimbursement'
@@ -381,18 +387,25 @@
       <Download size={18} />
       <span>Export CSV</span>
     </button>
+    <button type="button" class="btn btn-tonal" disabled={isViewer} onclick={() => isAddExpenseModalOpen = true}>
+      <HandCoins size={18} /> Reimbursement
+    </button>
     <button
       type="button"
       class="btn btn-filled"
       disabled={isViewer}
       title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
-      onclick={() => (isAddExpenseModalOpen = true)}
+      onclick={() => requesting = true}
     >
       <Plus size={18} />
       <span>New request</span>
     </button>
   {/snippet}
 </PageHeader>
+{#if focusedExpense}<a href="/money" class="btn btn-tonal mb-3">All expenses</a>{/if}
+{#if requesting && !isViewer}
+  <RequestModal onclose={() => requesting = false} onsaved={() => { requesting = false; void goto('/money?view=purchasing'); }} />
+{/if}
 
 <div class="space-y-5">
   <!-- Status is the filter people actually reach for, so it stays a visible
@@ -523,10 +536,10 @@
     gridTemplate="104px minmax(0, 2fr) 128px minmax(0, 0.95fr) 168px 172px"
     bind:sortBy
     bind:sortDir
-    interactive={(r) => r.source === 'logged' && !isViewer && Boolean(findExpense(r))}
+    interactive={(r) => r.source === 'logged' && !isViewer && Boolean(findExpense(r)) && !findExpense(r)?.purchaseOrderId}
     onrowclick={(r) => {
       const exp = findExpense(r);
-      if (r.source === 'logged' && !isViewer && exp) selectedExpenseForEdit = exp;
+      if (r.source === 'logged' && !isViewer && exp && !exp.purchaseOrderId) selectedExpenseForEdit = exp;
     }}
     ariaLabel="Expense requests and bank charges"
   >
@@ -655,7 +668,9 @@
           <a href={`/money/receipts?bank=${encodeURIComponent(entry.hcbTransaction?.id ?? entry.hcbTransactionId ?? '')}`} class="btn btn-text btn-sm">Bank receipts</a>
         {/if}
         {#if exp}
-          {#if exp.status === 'pending_approval' && cacao.currentUser.role === 'admin'}
+          {#if exp.purchaseOrderId}
+            <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&order=' + exp.purchaseOrderId}>View order</a>
+          {:else if exp.status === 'pending_approval' && cacao.currentUser.role === 'admin'}
             <button
               type="button"
               class="btn btn-filled btn-sm"
@@ -688,7 +703,7 @@
             {/if}
           {/if}
 
-          {#if exp.status === 'purchased' && exp.deliveryStatus !== 'delivered' && tracksDelivery}
+          {#if !exp.purchaseOrderId && exp.status === 'purchased' && exp.deliveryStatus !== 'delivered' && tracksDelivery}
             <button
               type="button"
               class="btn btn-secondary btn-sm"
@@ -766,7 +781,7 @@
         <button
           type="button"
           class="btn btn-surface w-full"
-          onclick={() => (isAddExpenseModalOpen = true)}
+          onclick={() => requesting = true}
         >
           <Plus size={18} />
           <span>New request</span>
@@ -784,10 +799,9 @@
   />
 {/if}
 
-<AddExpenseModal
-  open={isAddExpenseModalOpen}
-  onclose={() => (isAddExpenseModalOpen = false)}
-/>
+{#if isAddExpenseModalOpen}
+  <AddExpenseModal open onclose={() => isAddExpenseModalOpen = false} />
+{/if}
 
 {#if selectedExpenseForPurchase}
   <MarkPurchasedModal

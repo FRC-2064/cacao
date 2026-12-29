@@ -48,7 +48,7 @@ import type {
   DismissedDonorPair,
   Donor,
   DonorGroup,
-  Expense,
+  Expense, PurchaseRequest, PurchaseOrder, PurchaseLine,
   Grant,
   HcbCategoryRow,
   IncomeDeposit,
@@ -97,6 +97,10 @@ type _Grant = Expect<Assignable<Row<FunctionReturnType<typeof api.grants.list>>,
 // `getById` shares `publicGrantFields` with `list`, so it is the same shape --
 // asserted separately because "shares a helper" is a fact about today's code.
 type _GrantById = Expect<Assignable<NonNullable<FunctionReturnType<typeof api.grants.getById>>, Grant>>;
+type Purchasing = FunctionReturnType<typeof api.purchasing.list>;
+type _Request = Expect<Assignable<Row<Purchasing['requests']>, PurchaseRequest>>;
+type _Order = Expect<Assignable<Row<Purchasing['orders']>, PurchaseOrder>>;
+type _OrderLine = Expect<Assignable<Row<Row<Purchasing['orders']>['lines']>, PurchaseLine>>;
 type _Expense = Expect<Assignable<Row<FunctionReturnType<typeof api.expenses.list>>, Expense>>;
 type _IncomeDeposit = Expect<Assignable<Row<FunctionReturnType<typeof api.income.list>>, IncomeDeposit>>;
 type _Sponsor = Expect<Assignable<Row<FunctionReturnType<typeof api.sponsors.list>>, Sponsor>>;

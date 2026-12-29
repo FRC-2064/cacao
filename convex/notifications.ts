@@ -119,6 +119,11 @@ async function recipients(ctx: QueryCtx, event: Infer<typeof pushEvent>) {
       .query("users")
       .withIndex("by_role", (q) => q.eq("role", "admin"))
       .collect();
+  if (event.type === "purchasing") {
+    const people = event.review ? await mentors() :
+      await Promise.all(event.requesterIds.map((id) => ctx.db.get("users", id)));
+    return people.filter((u): u is Doc<"users"> => !!u && u.role !== "viewer" && u._id !== event.actorId);
+  }
   if (event.type === "expense") {
     const expense = await ctx.db.get("expenses", event.expenseId);
     if (!expense || expense.status !== event.status) return [];

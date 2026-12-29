@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { ExpenseCategory } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { M3Modal, M3Input, M3Select, M3Textarea, SegmentedToggle, type SegmentedOption } from '@frc2064/ui';
-  import { Plus, ShoppingCart, UserCheck } from 'lucide-svelte';
+  import { M3Modal, M3Input, M3Select, M3Textarea } from '@frc2064/ui';
+  import { Plus } from 'lucide-svelte';
   import {
     EXPENSE_FORM_CATEGORIES,
     EXPENSE_CATEGORY_META,
@@ -16,23 +16,15 @@
 
   interface Props {
     open: boolean;
-    initialType?: 'purchase' | 'reimbursement';
     onclose: () => void;
   }
 
-  let { open = $bindable(false), initialType = 'purchase', onclose }: Props = $props();
+  let { open = $bindable(false), onclose }: Props = $props();
 
-  const requestTypeOptions: SegmentedOption[] = [
-    { value: 'purchase', label: 'Purchase Request', icon: ShoppingCart },
-    { value: 'reimbursement', label: 'Reimbursement Request', icon: UserCheck }
-  ];
-
-  let requestType = $state<'purchase' | 'reimbursement'>('purchase');
   let title = $state('');
   let vendor = $state('');
   let amount = $state<string | number>('');
   let category = $state<ExpenseCategory>(EXPENSE_FORM_CATEGORIES[0]);
-  let itemLink = $state('');
   let receiptUrl = $state('');
   let orderNumber = $state('');
   let expectedDeliveryDate = $state('');
@@ -61,41 +53,7 @@
 
   // Which season this request is booked against. Both spellings travel: the
   // mutation takes `seasonId`, the ledger filters on the `YYYY-YYYY` label.
-  let seasonId = $state('');
-
-  function resetForm() {
-    title = '';
-    vendor = '';
-    amount = '';
-    category = EXPENSE_FORM_CATEGORIES[0];
-    itemLink = '';
-    receiptUrl = '';
-    orderNumber = '';
-    expectedDeliveryDate = '';
-    purchaseDate = todayISO();
-    linkedGrantId = '';
-    notes = '';
-    formError = '';
-    receiptFile = null;
-    parsedReceipt = null;
-    parsingReceipt = false;
-    touched = {
-      title: false,
-      vendor: false,
-      amount: false,
-      purchaseDate: false,
-      orderNumber: false,
-      expectedDeliveryDate: false
-    };
-  }
-
-  $effect(() => {
-    if (open) {
-      requestType = initialType;
-      purchaseDate = todayISO();
-      seasonId = defaultSeasonId(cacao.seasons, cacao.selectedSeason);
-    }
-  });
+  const seasonId = $derived(defaultSeasonId(cacao.seasons, cacao.selectedSeason));
 
   const categoryOptions = EXPENSE_FORM_CATEGORIES.map((id) => ({
     value: id,
@@ -119,10 +77,7 @@
     if (data.orderNumber && (force || (!touched.orderNumber && !orderNumber.trim()))) {
       orderNumber = data.orderNumber;
     }
-    if (
-      data.expectedDeliveryDate &&
-      (force || (!touched.expectedDeliveryDate && !expectedDeliveryDate))
-    ) {
+    if (data.expectedDeliveryDate && (force || (!touched.expectedDeliveryDate && !expectedDeliveryDate))) {
       expectedDeliveryDate = data.expectedDeliveryDate;
     }
   }
@@ -133,13 +88,9 @@
     if (p.suggestedTitle && title.trim() !== p.suggestedTitle) return true;
     if (p.vendor && vendor.trim() !== p.vendor) return true;
     if (p.total !== undefined && parseMoneyInput(amount) !== p.total) return true;
-    if (requestType === 'reimbursement' && p.purchaseDate && purchaseDate !== p.purchaseDate) return true;
-    if (requestType === 'reimbursement' && p.orderNumber && orderNumber.trim() !== p.orderNumber) return true;
-    if (
-      requestType === 'reimbursement' &&
-      p.expectedDeliveryDate &&
-      expectedDeliveryDate !== p.expectedDeliveryDate
-    ) {
+    if (p.purchaseDate && purchaseDate !== p.purchaseDate) return true;
+    if (p.orderNumber && orderNumber.trim() !== p.orderNumber) return true;
+    if (p.expectedDeliveryDate && expectedDeliveryDate !== p.expectedDeliveryDate) {
       return true;
     }
     return false;
@@ -169,60 +120,35 @@
       // that come back are resolved projections -- so this form sends none.
       const season = seasonLabelFor(cacao.seasons, seasonId);
 
-      const ok =
-        requestType === 'reimbursement'
-          ? await cacao.addExpense(
-              {
-                title: title.trim(),
-                vendor: vendor.trim(),
-                amount: parsedAmount,
-                finalPaidAmount: parsedAmount,
-                currency: 'USD',
-                category,
-                status: cacao.currentUser.role === 'admin' ? 'approved' : 'pending_approval',
-                seasonId,
-                season,
-                paymentMethod: 'personal_reimbursement',
-                date: purchaseDate || undefined,
-                orderNumber: orderNumber.trim() || undefined,
-                expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
-                deliveryStatus: tracksDelivery
-                  ? expectedDeliveryDate && expectedDeliveryDate > todayISO()
-                    ? 'ordered'
-                    : 'delivered'
-                  : undefined,
-                receiptUrl: receiptUrl.trim() || undefined,
-                itemLink: itemLink.trim() || undefined,
-                linkedGrantId: linkedGrantId || undefined,
-                notes: notes.trim() || undefined,
-                approvedAt: cacao.currentUser.role === 'admin' ? Date.now() : undefined
-              },
-              receiptUpload
-            )
-          : await cacao.addExpense(
-              {
-                title: title.trim(),
-                vendor: vendor.trim(),
-                amount: parsedAmount,
-                currency: 'USD',
-                category,
-                status: cacao.currentUser.role === 'admin' ? 'approved' : 'pending_approval',
-                seasonId,
-                season,
-                orderNumber: orderNumber.trim() || undefined,
-                expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
-                deliveryStatus: tracksDelivery ? 'ordered' : undefined,
-                receiptUrl: receiptUrl.trim() || undefined,
-                itemLink: itemLink.trim() || undefined,
-                linkedGrantId: linkedGrantId || undefined,
-                notes: notes.trim() || undefined,
-                approvedAt: cacao.currentUser.role === 'admin' ? Date.now() : undefined
-              },
-              receiptUpload
-            );
+      const ok = await cacao.addExpense(
+        {
+          title: title.trim(),
+          vendor: vendor.trim(),
+          amount: parsedAmount,
+          finalPaidAmount: parsedAmount,
+          currency: 'USD',
+          category,
+          status: cacao.currentUser.role === 'admin' ? 'approved' : 'pending_approval',
+          seasonId,
+          season,
+          paymentMethod: 'personal_reimbursement',
+          date: purchaseDate || undefined,
+          orderNumber: orderNumber.trim() || undefined,
+          expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
+          deliveryStatus: tracksDelivery
+            ? expectedDeliveryDate && expectedDeliveryDate > todayISO()
+              ? 'ordered'
+              : 'delivered'
+            : undefined,
+          receiptUrl: receiptUrl.trim() || undefined,
+          linkedGrantId: linkedGrantId || undefined,
+          notes: notes.trim() || undefined,
+          approvedAt: cacao.currentUser.role === 'admin' ? Date.now() : undefined
+        },
+        receiptUpload
+      );
 
       if (ok) {
-        resetForm();
         onclose();
       }
     } catch (e) {
@@ -234,86 +160,69 @@
 </script>
 
 {#if cacao.currentUser.role !== 'viewer'}
-<M3Modal
-  bind:open
-  {onclose}
-  title={requestType === 'reimbursement' ? 'Reimbursement Request' : 'New Purchase Request'}
-  description={requestType === 'reimbursement'
-    ? 'Request reimbursement for items you already purchased with your own money'
-    : 'Request parts, materials, tools, or event expenses for the team to purchase'}
-  maxWidth="lg"
->
-  <div class="mb-4">
-    <SegmentedToggle
-      options={requestTypeOptions}
-      value={requestType}
-      onchange={(v) => (requestType = v as 'purchase' | 'reimbursement')}
-      class="segmented-full !bg-[var(--color-surface)]"
-      ariaLabel="Request type"
-    />
-  </div>
-
-  <form
-    onsubmit={(e) => {
-      e.preventDefault();
-      void handleSubmit();
-    }}
-    class="space-y-4"
+  <M3Modal
+    bind:open
+    {onclose}
+    title="Request reimbursement"
+    description="For items you already purchased with your own money"
+    maxWidth="lg"
   >
-    <ReceiptUploadField
-      bind:file={receiptFile}
-      bind:parsed={parsedReceipt}
-      bind:parsing={parsingReceipt}
-      bind:legacyUrl={receiptUrl}
-      disabled={saving}
-      label={requestType === 'reimbursement'
-        ? 'Receipt or order confirmation (optional)'
-        : 'Quote or order PDF (optional)'}
-      helper={requestType === 'reimbursement'
-        ? 'Upload a PDF or photo right here — stored privately in Cacao, never Google Drive. PDFs auto-fill fields below.'
-        : 'Attach a quote or order PDF if you have one. PDFs auto-fill vendor and total.'}
-      {hasUnappliedSuggestions}
-      onparsed={(data) => applyParsedReceipt(data, false)}
-      onapplyall={(data) => applyParsedReceipt(data, true)}
-    />
+    <form
+      onsubmit={(e) => {
+        e.preventDefault();
+        void handleSubmit();
+      }}
+      class="space-y-4"
+    >
+      <ReceiptUploadField
+        bind:file={receiptFile}
+        bind:parsed={parsedReceipt}
+        bind:parsing={parsingReceipt}
+        bind:legacyUrl={receiptUrl}
+        disabled={saving}
+        label="Receipt or order confirmation (optional)"
+        helper="Upload a PDF or photo. PDFs can fill in the vendor and total."
+        {hasUnappliedSuggestions}
+        onparsed={(data) => applyParsedReceipt(data, false)}
+        onapplyall={(data) => applyParsedReceipt(data, true)}
+      />
 
-    <M3Input
-      label={requestType === 'reimbursement' ? 'Item / Material Description' : 'Item Description / Purpose'}
-      placeholder="e.g. Swerve Drive Wheel Modules & Bearings"
-      bind:value={title}
-      oninput={() => (touched.title = true)}
-      required
-    />
-
-    <div class="grid gap-3 sm:grid-cols-2">
       <M3Input
-        label="Vendor / Store"
-        placeholder="e.g. Staples, Home Depot, McMaster, AndyMark"
-        bind:value={vendor}
-        oninput={() => (touched.vendor = true)}
+        label="Item description"
+        placeholder="e.g. Swerve Drive Wheel Modules & Bearings"
+        bind:value={title}
+        oninput={() => (touched.title = true)}
         required
       />
-      <M3Input
-        label={requestType === 'reimbursement' ? 'Amount Paid Out of Pocket ($ USD)' : 'Estimated Value ($ USD)'}
-        type="number"
-        min="0.01"
-        step="0.01"
-        placeholder="0.00"
-        inputClass="type-num"
-        bind:value={amount}
-        oninput={() => (touched.amount = true)}
-        required
-      />
-    </div>
 
-    <div>
-      <M3Select label="Category" bind:value={category as any} options={categoryOptions} />
-    </div>
-
-    {#if requestType === 'reimbursement'}
       <div class="grid gap-3 sm:grid-cols-2">
         <M3Input
-          label="Purchase Date"
+          label="Vendor or store"
+          placeholder="e.g. Staples, Home Depot, McMaster, AndyMark"
+          bind:value={vendor}
+          oninput={() => (touched.vendor = true)}
+          required
+        />
+        <M3Input
+          label="Amount paid out of pocket ($)"
+          type="number"
+          min="0.01"
+          step="0.01"
+          placeholder="0.00"
+          inputClass="type-num"
+          bind:value={amount}
+          oninput={() => (touched.amount = true)}
+          required
+        />
+      </div>
+
+      <div>
+        <M3Select label="Category" bind:value={category} options={categoryOptions} />
+      </div>
+
+      <div class="grid gap-3 sm:grid-cols-2">
+        <M3Input
+          label="Purchase date"
           type="date"
           inputClass="type-num"
           bind:value={purchaseDate}
@@ -321,7 +230,7 @@
           helper="The day you actually paid, not today's date"
         />
         <M3Input
-          label="Order / Confirmation # (Optional)"
+          label="Order number (optional)"
           placeholder="e.g. 9942131969"
           inputClass="type-num"
           bind:value={orderNumber}
@@ -331,67 +240,49 @@
 
       {#if tracksDelivery && expectedDeliveryDate}
         <M3Input
-          label="Expected Delivery Date (Optional)"
+          label="Expected delivery date (optional)"
           type="date"
           inputClass="type-num"
           bind:value={expectedDeliveryDate}
           oninput={() => (touched.expectedDeliveryDate = true)}
         />
       {/if}
-    {:else}
-      <M3Input
-        label="Product / Store Link"
-        type="url"
-        placeholder="https://www.andymark.com/products/..."
-        bind:value={itemLink}
-      />
-    {/if}
 
-    <div class="field">
-      <label for="new_exp_grant_select" class="field-label">
-        Funded By Grant (Optional)
-      </label>
-      <select
-        id="new_exp_grant_select"
+      <M3Select
+        label="Grant (optional)"
         bind:value={linkedGrantId}
-        class="select-input"
-      >
-        <option value="">General Team Funds</option>
-        {#each cacao.grants as g}
-          <option value={g._id}>{g.title} ({formatUSD(g.amount)})</option>
-        {/each}
-      </select>
-    </div>
+        class="type-num"
+        options={[
+          { value: '', label: 'General team funds' },
+          ...cacao.grants.map((g) => ({ value: g._id, label: g.title + ' (' + formatUSD(g.amount) + ')' }))
+        ]}
+      />
 
-    <M3Textarea
-      id="new_exp_notes_text"
-      label={requestType === 'reimbursement' ? 'Reason / details of purchase' : 'Notes & justification'}
-      bind:value={notes}
-      rows={2}
-      placeholder={requestType === 'reimbursement'
-        ? 'e.g. Emergency hardware bought at local store for competition intake repair...'
-        : 'Why is this purchase required? (e.g. Needed for practice robot intake testing)...'}
-    />
+      <M3Textarea
+        id="new_exp_notes_text"
+        label="Reason for purchase"
+        bind:value={notes}
+        rows={2}
+        placeholder="e.g. Emergency hardware for an intake repair"
+      />
 
-    {#if formError}
-      <p class="field-error" role="alert">{formError}</p>
-    {/if}
+      {#if formError}
+        <p class="field-error" role="alert">{formError}</p>
+      {/if}
 
-    <div class="flex items-center justify-end gap-2 pt-2">
-      <button type="button" class="btn btn-text" disabled={saving} onclick={onclose}>
-        Cancel
-      </button>
-      <button type="submit" class="btn btn-filled" disabled={saving || parsingReceipt}>
-        <Plus size={16} />
-        <span>
-          {#if saving}
-            {receiptFile ? 'Uploading receipt…' : 'Saving…'}
-          {:else}
-            {requestType === 'reimbursement' ? 'Submit Reimbursement Request' : 'Submit Request'}
-          {/if}
-        </span>
-      </button>
-    </div>
-  </form>
-</M3Modal>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button type="button" class="btn btn-text" disabled={saving} onclick={onclose}> Cancel </button>
+        <button type="submit" class="btn btn-filled" disabled={saving || parsingReceipt}>
+          <Plus size={16} />
+          <span>
+            {#if saving}
+              {receiptFile ? 'Uploading receipt…' : 'Saving…'}
+            {:else}
+              Submit reimbursement request
+            {/if}
+          </span>
+        </button>
+      </div>
+    </form>
+  </M3Modal>
 {/if}

@@ -27,7 +27,10 @@ export const send = internalAction({
     if (!delivery) return;
     const { devices, publicKey, privateKey } = delivery;
     const payload = JSON.stringify(
-      event.type === "expense"
+      event.type === "purchasing"
+        ? { path: "/money?view=purchasing", body: event.review
+          ? "A purchase request is ready for review." : "Your purchase request has an update." }
+        : event.type === "expense"
         ? { path: "/money", body: messages[event.status] }
         : {
             path: "/grants",

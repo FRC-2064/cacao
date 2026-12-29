@@ -1,5 +1,6 @@
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import type { MutationCtx } from "./_generated/server";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertRef, logAudit } from "./lib";
 import {
@@ -9,6 +10,33 @@ import {
   sponsorTierValidator,
 } from "./validators";
 import { actorFields, getActor, requireWriter } from "./auth";
+
+function assertValidCalendarDay(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new ConvexError("Enter a valid follow-up date (YYYY-MM-DD).");
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== value) {
+    throw new ConvexError("Enter a valid follow-up date (YYYY-MM-DD).");
+  }
+  return value;
+}
+
+async function assertFollowUpAssignee(
+  ctx: MutationCtx,
+  id: Id<"users"> | null | undefined
+): Promise<void> {
+  if (id === undefined || id === null) return;
+  const user = await ctx.db.get("users", id);
+  if (!user) {
+    throw new ConvexError(
+      `No row in users with id ${id}. It was probably deleted -- reload and try again.`
+    );
+  }
+  if (user.role !== "student" && user.role !== "admin") {
+    throw new ConvexError("Follow-up assignee must be an approved editor.");
+  }
+}
 
 /**
  * Public by design -- see PUBLIC_DATA in convex/auth.ts. Rebuilt from an
@@ -21,20 +49,20 @@ import { actorFields, getActor, requireWriter } from "./auth";
  * so the frontend shape (an array inline on each sponsor) stays unchanged
  * even though the rows now live in their own table.
  *
- * `primaryContactId` is the one thing a signed-in member sees here that a
- * stranger does not. The contact's name, email and phone stay in `contacts`
- * behind `requireActor` either way; what the id buys is the round-trip -- a
- * client could previously *set* a primary contact through `create`/`update`
- * and never read back which one was set, so an edit form could not pre-select
- * it and a contact could be attached but never detached.
+ * `primaryContactId` is exposed to signed-in members; `followUpAssigneeId` is
+ * restricted further to approved editors (`student` or `admin`) so neither the
+ * public nor read-only viewers can see internal user IDs or follow-up owners.
  */
 export const list = query({
   args: {},
   handler: async (ctx) => {
     const sponsors = await ctx.db.query("sponsors").collect();
     const outreach = await ctx.db.query("sponsorOutreach").take(2000);
+    const actor = await getActor(ctx);
     // The same gate the `*Name` fields use elsewhere: signed in, not admin.
-    const isMember = (await getActor(ctx)) !== null;
+    const isMember = actor !== null;
+    // Approved editors only (`student` or `admin`) -- never public or viewers.
+    const isEditor = actor?.role === "student" || actor?.role === "admin";
 
     // `status` is the outreach union, not `string`: annotating it as `string`
     // widened it on the wire, which meant `AnnualOutreachRecord` in
@@ -70,6 +98,8 @@ export const list = query({
       // Member-only, and only the id -- the contact's details still require
       // `api.contacts.list`.
       primaryContactId: isMember ? s.primaryContactId : undefined,
+      // Approved editors only (`student` or `admin`) -- never public or viewers.
+      followUpAssigneeId: isEditor ? s.followUpAssigneeId : undefined,
     }));
   },
 });
@@ -83,25 +113,36 @@ export const create = mutation({
     totalDonated: v.number(),
     currentYearPledge: v.optional(v.number()),
     lastContactDate: v.optional(v.string()),
-    nextFollowUpDate: v.optional(v.string()),
+    /** `null` leaves follow-up date unset; when set, must be a valid YYYY-MM-DD day. */
+    nextFollowUpDate: v.optional(v.union(v.string(), v.null())),
     website: v.optional(v.string()),
     logoUrl: v.optional(v.string()),
     address: v.optional(v.string()),
     notes: v.optional(v.string()),
     /** `null` detaches the primary contact; omitted leaves it as it is. */
     primaryContactId: v.optional(v.union(v.id("contacts"), v.null())),
+    /** `null` leaves follow-up unassigned; must reference an approved editor (`student` or `admin`). */
+    followUpAssigneeId: v.optional(v.union(v.id("users"), v.null())),
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
     await assertRef(ctx, "contacts", args.primaryContactId ?? undefined);
+    await assertFollowUpAssignee(ctx, args.followUpAssigneeId);
 
-    const { primaryContactId, ...fields } = args;
+    const { primaryContactId, followUpAssigneeId, nextFollowUpDate, ...fields } = args;
+    const validatedNextFollowUpDate =
+      nextFollowUpDate === undefined || nextFollowUpDate === null
+        ? undefined
+        : assertValidCalendarDay(nextFollowUpDate);
+
     const now = Date.now();
     const sponsorId = await ctx.db.insert("sponsors", {
       ...fields,
+      nextFollowUpDate: validatedNextFollowUpDate,
       // `null` is a valid argument but not a valid column value; on a create
       // it and an omitted field mean the same thing.
       primaryContactId: primaryContactId ?? undefined,
+      followUpAssigneeId: followUpAssigneeId ?? undefined,
       updatedAt: now,
     });
 
@@ -183,31 +224,50 @@ export const update = mutation({
     totalDonated: v.number(),
     currentYearPledge: v.optional(v.number()),
     lastContactDate: v.optional(v.string()),
-    nextFollowUpDate: v.optional(v.string()),
+    /** `null` clears the follow-up date; omitted leaves it as it is; string must be valid YYYY-MM-DD. */
+    nextFollowUpDate: v.optional(v.union(v.string(), v.null())),
     website: v.optional(v.string()),
     logoUrl: v.optional(v.string()),
     address: v.optional(v.string()),
     notes: v.optional(v.string()),
     /** `null` detaches the primary contact; omitted leaves it as it is. */
     primaryContactId: v.optional(v.union(v.id("contacts"), v.null())),
+    /** `null` clears the follow-up assignee; omitted leaves it as it is. */
+    followUpAssigneeId: v.optional(v.union(v.id("users"), v.null())),
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
-    const { id, primaryContactId, ...fields } = args;
+    const { id, primaryContactId, followUpAssigneeId, nextFollowUpDate, ...fields } = args;
     const sponsor = await ctx.db.get("sponsors", id);
     if (!sponsor) throw new Error("Sponsor not found");
     await assertRef(ctx, "contacts", primaryContactId ?? undefined);
+    await assertFollowUpAssignee(ctx, followUpAssigneeId);
 
-    // Omitted leaves it, `null` detaches, an id attaches -- see the same
-    // three-state handling on `grants.update`.
+    // Omitted leaves it, `null` detaches/clears, a value sets it -- see the
+    // same three-state handling on `grants.update`.
     const contactPatch =
       primaryContactId === undefined
         ? {}
         : { primaryContactId: primaryContactId ?? undefined };
 
+    const followUpAssigneePatch =
+      followUpAssigneeId === undefined
+        ? {}
+        : { followUpAssigneeId: followUpAssigneeId ?? undefined };
+
+    const nextFollowUpDatePatch =
+      nextFollowUpDate === undefined
+        ? {}
+        : {
+            nextFollowUpDate:
+              nextFollowUpDate === null ? undefined : assertValidCalendarDay(nextFollowUpDate),
+          };
+
     await ctx.db.patch("sponsors", id, {
       ...fields,
       ...contactPatch,
+      ...followUpAssigneePatch,
+      ...nextFollowUpDatePatch,
       updatedAt: Date.now(),
     });
 

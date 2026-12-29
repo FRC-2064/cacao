@@ -4,8 +4,9 @@
   import SponsorModal from './SponsorModal.svelte';
   import LogOutreachModal from './LogOutreachModal.svelte';
   import { formatUSD } from '$lib/finance/currency';
+  import { formatDay } from '$lib/finance/dates';
   import { PageHeader, Banner, Card, StatusPill, EmptyState } from '@frc2064/ui';
-  import { Plus, Send, Mail, Clock, Handshake } from 'lucide-svelte';
+  import { Plus, Send, Mail, Clock, Handshake, Calendar } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { listItem } from '@frc2064/ui/motion';
@@ -50,6 +51,11 @@
   function contactFor(primaryContactId?: string) {
     if (!primaryContactId) return undefined;
     return cacao.contacts.find((c) => c._id === primaryContactId);
+  }
+
+  function assigneeFor(followUpAssigneeId?: string) {
+    if (isViewer || !followUpAssigneeId) return undefined;
+    return cacao.users.find((u) => u._id === followUpAssigneeId);
   }
 
   function titleCase(value: string) {
@@ -101,6 +107,7 @@
       {#each filteredSponsors as sponsor (sponsor._id)}
         {@const stale = isStale(sponsor)}
         {@const primaryContact = contactFor(sponsor.primaryContactId)}
+        {@const followUpAssignee = assigneeFor(sponsor.followUpAssigneeId)}
         <div animate:flip={listItem.flip} in:fly={listItem.in} out:scale={listItem.out}>
           <Card tag="article" padding="md" class="flex h-full flex-col gap-3">
             <div class="flex items-start justify-between gap-2">
@@ -151,6 +158,24 @@
               >
                 <Mail size={15} class="shrink-0" aria-hidden="true" />
                 <span class="truncate">{primaryContact.name}</span>
+              </p>
+            {/if}
+
+            {#if sponsor.nextFollowUpDate || followUpAssignee}
+              <p
+                class="type-body-sm flex items-center gap-1.5"
+                style="color: var(--color-on-surface-variant)"
+              >
+                <Calendar size={15} class="shrink-0" aria-hidden="true" />
+                <span class="truncate">
+                  Follow-up
+                  {#if sponsor.nextFollowUpDate}
+                    <span class="type-num">{formatDay(sponsor.nextFollowUpDate)}</span>
+                  {/if}
+                  {#if followUpAssignee}
+                    {#if sponsor.nextFollowUpDate} · {/if}{followUpAssignee.displayName}
+                  {/if}
+                </span>
               </p>
             {/if}
 

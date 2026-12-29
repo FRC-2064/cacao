@@ -94,6 +94,9 @@ let sponsorId: Id<'sponsors'>;
 let contactId: Id<'contacts'>;
 let grantId: Id<'grants'>;
 let expenseId: Id<'expenses'>;
+let requestId: Id<'purchaseRequests'>;
+let orderId: Id<'purchaseOrders'>;
+let lineId: Id<'purchaseLines'>;
 let receiptId: Id<'receipts'>;
 let uploadedReceiptId: Id<'receipts'>;
 let storageId: Id<'_storage'>;
@@ -150,6 +153,15 @@ beforeEach(async () => {
       updatedAt: Date.now(),
       updatedById: adminId
     });
+    requestId = await ctx.db.insert('purchaseRequests', {
+      title: 'Bearing', vendor: 'WCP', quantity: 1, unitCents: 500, category: 'robot_parts',
+      seasonId, purpose: 'Intake', neededBy: '2026-12-24', requesterId: studentId, version: 1, status: 'pending'
+    });
+    orderId = await ctx.db.insert('purchaseOrders', {
+      vendor: 'WCP', category: 'robot_parts', seasonId, accountId, buyerId: adminId,
+      reference: '123', referenceKey: 'wcp123', estimateCents: 500, totalCents: 500, payment: 'unpaid'
+    });
+    lineId = await ctx.db.insert('purchaseLines', { requestId, orderId, quantity: 1, received: 0 });
     const firstAccountId = await ctx.db.insert('accounts', {
       key: 'first_dashboard',
       openingBalance: 850,
@@ -372,6 +384,20 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
     // Destroys and rewrites every table.
 
     { name: 'notifications.setSubscription', gate: 'writer', fn: api.notifications.setSubscription, args: { secretHash: 'missing', subscription: null } },
+    { name: 'purchasing.submit', gate: 'writer', fn: api.purchasing.submit, args: {
+      title: 'Bearing', vendor: 'WCP', quantity: 1, unitCents: 500, category: 'robot_parts',
+      seasonId, purpose: 'Intake', neededBy: '2026-12-24'
+    } },
+    { name: 'purchasing.review', gate: 'writer', fn: api.purchasing.review,
+      args: { id: requestId, version: 1, decision: { kind: 'cancel', reason: 'Withdrawn' } } },
+    { name: 'purchasing.claim', gate: 'admin', fn: api.purchasing.claim, args: { id: requestId, version: 1, release: false } },
+    { name: 'purchasing.place', gate: 'admin', fn: api.purchasing.place, args: { items: [], reference: '123', cents: 500 } },
+    { name: 'purchasing.correctPayment', gate: 'admin', fn: api.purchasing.correctPayment,
+      args: { id: orderId, previousCents: 500, previousDate: '2026-12-24', cents: 510, date: '2026-12-24' } },
+    { name: 'purchasing.pay', gate: 'admin', fn: api.purchasing.pay, args: { id: orderId, cents: 500, date: '2026-12-24' } },
+    { name: 'purchasing.cancelRemainder', gate: 'admin', fn: api.purchasing.cancelRemainder,
+      args: { id: lineId, previous: 0, reason: 'Vendor cancelled' } },
+    { name: 'purchasing.receive', gate: 'writer', fn: api.purchasing.receive, args: { id: lineId, previous: 0, received: 1 } },
     { name: 'expenses.add', gate: 'writer', fn: api.expenses.add, args: { ...expenseFields, status: 'pending_approval' as const } },
     { name: 'expenses.update', gate: 'writer', fn: api.expenses.update, args: { id: expenseId, ...expenseFields } },
     { name: 'expenses.recordPurchase', gate: 'writer', fn: api.expenses.recordPurchase, args: { id: expenseId, finalPaidAmount: 175, paymentMethod: 'hcb_card', deliveryStatus: 'ordered' } },

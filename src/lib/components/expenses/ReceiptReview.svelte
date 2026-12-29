@@ -1,12 +1,17 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, onMount } from 'svelte';
   import { ConvexError } from 'convex/values';
   import type { FunctionArgs, FunctionReturnType } from 'convex/server';
   import { api } from '../../../../convex/_generated/api';
   import type { Id } from '../../../../convex/_generated/dataModel';
   import { getConvexClient } from '$lib/convex/client';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import type { ReceiptSummary, ExpenseCategory, ExpenseAccount } from '$lib/types';
+  import type {
+    ReceiptSummary,
+    ExpenseCategory,
+    ExpenseAccount,
+    PurchaseOrder
+  } from '$lib/types';
   import { buildLedger } from '$lib/finance/ledger';
   import { ACCOUNT_META, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
   import { formatUSD, parseMoneyInput } from '$lib/finance/currency';
@@ -16,10 +21,29 @@
     fetchReceiptOriginal,
     openReceiptPreview
   } from '$lib/receipts/client';
+  import {
+    findMatchingCheckoutOrder,
+    hasConflictingReference,
+    matchOrderReceipt,
+    normalizeReference,
+    rankOrdersForReceipt,
+    vendorsMatch
+  } from '$lib/receipts/orderMatch';
   import { M3Modal, M3Select, M3Input, Banner, Card, StatusPill } from '@frc2064/ui';
   import { Download, Eye, Trash2 } from 'lucide-svelte';
 
-  let { receipt, onclose }: { receipt: ReceiptSummary; onclose: () => void } = $props();
+  let {
+    receipt,
+    onclose,
+    forOrder,
+    onattached
+  }: {
+    receipt: ReceiptSummary;
+    onclose: () => void;
+    forOrder?: PurchaseOrder;
+    onattached?: (receipt: ReceiptSummary) => void;
+  } = $props();
+
   const r = untrack(() => receipt);
   const id = r._id as Id<'receipts'>;
   const isUpload = r.source === 'upload';
@@ -27,7 +51,7 @@
   let open = $state(true);
   let detail = $state<FunctionReturnType<typeof api.receipts.detail>>();
   let target = $state('');
-  let mode = $state('attach');
+  let mode = $state<'attach' | 'purchase' | 'order'>('attach');
   let account = $state<ExpenseAccount | ''>('');
   let date = $state(r.date);
   let amount = $state<string | number>(r.total !== undefined ? r.total.toFixed(2) : '');
@@ -43,6 +67,16 @@
   let error = $state('');
 
   const client = getConvexClient();
+
+  const targetOrder = $derived(
+    forOrder
+      ? (cacao.purchasing.orders.find((o) => o._id === forOrder._id) ?? forOrder)
+      : undefined
+  );
+  const targetOrderMatch = $derived(
+    targetOrder ? matchOrderReceipt(targetOrder, r) : undefined
+  );
+
   const ledger = $derived(
     buildLedger({
       expenses: cacao.expenses,
@@ -51,7 +85,17 @@
       season: 'all'
     })
   );
-  const expenses = $derived(cacao.expenses.filter((e) => e.status !== 'rejected'));
+  const openOrders = $derived(
+    r.shipping
+      ? []
+      : cacao.purchasing.orders.filter((o) => o.payment === 'unpaid' || o.payment === 'personal')
+  );
+  const openOrderIds = $derived(new Set(openOrders.map((o) => o._id)));
+  const expenses = $derived(
+    cacao.expenses.filter(
+      (e) => e.status !== 'rejected' && (!e.purchaseOrderId || !openOrderIds.has(e.purchaseOrderId))
+    )
+  );
   const bank = $derived(ledger.entries.filter((e) => e.direction === 'out' && e.hcbTransaction));
   const reconciled = $derived(
     new Map(
@@ -61,36 +105,118 @@
     )
   );
   const selectedExpense = $derived(expenses.find((e) => 'expense/' + e._id === target));
+  const selectedExpenseOrder = $derived(
+    selectedExpense?.purchaseOrderId
+      ? cacao.purchasing.orders.find(
+          (o) => o._id === selectedExpense.purchaseOrderId && o.payment !== 'void'
+        )
+      : undefined
+  );
   const canPurchase = $derived(
     selectedExpense?.status === 'approved' &&
+      !selectedExpense.purchaseOrderId &&
       selectedExpense.currency === 'USD' &&
       selectedExpense.paymentMethod !== 'personal_reimbursement' &&
       !r.shipping
   );
-  const purchase = $derived(target === 'create' || (canPurchase && mode === 'purchase'));
-  const normalized = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const selectedOrder = $derived(openOrders.find((o) => 'order/' + o._id === target));
+  const canSettleOrder = $derived(selectedOrder?.payment === 'unpaid' && !r.shipping);
+  const isSettlingOrder = $derived(Boolean(canSettleOrder && mode === 'order'));
+  const purchase = $derived(
+    isSettlingOrder || target === 'create' || (canPurchase && mode === 'purchase')
+  );
 
-  function rank(name: string, total: number, day: string, orderNumber?: string) {
-    const a = normalized(name);
-    const b = normalized(r.vendor);
-    const vendorMatch = a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a));
-    if (vendorMatch && orderNumber && orderNumber.toLowerCase() === r.orderNumber?.toLowerCase()) return 2;
-    return vendorMatch && total === r.total && Math.abs(Date.parse(day) - Date.parse(r.date)) <= 7 * 86400000
-      ? 1
+  const duplicateCheckoutOrder = $derived(
+    target === 'create'
+      ? findMatchingCheckoutOrder(cacao.purchasing.orders, { vendor, orderNumber: order })
+      : undefined
+  );
+  const suggestedCheckoutOrder = $derived.by(() => {
+    if (target !== 'create' || duplicateCheckoutOrder || r.shipping) return undefined;
+    const top = rankOrdersForReceipt(r, cacao.purchasing.orders)[0];
+    return top && top.match.score >= 60 ? top : undefined;
+  });
+  const existingPaidExpenseForOrder = $derived.by(() => {
+    if (!isSettlingOrder || !selectedOrder?.reference) return undefined;
+    const orderRef = normalizeReference(selectedOrder.reference);
+    if (!orderRef) return undefined;
+    return cacao.expenses.find(
+      (e) =>
+        ['purchased', 'reimbursed'].includes(e.status) &&
+        vendorsMatch(e.vendor, selectedOrder.vendor) &&
+        normalizeReference(e.orderNumber) === orderRef
+    );
+  });
+
+  const linkedOrder = $derived(
+    r.purchaseOrderId
+      ? cacao.purchasing.orders.find((o) => o._id === r.purchaseOrderId)
+      : undefined
+  );
+  const linkedExpense = $derived(
+    r.expenseId ? cacao.expenses.find((e) => e._id === r.expenseId) : undefined
+  );
+  const linkedDeposit = $derived(
+    r.depositId ? cacao.incomeDeposits.find((d) => d._id === r.depositId) : undefined
+  );
+  const linkedBank = $derived(
+    r.hcbTransactionId
+      ? cacao.hcbTransactions.find((t) => t.id === r.hcbTransactionId)
+      : undefined
+  );
+
+  function orderLabel(o: PurchaseOrder) {
+    const prefix =
+      o.payment === 'personal'
+        ? 'Personal order'
+        : o.payment === 'paid'
+          ? 'Paid order'
+          : 'Unpaid order';
+    return [prefix, o.vendor, o.reference, formatUSD(o.totalCents / 100)]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  function targetValueForOrder(o: PurchaseOrder): string | undefined {
+    if (o.payment === 'unpaid' || o.payment === 'personal') return 'order/' + o._id;
+    if (o.expenseId && expenses.some((e) => e._id === o.expenseId)) return 'expense/' + o.expenseId;
+    return undefined;
+  }
+
+  function rankRecord(name: string, total: number, day: string, orderNumber?: string) {
+    if (hasConflictingReference(orderNumber, r.orderNumber)) return 0;
+    const vendorMatch = vendorsMatch(name, r.vendor);
+    if (!vendorMatch) return 0;
+    const refA = normalizeReference(orderNumber);
+    const refB = normalizeReference(r.orderNumber);
+    if (refA && refB && refA === refB) return 90;
+    return r.total !== undefined &&
+      total === r.total &&
+      Math.abs(Date.parse(day) - Date.parse(r.date)) <= 7 * 86400000
+      ? 70
       : 0;
   }
 
   const options = $derived.by(() => {
     const previous = detail?.matches ?? [];
     const choices = [
+      ...openOrders.map((o) => {
+        const match = matchOrderReceipt(o, r);
+        const prevHit = Boolean(o.expenseId && previous.some((p) => p.expenseId === o.expenseId));
+        return {
+          value: 'order/' + o._id,
+          label: orderLabel(o),
+          score: prevHit ? 120 : match.score
+        };
+      }),
       ...expenses.map((e) => ({
         value: 'expense/' + e._id,
         label: `${e.vendor} · ${e.title} · ${formatUSD(e.finalPaidAmount ?? e.amount)}`,
         score: previous.some(
           (p) => p.expenseId === e._id || (p.bankId && p.bankId === reconciled.get(e._id))
         )
-          ? 3
-          : rank(
+          ? 120
+          : rankRecord(
               e.vendor,
               e.finalPaidAmount ?? e.amount,
               e.date || new Date(e.createdAt).toISOString().slice(0, 10),
@@ -101,19 +227,22 @@
         value: 'bank/' + e.hcbTransaction!.id,
         label: `Bank charge · ${e.title} · ${formatUSD(e.amount)} · ${e.date}`,
         score: previous.some((p) => p.bankId === e.hcbTransaction!.id)
-          ? 3
-          : rank(e.title, e.amount, e.date)
+          ? 120
+          : rankRecord(e.title, e.amount, e.date)
       }))
     ];
     choices.sort((a, b) => b.score - a.score);
     return [
       { value: '', label: 'Choose a match' },
-      ...choices.map((c) => ({ value: c.value, label: (c.score ? 'Suggested · ' : '') + c.label })),
+      ...choices.map((c) => ({
+        value: c.value,
+        label: (c.score >= 50 ? 'Suggested · ' : '') + c.label
+      })),
       ...(r.shipping ? [] : [{ value: 'create', label: 'Create a new expense' }])
     ];
   });
 
-  $effect(() =>
+  onMount(() =>
     client?.onUpdate(
       api.receipts.detail,
       { id },
@@ -183,12 +312,78 @@
     }
   }
 
+  function selectExistingOrder(o: PurchaseOrder) {
+    const nextTarget = targetValueForOrder(o);
+    if (!nextTarget) return;
+    target = nextTarget;
+    mode = 'attach';
+    account = '';
+    error = '';
+  }
+
+  async function attachToTargetOrder() {
+    if (!client || busy || !targetOrder) return;
+    if (targetOrder.payment === 'void') {
+      error = 'Receipts cannot be attached to a voided order.';
+      return;
+    }
+    if (r.shipping) {
+      error = 'Shipping notices cannot be attached as order proof.';
+      return;
+    }
+    busy = true;
+    error = '';
+    try {
+      await client.mutation(api.receipts.review, {
+        id,
+        decision: { kind: 'document', orderId: targetOrder._id as Id<'purchaseOrders'> }
+      });
+      cacao.showToast('Receipt attached to order');
+      onattached?.(r);
+      onclose();
+    } catch (e) {
+      error =
+        e instanceof ConvexError ? String(e.data) : 'Could not attach this receipt to the order.';
+    } finally {
+      busy = false;
+    }
+  }
+
   async function submit(dismiss = false) {
     if (!client || busy) return;
     error = '';
     let decision: FunctionArgs<typeof api.receipts.review>['decision'];
-    if (dismiss) decision = { kind: 'dismiss' };
-    else if (purchase) {
+    if (dismiss) {
+      decision = { kind: 'dismiss' };
+    } else if (selectedOrder) {
+      if (isSettlingOrder) {
+        if (existingPaidExpenseForOrder) {
+          error = 'This vendor order already has an expense. Link it in Purchasing instead.';
+          return;
+        }
+        const parsedAmount = parseMoneyInput(amount);
+        if (parsedAmount === undefined || parsedAmount <= 0 || !date) {
+          error = 'Enter a valid USD amount and purchase date.';
+          return;
+        }
+        decision = {
+          kind: 'order',
+          orderId: selectedOrder._id as Id<'purchaseOrders'>,
+          cents: Math.round(parsedAmount * 100),
+          date
+        };
+      } else {
+        decision = {
+          kind: 'document',
+          orderId: selectedOrder._id as Id<'purchaseOrders'>
+        };
+      }
+    } else if (purchase) {
+      if (target === 'create' && duplicateCheckoutOrder) {
+        error =
+          'This checkout is already in Purchasing. Select its order or linked expense instead.';
+        return;
+      }
       const parsedAmount = parseMoneyInput(amount);
       if (!account || parsedAmount === undefined || parsedAmount <= 0) {
         error = 'Choose a paying account and enter a valid USD amount.';
@@ -214,14 +409,29 @@
         decision = { ...paid, kind: 'purchase', expenseId: selectedExpense._id as Id<'expenses'> };
       } else return;
     } else if (selectedExpense) {
-      decision = { kind: 'attach', expenseId: selectedExpense._id as Id<'expenses'> };
+      if (selectedExpenseOrder && !r.shipping) {
+        decision = {
+          kind: 'document',
+          orderId: selectedExpenseOrder._id as Id<'purchaseOrders'>
+        };
+      } else {
+        decision = { kind: 'attach', expenseId: selectedExpense._id as Id<'expenses'> };
+      }
     } else if (target.startsWith('bank/')) {
       decision = { kind: 'bank', transactionId: target.slice(5) };
     } else return;
+
     busy = true;
     try {
       await client.mutation(api.receipts.review, { id, decision });
-      cacao.showToast(dismiss ? 'Receipt dismissed' : 'Receipt linked');
+      cacao.showToast(
+        dismiss
+          ? 'Receipt dismissed'
+          : decision.kind === 'document'
+            ? 'Receipt attached to order'
+            : 'Receipt linked'
+      );
+      if (decision.kind === 'document') onattached?.(r);
       onclose();
     } catch (e) {
       error =
@@ -238,6 +448,9 @@
       <StatusPill tone={isUpload ? 'teal' : 'neutral'} size="sm">
         {isUpload ? 'Uploaded file' : 'Gmail import'}
       </StatusPill>
+      {#if r.shipping}
+        <StatusPill tone="warning" size="sm">Shipping notice</StatusPill>
+      {/if}
       <p class="type-body type-num">
         {r.date} · {r.total === undefined ? 'Total needs review' : formatUSD(r.total)}
         {r.orderNumber ? ' · Order ' + r.orderNumber : ''}
@@ -296,7 +509,57 @@
       </div>
     {/if}
 
-    {#if r.status === 'pending'}
+    {#if r.status === 'pending' && targetOrder}
+      {#if targetOrder.payment === 'void'}
+        <Banner tone="warning" title="This order is voided">
+          Receipts cannot be attached to a voided order.
+        </Banner>
+        <div class="flex justify-end">
+          <button class="btn btn-text" type="button" onclick={onclose}>Close</button>
+        </div>
+      {:else if r.shipping}
+        <Banner tone="warning" title="Shipping notices cannot be attached as order proof">
+          Choose a receipt or order confirmation instead.
+        </Banner>
+        <div class="flex justify-end">
+          <button class="btn btn-text" type="button" onclick={onclose}>Close</button>
+        </div>
+      {:else}
+        <Card variant="recessed" class="space-y-1">
+          <p class="type-label" style="color: var(--color-on-surface-variant)">Target order</p>
+          <p class="type-title type-num">
+            {[targetOrder.vendor, targetOrder.reference, formatUSD(targetOrder.totalCents / 100)]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+            {ACCOUNT_META[targetOrder.account].label} · Attaches as order documentation only without
+            recording payment or creating an expense.
+          </p>
+        </Card>
+
+        {#if targetOrderMatch?.conflictingReference}
+          <Banner tone="warning" title="Order number does not match">
+            This receipt lists order {r.orderNumber}, while the selected order reference is
+            {targetOrder.reference}. Confirm it belongs to this checkout before attaching.
+          </Banner>
+        {/if}
+
+        <div class="flex flex-wrap justify-end gap-2">
+          <button class="btn btn-text" type="button" disabled={busy} onclick={onclose}>
+            Cancel
+          </button>
+          <button
+            class="btn btn-filled"
+            type="button"
+            disabled={busy || !detail}
+            onclick={() => void attachToTargetOrder()}
+          >
+            {busy ? 'Attaching…' : 'Attach to order'}
+          </button>
+        </div>
+      {/if}
+    {:else if r.status === 'pending'}
       <form
         class="space-y-4"
         onsubmit={(e) => {
@@ -305,7 +568,7 @@
         }}
       >
         <M3Select
-          label="Expense or bank charge"
+          label="Order, expense or bank charge"
           bind:value={target}
           {options}
           required
@@ -315,7 +578,31 @@
             account = '';
           }}
         />
-        {#if canPurchase}
+        {#if canSettleOrder}
+          <M3Select
+            label="Review action"
+            bind:value={mode}
+            onchange={() => {
+              if (mode === 'order' && !amount && selectedOrder) {
+                amount = (selectedOrder.totalCents / 100).toFixed(2);
+              }
+            }}
+            options={[
+              { value: 'attach', label: 'Attach receipt only' },
+              { value: 'order', label: 'Record payment and attach receipt' }
+            ]}
+          />
+          {#if mode === 'attach'}
+            <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+              Attaches this receipt as order documentation without recording a payment or creating an
+              expense.
+            </p>
+          {/if}
+        {:else if selectedOrder?.payment === 'personal'}
+          <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+            Attaches this receipt to the order and its reimbursement without recording repayment.
+          </p>
+        {:else if canPurchase}
           <M3Select
             label="Review action"
             bind:value={mode}
@@ -328,6 +615,59 @@
             ]}
           />
         {/if}
+
+        {#if duplicateCheckoutOrder}
+          {@const switchTarget = targetValueForOrder(duplicateCheckoutOrder)}
+          <Banner tone="warning" title="This checkout is already in Purchasing">
+            <p class="type-body-sm type-num">
+              Matches {orderLabel(duplicateCheckoutOrder)}. Attach this receipt to that order instead
+              of creating a duplicate expense.
+            </p>
+            {#if switchTarget}
+              <div class="mt-2">
+                <button
+                  type="button"
+                  class="btn btn-tonal btn-sm"
+                  onclick={() => selectExistingOrder(duplicateCheckoutOrder)}
+                >
+                  Select existing order
+                </button>
+              </div>
+            {/if}
+          </Banner>
+        {:else if suggestedCheckoutOrder}
+          {@const switchTarget = targetValueForOrder(suggestedCheckoutOrder.order)}
+          <Banner tone="warning" title="Possible matching order in Purchasing">
+            <p class="type-body-sm type-num">
+              {orderLabel(suggestedCheckoutOrder.order)}{suggestedCheckoutOrder.match.label
+                ? ` (${suggestedCheckoutOrder.match.label})`
+                : ''}. Check whether this receipt belongs to that checkout before creating a new
+              expense.
+            </p>
+            {#if switchTarget}
+              <div class="mt-2">
+                <button
+                  type="button"
+                  class="btn btn-tonal btn-sm"
+                  onclick={() => selectExistingOrder(suggestedCheckoutOrder.order)}
+                >
+                  Select matching order
+                </button>
+              </div>
+            {/if}
+          </Banner>
+        {/if}
+
+        {#if existingPaidExpenseForOrder}
+          <Banner tone="warning" title="This order already has a paid expense">
+            <p class="type-body-sm type-num">
+              {existingPaidExpenseForOrder.vendor} · {existingPaidExpenseForOrder.title} already
+              records this order number. Attach the receipt only, or link the existing expense in
+              Purchasing instead of posting a duplicate payment.
+            </p>
+          </Banner>
+        {/if}
+
         {#if target === 'create'}
           <M3Input label="Public expense title" bind:value={title} required />
           <M3Input label="Public vendor name" bind:value={vendor} required />
@@ -369,26 +709,34 @@
               required
               inputClass="type-num"
             />
-            <M3Select
-              label="Paying account"
-              bind:value={account}
-              required
-              options={[
-                { value: '', label: 'Choose account' },
-                ...cacao.accountConfigs.map((a) => ({
-                  value: a.account,
-                  label: ACCOUNT_META[a.account].label
-                })),
-                { value: 'none', label: 'No team account' }
-              ]}
-            />
-            <M3Input label="Public order number" bind:value={order} inputClass="type-num" />
-            <M3Input
-              label="Expected delivery date (optional)"
-              type="date"
-              bind:value={expectedDeliveryDate}
-              inputClass="type-num"
-            />
+            {#if isSettlingOrder && selectedOrder}
+              <p class="type-body type-num sm:col-span-2">
+                Pay from {ACCOUNT_META[selectedOrder.account].label} ·
+                {formatUSD((selectedOrder.estimateCents - selectedOrder.cancelledCents) / 100)}
+                reserved
+              </p>
+            {:else}
+              <M3Select
+                label="Paying account"
+                bind:value={account}
+                required
+                options={[
+                  { value: '', label: 'Choose account' },
+                  ...cacao.accountConfigs.map((a) => ({
+                    value: a.account,
+                    label: ACCOUNT_META[a.account].label
+                  })),
+                  { value: 'none', label: 'No team account' }
+                ]}
+              />
+              <M3Input label="Public order number" bind:value={order} inputClass="type-num" />
+              <M3Input
+                label="Expected delivery date (optional)"
+                type="date"
+                bind:value={expectedDeliveryDate}
+                inputClass="type-num"
+              />
+            {/if}
           </div>
         {/if}
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -410,21 +758,62 @@
             <button class="btn btn-text" type="button" disabled={busy} onclick={() => void submit(true)}>
               Dismiss
             </button>
-            <button class="btn btn-filled" type="submit" disabled={busy || !target || !detail}>
-              {target === 'create' ? 'Create expense' : purchase ? 'Record purchase' : 'Attach receipt'}
+            <button
+              class="btn btn-filled"
+              type="submit"
+              disabled={busy ||
+                !target ||
+                !detail ||
+                Boolean(duplicateCheckoutOrder) ||
+                Boolean(existingPaidExpenseForOrder)}
+            >
+              {target === 'create'
+                ? 'Create expense'
+                : isSettlingOrder
+                  ? 'Record payment'
+                  : purchase
+                    ? 'Record purchase'
+                    : 'Attach receipt'}
             </button>
           </div>
         </div>
       </form>
     {:else if r.status === 'linked'}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="type-body type-num">
-          Linked to {r.depositId
-            ? (cacao.incomeDeposits.find((d) => d._id === r.depositId)?.title ?? 'a deposit')
-            : (cacao.expenses.find((e) => e._id === r.expenseId)?.title ??
-              cacao.hcbTransactions.find((t) => t.id === r.hcbTransactionId)?.memo ??
-              (r.expenseId ? 'an expense' : 'a bank charge'))}.
-        </p>
+        <div class="min-w-0 space-y-1">
+          <p class="type-body type-num">
+            {#if r.purchaseOrderId}
+              Linked to order
+              {linkedOrder
+                ? [linkedOrder.vendor, linkedOrder.reference].filter(Boolean).join(' · ')
+                : 'in Purchasing'}{#if linkedExpense}
+                · {linkedExpense.title}{/if}.
+            {:else if r.depositId}
+              Linked to {linkedDeposit?.title ?? 'a deposit'}.
+            {:else if r.expenseId}
+              Linked to {linkedExpense?.title ?? 'an expense'}.
+            {:else if r.hcbTransactionId}
+              Linked to {linkedBank?.memo ?? 'a bank charge'}.
+            {:else}
+              Linked.
+            {/if}
+          </p>
+          {#if r.purchaseOrderId}
+            <a
+              class="btn btn-text btn-sm"
+              href={`/money?view=purchasing&order=${encodeURIComponent(r.purchaseOrderId)}`}
+            >
+              View order
+            </a>
+          {:else if linkedExpense?.purchaseOrderId}
+            <a
+              class="btn btn-text btn-sm"
+              href={`/money?view=purchasing&order=${encodeURIComponent(linkedExpense.purchaseOrderId)}`}
+            >
+              View order
+            </a>
+          {/if}
+        </div>
         {#if isUpload}
           <button
             type="button"

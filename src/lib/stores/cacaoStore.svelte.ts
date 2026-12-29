@@ -1,3 +1,5 @@
+import { reservations } from '$lib/finance/purchasing';
+import type { Purchasing } from '$lib/types';
 import { browser } from '$app/environment';
 import { toasts } from '@frc2064/ui';
 import type {
@@ -253,6 +255,7 @@ class CacaoStore {
    */
   editRequests = $state<User[]>([]);
   auditLogs = $state<AuditLog[]>([]);
+  purchasing = $state<Purchasing>({ requests: [], orders: [] });
   expenses = $state<Expense[]>([]);
   incomeDeposits = $state<IncomeDeposit[]>([]);
   teamInfo = $state<TeamInfoField[]>([]);
@@ -374,6 +377,7 @@ class CacaoStore {
       'me',
       'users',
       'auditLogs',
+      'purchasing',
       'expenses',
       'incomeDeposits',
       'teamInfo',
@@ -502,6 +506,17 @@ class CacaoStore {
           settle('auditLogs');
         },
         onGatedError
+      )
+    );
+    track(
+      client.onUpdate(
+        api.purchasing.list,
+        {},
+        (data) => {
+          this.purchasing = data;
+          settle('purchasing');
+        },
+        onError
       )
     );
     track(
@@ -1521,21 +1536,35 @@ class CacaoStore {
    * is joined on by the query from the `sponsorOutreach` table and is written
    * through `logOutreach`, not here.
    *
-   * `primaryContactId` is three-state like `donorName`, and for the same
-   * reason: `Sponsor.primaryContactId` is `?: string`, so only the key's
-   * presence separates "this caller has no contact picker" from "the picker
-   * was cleared". Absent leaves the attachment alone, `null` detaches (which
-   * is what `sponsors.update` accepts -- an id or an explicit null), an id
-   * attaches. `SponsorModal` always sets the key, so its picker can now both
-   * attach and detach.
+   * `primaryContactId`, `followUpAssigneeId`, and `nextFollowUpDate` are
+   * three-state like `donorName`, and for the same reason: each is `?: string`
+   * on `Sponsor`, so only the key's presence separates "this caller has no
+   * picker for that field" from "the field was cleared". Absent leaves the
+   * stored value alone, `null` clears it (which `sponsors.update` accepts),
+   * and a value sets it. `SponsorModal` always sets all three keys, so its
+   * controls can attach, reschedule, and clear each one independently.
    */
   private sponsorMutationFields(s: Omit<Sponsor, '_id' | 'updatedAt'>) {
     const contact =
       'primaryContactId' in s
         ? { primaryContactId: s.primaryContactId ? asId<'contacts'>(s.primaryContactId) : null }
         : {};
+    const followUpAssignee =
+      'followUpAssigneeId' in s
+        ? {
+            followUpAssigneeId: s.followUpAssigneeId
+              ? asId<'users'>(s.followUpAssigneeId)
+              : null
+          }
+        : {};
+    const nextFollowUp =
+      'nextFollowUpDate' in s
+        ? { nextFollowUpDate: s.nextFollowUpDate?.trim() ? s.nextFollowUpDate.trim() : null }
+        : {};
     return {
       ...contact,
+      ...followUpAssignee,
+      ...nextFollowUp,
       name: s.name,
       category: s.category,
       tier: s.tier,
@@ -1543,7 +1572,6 @@ class CacaoStore {
       totalDonated: s.totalDonated,
       currentYearPledge: s.currentYearPledge,
       lastContactDate: s.lastContactDate,
-      nextFollowUpDate: s.nextFollowUpDate,
       website: s.website,
       logoUrl: s.logoUrl,
       address: s.address,
@@ -2289,6 +2317,7 @@ class CacaoStore {
 
     return computeBalances({
       configs: this.accountConfigs,
+      reservedCents: reservations(this.purchasing),
       deposits: this.incomeDeposits,
       expenses: this.expenses,
       transfers: this.accountTransfers,
