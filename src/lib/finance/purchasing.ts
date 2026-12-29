@@ -204,6 +204,19 @@ export function buildQuickBuyExport(
     };
   }
 
+  if (format === 'wcp_csv') {
+    const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+    return {
+      format,
+      mode: 'csv',
+      filename: `${slug}-quick-buy.csv`,
+      content: ['"SKU","QTY"', ...entries.map((e) => `${q(e.sku)},${q(e.qty)}`)].join('\n'),
+      rowCount: entries.length,
+      totalUnits,
+      missingPartItems
+    };
+  }
+
   return {
     format,
     mode: 'csv',
@@ -271,10 +284,31 @@ function parseQtyCell(cell: string): number {
   return Number.isInteger(n) && n > 0 ? n : 1;
 }
 
+export function inferVendorFromSkuOrUrl(sku?: string, url?: string): string {
+  const s = (sku ?? '').trim().toUpperCase();
+  if (/^(WCP|BND)-\d{3,6}$/.test(s)) return 'West Coast Products';
+  if (/^REV-\d{2}-\d{4}/.test(s)) return 'REV Robotics';
+  if (/^AM-\d{3,5}/.test(s)) return 'AndyMark';
+  if (/^TTB-\d{3,5}/.test(s)) return 'The Thrifty Bot';
+  if (/^SDS-[A-Z0-9-]+/.test(s)) return 'Swerve Drive Specialties';
+  if (url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host.endsWith('wcproducts.com')) return 'West Coast Products';
+      if (host.endsWith('revrobotics.com')) return 'REV Robotics';
+      if (host.endsWith('andymark.com')) return 'AndyMark';
+      if (host.endsWith('thethriftybot.com')) return 'The Thrifty Bot';
+      if (host.endsWith('swervedrivespecialties.com')) return 'Swerve Drive Specialties';
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return '';
+}
+
 /**
  * Parse a pasted markdown table, tab-separated spreadsheet rows, or CSV lines
- * into multi-item request rows. Supports header detection for common columns:
- * Item/Title, Vendor, Part #/SKU, Qty, Price/Unit Est., Link/URL.
+ * (including 2-column WCP Quick Buy `"SKU","QTY"` CSVs) into multi-item request rows.
  */
 export function parseBatchItems(input: string): ParsedBatchRow[] {
   const rawLines = input
@@ -307,12 +341,19 @@ export function parseBatchItems(input: string): ParsedBatchRow[] {
     )
   );
 
-  let idxTitle = 0;
-  let idxVendor = 1;
-  let idxPart = 2;
-  let idxQty = 3;
-  let idxPrice = 4;
-  let idxLink = 5;
+  // Detect headerless 1- or 2-column SKU + QTY lists (e.g. `WCP-0914,4` or `WCP-0914\t4`).
+  const firstSku = rows[0][0]?.replace(/^`|`$/g, '').trim() ?? '';
+  const looksLikeBareSkuList =
+    !looksLikeHeader &&
+    rows[0].length <= 2 &&
+    Boolean(inferVendorFromSkuOrUrl(firstSku));
+
+  let idxTitle = looksLikeBareSkuList ? -1 : 0;
+  let idxVendor = looksLikeBareSkuList ? -1 : 1;
+  let idxPart = looksLikeBareSkuList ? 0 : 2;
+  let idxQty = looksLikeBareSkuList ? 1 : 3;
+  let idxPrice = looksLikeBareSkuList ? -1 : 4;
+  let idxLink = looksLikeBareSkuList ? -1 : 5;
 
   const dataRows = looksLikeHeader ? rows.slice(1) : rows;
   if (looksLikeHeader) {
@@ -327,10 +368,10 @@ export function parseBatchItems(input: string): ParsedBatchRow[] {
   const parsed: ParsedBatchRow[] = [];
   for (const cells of dataRows) {
     if (!cells.some(Boolean)) continue;
-    const rawTitleCell = idxTitle >= 0 ? (cells[idxTitle] ?? '') : (cells[0] ?? '');
+    const rawTitleCell = idxTitle >= 0 ? (cells[idxTitle] ?? '') : '';
     const titleLink = extractMarkdownLink(rawTitleCell);
     const title = titleLink.text.replace(/^\*\*|\*\*$/g, '').replace(/^__|__$/g, '').trim();
-    if (!title || /^(subtotal|total)\b/i.test(title)) continue;
+    if (title && /^(subtotal|total)\b/i.test(title)) continue;
 
     const rawVendorCell = idxVendor >= 0 ? (cells[idxVendor] ?? '') : '';
     const vendorLink = extractMarkdownLink(rawVendorCell);
@@ -340,14 +381,22 @@ export function parseBatchItems(input: string): ParsedBatchRow[] {
     const price = idxPrice >= 0 && cells[idxPrice] ? parsePriceCell(cells[idxPrice]) : '';
     const rawLinkCell = idxLink >= 0 ? (cells[idxLink] ?? '') : '';
     const explicitLink = extractMarkdownLink(rawLinkCell);
+    const itemLink = explicitLink.url || titleLink.url || vendorLink.url;
+
+    if (!title && !partNumber && !itemLink) continue;
+
+    const vendor =
+      vendorLink.text ||
+      (explicitLink.url ? explicitLink.text : '') ||
+      inferVendorFromSkuOrUrl(partNumber, itemLink);
 
     parsed.push({
       title,
-      vendor: vendorLink.text || (explicitLink.url ? explicitLink.text : ''),
+      vendor,
       partNumber,
       quantity: qty,
       unitPrice: price,
-      itemLink: explicitLink.url || titleLink.url || vendorLink.url
+      itemLink
     });
   }
 

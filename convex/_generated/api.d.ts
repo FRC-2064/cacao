@@ -23,6 +23,7 @@ import type * as http from "../http.js";
 import type * as income from "../income.js";
 import type * as lib from "../lib.js";
 import type * as notifications from "../notifications.js";
+import type * as partLookup from "../partLookup.js";
 import type * as personNames from "../personNames.js";
 import type * as purchasing from "../purchasing.js";
 import type * as receiptParsing from "../receiptParsing.js";
@@ -60,6 +61,7 @@ declare const fullApi: ApiFromModules<{
   income: typeof income;
   lib: typeof lib;
   notifications: typeof notifications;
+  partLookup: typeof partLookup;
   personNames: typeof personNames;
   purchasing: typeof purchasing;
   receiptParsing: typeof receiptParsing;
