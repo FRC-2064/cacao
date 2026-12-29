@@ -63,6 +63,7 @@
   let entryToCategorize = $state<LedgerEntry | null>(null);
 
   let statusFilter = $state<string>('all');
+  let searchQuery = $state('');
   let categoryFilter = $state<string>('all');
   let sourceFilter = $state<'all' | 'logged' | 'hcb'>('all');
   let showHcbFees = $state(false);
@@ -159,6 +160,17 @@
     }
     if (categoryFilter !== 'all') list = list.filter((e) => e.category === categoryFilter);
     if (dateRange) list = list.filter((e) => withinDateRange(e.date, dateRange));
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter((e) => {
+        const exp = findExpense(e);
+        return [e.title, exp?.vendor, exp?.orderNumber, exp?.requesterName, exp?.purchaserName]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      });
+    }
     return list;
   });
 
@@ -209,34 +221,36 @@
     label: EXPENSE_CATEGORY_META[id].label
   }));
 
-  const statusFilterOptions: FilterOption[] = $derived([
-    { value: 'all', label: 'All', count: cacao.expenses.length },
-    {
-      value: 'pending_approval',
-      label: 'Pending review',
-      count: cacao.expenses.filter((e) => e.status === 'pending_approval').length
-    },
-    {
-      value: 'approved',
-      label: 'Approved',
-      count: cacao.expenses.filter((e) => e.status === 'approved').length
-    },
-    {
-      value: 'purchased',
-      label: 'Purchased',
-      count: cacao.expenses.filter((e) => e.status === 'purchased').length
-    },
-    {
-      value: 'reimbursed',
-      label: 'Reimbursed',
-      count: cacao.expenses.filter((e) => e.status === 'reimbursed').length
-    },
-    {
-      value: 'donated',
-      label: 'Donated',
-      count: cacao.expenses.filter((e) => e.status === 'donated').length
-    }
-  ]);
+  const statusFilterOptions: FilterOption[] = $derived(
+    [
+      { value: 'all', label: 'All', count: visibleBaseEntries.length },
+      {
+        value: 'pending_approval',
+        label: 'Pending',
+        count: cacao.expenses.filter((e) => e.status === 'pending_approval').length
+      },
+      {
+        value: 'approved',
+        label: 'Approved',
+        count: cacao.expenses.filter((e) => e.status === 'approved').length
+      },
+      {
+        value: 'purchased',
+        label: 'Purchased',
+        count: cacao.expenses.filter((e) => e.status === 'purchased').length
+      },
+      {
+        value: 'reimbursed',
+        label: 'Reimbursed',
+        count: cacao.expenses.filter((e) => e.status === 'reimbursed').length
+      },
+      {
+        value: 'donated',
+        label: 'Donated',
+        count: cacao.expenses.filter((e) => e.status === 'donated').length
+      }
+    ].filter((opt) => opt.value === 'all' || opt.value === statusFilter || (opt.count ?? 0) > 0)
+  );
 
   const columns: DataGridColumn[] = [
     { key: 'date', label: 'Date', sortable: true },
@@ -369,33 +383,32 @@
   }
 </script>
 
-<PageHeader title="Expenses">
+<PageHeader
+  title="Expenses"
+  stat={`${sortedRows.length} ${sortedRows.length === 1 ? 'entry' : 'entries'}`}
+>
   {#snippet actions()}
     {#if cacao.currentUser.role === 'admin'}
-      <a href="/money/receipts" class="btn btn-tonal"><Receipt size={18} />Receipt inbox</a>
+      <a href="/money/receipts" class="btn btn-secondary">
+        <Receipt size={17} />
+        <span>Receipts</span>
+      </a>
     {/if}
     <button
       type="button"
       class="btn btn-tonal"
-      disabled={cacao.isHcbSyncing}
-      onclick={() => cacao.syncHackClubBank(true)}
+      disabled={isViewer}
+      onclick={() => (isAddExpenseModalOpen = true)}
     >
-      <RefreshCw size={18} class={cacao.isHcbSyncing ? 'animate-spin' : ''} />
-      <span>Sync bank</span>
-    </button>
-    <button type="button" class="btn btn-tonal" onclick={exportExpensesCSV}>
-      <Download size={18} />
-      <span>Export CSV</span>
-    </button>
-    <button type="button" class="btn btn-tonal" disabled={isViewer} onclick={() => isAddExpenseModalOpen = true}>
-      <HandCoins size={18} /> Reimbursement
+      <HandCoins size={17} />
+      <span>Reimbursement</span>
     </button>
     <button
       type="button"
       class="btn btn-filled"
       disabled={isViewer}
       title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
-      onclick={() => requesting = true}
+      onclick={() => (requesting = true)}
     >
       <Plus size={18} />
       <span>New request</span>
@@ -408,9 +421,15 @@
 {/if}
 
 <div class="space-y-5">
-  <!-- Status is the filter people actually reach for, so it stays a visible
-       row. Category, source and date live inside FilterPopover. -->
-  <FilterBar options={statusFilterOptions} bind:value={statusFilter}>
+  <!-- Status and search stay directly accessible; secondary filters and bank/CSV
+       utilities live neatly inside FilterPopover to keep the top bar calm. -->
+  <FilterBar
+    options={statusFilterOptions}
+    bind:value={statusFilter}
+    showSearch
+    bind:search={searchQuery}
+    searchPlaceholder="Find expense or vendor"
+  >
     {#snippet trailing()}
       {#if uncategorizedCount > 0}
         {@const activeUncat = categoryFilter === 'uncategorized'}
@@ -525,6 +544,25 @@
             ariaLabel="Filter expenses by date"
           />
         </div>
+
+        <div>
+          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Tools</p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              disabled={cacao.isHcbSyncing}
+              onclick={() => cacao.syncHackClubBank(true)}
+            >
+              <RefreshCw size={14} class={cacao.isHcbSyncing ? 'animate-spin' : ''} />
+              <span>Sync bank</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick={exportExpensesCSV}>
+              <Download size={14} />
+              <span>Export CSV</span>
+            </button>
+          </div>
+        </div>
       </FilterPopover>
     {/snippet}
   </FilterBar>
@@ -619,28 +657,22 @@
             <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
               {meta.label}
             </StatusPill>
-            {#if entry.hcbTransactionId}
-              <StatusPill
-                tone="success"
-                size="sm"
-                title="Logged here and confirmed against the bank"
-              >
-                Cleared
-              </StatusPill>
-            {/if}
           {/if}
         </div>
 
-        {#if exp?.status === 'purchased' && (tracksDelivery || trackingUrl)}
-          <div class="type-label-sm flex flex-wrap items-center gap-1.5">
-            {#if tracksDelivery}
+        {#if entry.hcbTransactionId || (exp?.status === 'purchased' && (tracksDelivery || trackingUrl))}
+          <div class="type-label-sm flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {#if entry.source === 'logged' && entry.hcbTransactionId}
+              <span style="color: var(--color-success)" title="Confirmed against the bank">Cleared</span>
+            {/if}
+            {#if exp?.status === 'purchased' && tracksDelivery}
               {#if exp.deliveryStatus === 'delivered'}
                 <span class="inline-flex items-center gap-1" style="color: var(--color-success)">
-                  <PackageCheck size={13} aria-hidden="true" /> In shop
+                  <PackageCheck size={12} aria-hidden="true" /> In shop
                 </span>
               {:else if exp.deliveryStatus === 'shipped'}
                 <span class="inline-flex items-center gap-1" style="color: var(--color-on-surface-variant)">
-                  <Truck size={13} aria-hidden="true" /> In transit
+                  <Truck size={12} aria-hidden="true" /> In transit
                 </span>
               {:else}
                 <span style="color: var(--color-on-surface-subtle)">Processing</span>
@@ -654,7 +686,7 @@
                 rel="noopener noreferrer"
                 class="underline"
                 style="color: var(--color-primary)"
-                title={`Track via ${exp.carrier || 'carrier'}`}
+                title={`Track via ${exp?.carrier || 'carrier'}`}
               >
                 Track
               </a>
@@ -663,13 +695,12 @@
         {/if}
       </div>
 
-      <div class="flex flex-wrap items-center justify-end gap-1">
-        {#if cacao.currentUser.role === 'admin' && (entry.hcbTransaction || entry.hcbTransactionId)}
-          <a href={`/money/receipts?bank=${encodeURIComponent(entry.hcbTransaction?.id ?? entry.hcbTransactionId ?? '')}`} class="btn btn-text btn-sm">Bank receipts</a>
-        {/if}
+      <div class="flex flex-wrap items-center justify-end gap-1.5">
         {#if exp}
           {#if exp.purchaseOrderId}
-            <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&order=' + exp.purchaseOrderId}>View order</a>
+            <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&order=' + exp.purchaseOrderId}>
+              View order
+            </a>
           {:else if exp.status === 'pending_approval' && cacao.currentUser.role === 'admin'}
             <button
               type="button"
@@ -678,9 +709,7 @@
             >
               Approve
             </button>
-          {/if}
-
-          {#if exp.status === 'approved'}
+          {:else if exp.status === 'approved'}
             {#if exp.paymentMethod === 'personal_reimbursement' && cacao.currentUser.role === 'admin'}
               <button
                 type="button"
@@ -701,9 +730,7 @@
                 <span>Mark bought</span>
               </button>
             {/if}
-          {/if}
-
-          {#if !exp.purchaseOrderId && exp.status === 'purchased' && exp.deliveryStatus !== 'delivered' && tracksDelivery}
+          {:else if exp.status === 'purchased' && exp.deliveryStatus !== 'delivered' && tracksDelivery}
             <button
               type="button"
               class="btn btn-secondary btn-sm"
@@ -718,15 +745,14 @@
           {#if cacao.currentUser.role === 'admin' && exp.receiptCount && exp.receiptCount > 0}
             <a
               href={`/money/receipts?expense=${encodeURIComponent(exp._id)}`}
-              class="btn btn-tonal btn-sm type-num"
+              class="btn btn-text btn-sm type-num"
               onclick={(e) => e.stopPropagation()}
               title={`View ${exp.receiptCount} attached ${exp.receiptCount === 1 ? 'receipt' : 'receipts'}`}
             >
-              <Receipt size={15} />
+              <Receipt size={14} />
               <span>{exp.receiptCount}</span>
             </a>
-          {/if}
-          {#if exp.receiptUrl}
+          {:else if exp.receiptUrl}
             <a
               href={exp.receiptUrl}
               target="_blank"
@@ -736,34 +762,45 @@
               aria-label={`View external receipt link for ${exp.title}`}
               title="External receipt link"
             >
-              <Receipt size={16} />
+              <Receipt size={15} />
             </a>
           {/if}
 
-          {#if exp.itemLink}
+          {#if exp.itemLink && !exp.purchaseOrderId}
             <a
               href={exp.itemLink}
               target="_blank"
               rel="noopener noreferrer"
               class="icon-btn icon-btn-sm"
+              onclick={(e) => e.stopPropagation()}
               aria-label={`Open product page for ${exp.title}`}
               title="Product page"
             >
-              <ExternalLink size={16} />
+              <ExternalLink size={15} />
             </a>
           {/if}
-        {:else if !isViewer}
-          <button
-            type="button"
-            class={`btn btn-sm ${entry.category === 'uncategorized' ? 'btn-filled' : 'btn-tonal'}`}
-            onclick={() => (entryToCategorize = entry)}
-            title="File this bank charge under a category"
-          >
-            <Tag size={14} />
-            <span>{entry.category === 'uncategorized' ? 'Categorize' : 'Change'}</span>
-          </button>
         {:else}
-          <span class="type-body-sm" style="color: var(--color-on-surface-subtle)">—</span>
+          {#if cacao.currentUser.role === 'admin' && entry.hcbTransaction}
+            <a
+              href={`/money/receipts?bank=${encodeURIComponent(entry.hcbTransaction.id)}`}
+              class="btn btn-text btn-sm"
+            >
+              Receipts
+            </a>
+          {/if}
+          {#if !isViewer}
+            <button
+              type="button"
+              class={`btn btn-sm ${entry.category === 'uncategorized' ? 'btn-filled' : 'btn-text'}`}
+              onclick={() => (entryToCategorize = entry)}
+              title="File this bank charge under a category"
+            >
+              <Tag size={14} />
+              <span>{entry.category === 'uncategorized' ? 'Categorize' : 'Category'}</span>
+            </button>
+          {:else}
+            <span class="type-body-sm" style="color: var(--color-on-surface-subtle)">—</span>
+          {/if}
         {/if}
       </div>
     {/snippet}

@@ -97,6 +97,7 @@ let expenseId: Id<'expenses'>;
 let requestId: Id<'purchaseRequests'>;
 let orderId: Id<'purchaseOrders'>;
 let lineId: Id<'purchaseLines'>;
+let vendorId: Id<'purchaseVendors'>;
 let receiptId: Id<'receipts'>;
 let uploadedReceiptId: Id<'receipts'>;
 let storageId: Id<'_storage'>;
@@ -162,6 +163,16 @@ beforeEach(async () => {
       reference: '123', referenceKey: 'wcp123', estimateCents: 500, totalCents: 500, payment: 'unpaid'
     });
     lineId = await ctx.db.insert('purchaseLines', { requestId, orderId, quantity: 1, received: 0 });
+    vendorId = await ctx.db.insert('purchaseVendors', {
+      name: 'West Coast Products',
+      normalizedKey: 'west coast products',
+      aliases: ['WCP'],
+      quickOrderFormat: 'wcp_csv',
+      accountStatus: 'none',
+      taxExemptStatus: 'not_started',
+      updatedAt: Date.now(),
+      updatedById: adminId,
+    });
     const firstAccountId = await ctx.db.insert('accounts', {
       key: 'first_dashboard',
       openingBalance: 850,
@@ -388,6 +399,24 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
       title: 'Bearing', vendor: 'WCP', quantity: 1, unitCents: 500, category: 'robot_parts',
       seasonId, purpose: 'Intake', neededBy: '2026-12-24'
     } },
+    { name: 'purchasing.saveProject', gate: 'writer', fn: api.purchasing.saveProject, args: {
+      name: 'Pit Cart', seasonId, category: 'tools_shop'
+    } },
+    { name: 'purchasing.submitBatch', gate: 'writer', fn: api.purchasing.submitBatch, args: {
+      seasonId, category: 'robot_parts', purpose: 'Intake prototype', neededBy: '2026-12-24',
+      items: [{ title: 'Bearing', vendor: 'WCP', quantity: 2, unitCents: 500 }]
+    } },
+    { name: 'purchasing.approveBatch', gate: 'admin', fn: api.purchasing.approveBatch, args: {
+      items: [{ id: requestId, version: 1 }], account: 'hcb_bank'
+    } },
+    { name: 'purchasing.claimBatch', gate: 'admin', fn: api.purchasing.claimBatch, args: {
+      items: [{ id: requestId, version: 1 }], release: false
+    } },
+    { name: 'purchasing.saveVendor', gate: 'admin', fn: api.purchasing.saveVendor, args: {
+      name: 'REV Robotics', aliases: ['REV'], quickOrderFormat: 'sku_qty_csv',
+      accountStatus: 'none', taxExemptStatus: 'not_started'
+    } },
+    { name: 'purchasing.removeVendor', gate: 'admin', fn: api.purchasing.removeVendor, args: { id: vendorId } },
     { name: 'purchasing.review', gate: 'writer', fn: api.purchasing.review,
       args: { id: requestId, version: 1, decision: { kind: 'cancel', reason: 'Withdrawn' } } },
     { name: 'purchasing.claim', gate: 'admin', fn: api.purchasing.claim, args: { id: requestId, version: 1, release: false } },

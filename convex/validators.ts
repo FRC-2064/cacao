@@ -299,8 +299,29 @@ export const purchaseFields = {
   partNumber: v.optional(v.string()),
   itemLink: v.optional(v.string()),
   subsystem: v.optional(v.string()),
+  projectId: v.optional(v.id("purchaseProjects")),
 };
 
 export const purchaseStatus = v.union(
   v.literal("pending"), v.literal("approved"), v.literal("declined"), v.literal("cancelled")
+);
+
+export const vendorQuickOrderFormatValidator = v.union(
+  v.literal("wcp_csv"),
+  v.literal("mcmaster_paste"),
+  v.literal("sku_qty_csv"),
+  v.literal("generic_csv")
+);
+
+export const vendorAccountStatusValidator = v.union(
+  v.literal("none"),
+  v.literal("pending"),
+  v.literal("active")
+);
+
+export const vendorTaxExemptStatusValidator = v.union(
+  v.literal("not_started"),
+  v.literal("pending"),
+  v.literal("approved"),
+  v.literal("not_applicable")
 );

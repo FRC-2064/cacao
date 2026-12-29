@@ -1,0 +1,155 @@
+import { describe, expect, test } from 'vitest';
+import {
+  buildQuickBuyExport,
+  buyingGroups,
+  canonicalVendorName,
+  findVendorProfile,
+  parseBatchItems
+} from './purchasing';
+import type { PurchaseProject, PurchaseRequest, PurchaseVendor } from '../types';
+
+const baseVendor: PurchaseVendor = {
+  _id: 'v1',
+  name: 'West Coast Products',
+  aliases: ['WCP', 'WCProducts'],
+  quickOrderFormat: 'wcp_csv',
+  accountStatus: 'active',
+  taxExemptStatus: 'approved',
+  updatedAt: 1
+};
+
+const makeReq = (overrides: Partial<PurchaseRequest>): PurchaseRequest => ({
+  _id: 'r1',
+  version: 1,
+  title: 'Hex bearings',
+  vendor: 'WCP',
+  quantity: 4,
+  unitCents: 399,
+  category: 'robot_parts',
+  seasonId: 's1',
+  status: 'approved',
+  neededBy: '2027-01-20',
+  mine: true,
+  claimed: false,
+  claimedByMe: false,
+  account: 'hcb_bank',
+  ordered: 0,
+  received: 0,
+  ...overrides
+});
+
+describe('vendor canonicalization and grouping', () => {
+  test('matches vendor profile by alias and groups aliases together', () => {
+    expect(findVendorProfile('wcp', [baseVendor])?._id).toBe('v1');
+    expect(canonicalVendorName('WCProducts', [baseVendor])).toBe('West Coast Products');
+    const groups = buyingGroups(
+      [
+        makeReq({ _id: 'r1', vendor: 'WCP' }),
+        makeReq({ _id: 'r2', vendor: 'West Coast Products' })
+      ],
+      [baseVendor]
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0].map((r) => r._id)).toEqual(['r1', 'r2']);
+  });
+});
+
+describe('buildQuickBuyExport', () => {
+  test('combines duplicate SKUs across projects for WCP CSV and reports missing part numbers', () => {
+    const out = buildQuickBuyExport(
+      [
+        makeReq({ _id: 'r1', partNumber: 'WCP-0940', quantity: 4, projectId: 'p1' }),
+        makeReq({ _id: 'r2', partNumber: 'wcp-0940', quantity: 6, ordered: 2, projectId: 'p2' }),
+        makeReq({ _id: 'r3', partNumber: 'WCP-0252', quantity: 2, projectId: 'p1' }),
+        makeReq({ _id: 'r4', title: 'Custom gusset', partNumber: undefined, quantity: 3, projectId: 'p2' })
+      ],
+      { vendorName: 'West Coast Products', format: 'wcp_csv' }
+    );
+    expect(out.mode).toBe('csv');
+    expect(out.filename).toBe('west-coast-products-quick-order.csv');
+    expect(out.content).toBe('SKU,QTY\nWCP-0940,8\nWCP-0252,2');
+    expect(out.rowCount).toBe(2);
+    expect(out.totalUnits).toBe(10);
+    expect(out.missingPartItems.map((r) => r._id)).toEqual(['r4']);
+  });
+
+  test('formats McMaster-Carr tab-separated paste output', () => {
+    const out = buildQuickBuyExport(
+      [
+        makeReq({ _id: 'r1', vendor: 'McMaster-Carr', partNumber: '91292A332', quantity: 10 }),
+        makeReq({ _id: 'r2', vendor: 'McMaster-Carr', partNumber: '7540K135', quantity: 2 })
+      ],
+      { vendorName: 'McMaster-Carr', format: 'mcmaster_paste' }
+    );
+    expect(out.mode).toBe('paste');
+    expect(out.content).toBe('91292A332\t10\n7540K135\t2');
+  });
+
+  test('generic CSV includes project name, items without part numbers, and guards formulas', () => {
+    const projects: PurchaseProject[] = [
+      { _id: 'p1', name: 'Pit / Battery Cart', seasonId: 's1', category: 'tools_shop', archived: false, updatedAt: 1 }
+    ];
+    const out = buildQuickBuyExport(
+      [
+        makeReq({
+          _id: 'r1',
+          title: '=SUM(A1:A2)',
+          partNumber: undefined,
+          quantity: 1,
+          unitCents: 1624,
+          projectId: 'p1',
+          itemLink: 'https://example.com/item'
+        })
+      ],
+      { vendorName: 'Zoro', format: 'generic_csv', projects }
+    );
+    expect(out.missingPartItems).toEqual([]);
+    expect(out.content).toBe(
+      "Part Number,Quantity,Item,Project,Unit Estimate ($),Link\n,1,'=SUM(A1:A2),Pit / Battery Cart,16.24,https://example.com/item"
+    );
+  });
+});
+
+describe('parseBatchItems', () => {
+  test('parses markdown tables with links, SKUs, and prices while skipping subtotal rows', () => {
+    const md = `
+| Item | Vendor | Part # | Qty | Unit Est. | Link |
+|---|---|---|---:|---:|---|
+| Drawer slides (1 pair) | Zoro | \`G8672716\` | 1 | $16.24 | [Zoro](https://www.zoro.com/item) |
+| Blue SB120 kit | Powerwerx | — | 2 | $18.11 | [Powerwerx](https://powerwerx.com/sb120) |
+| **Subtotal** | | | | **$52.46** | |
+`;
+    expect(parseBatchItems(md)).toEqual([
+      {
+        title: 'Drawer slides (1 pair)',
+        vendor: 'Zoro',
+        partNumber: 'G8672716',
+        quantity: 1,
+        unitPrice: '16.24',
+        itemLink: 'https://www.zoro.com/item'
+      },
+      {
+        title: 'Blue SB120 kit',
+        vendor: 'Powerwerx',
+        partNumber: '',
+        quantity: 2,
+        unitPrice: '18.11',
+        itemLink: 'https://powerwerx.com/sb120'
+      }
+    ]);
+  });
+
+  test('parses CSV rows with quoted titles', () => {
+    const csv = `Item,Vendor,SKU,Qty,Price,URL\n"Caster, 6 in",The Caster Guy,14938,1,44.50,https://thecasterguy.com/14938`;
+    expect(parseBatchItems(csv)).toEqual([
+      {
+        title: 'Caster, 6 in',
+        vendor: 'The Caster Guy',
+        partNumber: '14938',
+        quantity: 1,
+        unitPrice: '44.50',
+        itemLink: 'https://thecasterguy.com/14938'
+      }
+    ]);
+  });
+});

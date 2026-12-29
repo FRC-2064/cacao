@@ -920,6 +920,42 @@ export interface ReceiptSummary {
   hcbTransactionId?: string;
 }
 
+export type VendorQuickOrderFormat = 'wcp_csv' | 'mcmaster_paste' | 'sku_qty_csv' | 'generic_csv';
+export type VendorAccountStatus = 'none' | 'pending' | 'active';
+export type VendorTaxExemptStatus = 'not_started' | 'pending' | 'approved' | 'not_applicable';
+
+export interface PurchaseProject {
+  _id: string;
+  name: string;
+  seasonId: string;
+  category: ExpenseCategory;
+  description?: string;
+  neededBy?: string;
+  archived: boolean;
+  updatedAt: number;
+}
+
+export interface PurchaseVendor {
+  _id: string;
+  name: string;
+  aliases: string[];
+  website?: string;
+  quickOrderUrl?: string;
+  quickOrderFormat: VendorQuickOrderFormat;
+  accountStatus: VendorAccountStatus;
+  /** Team login email/alias — emitted to signed-in approved members only. */
+  accountEmail?: string;
+  /** Customer/account ID — emitted to signed-in approved members only. */
+  accountNumber?: string;
+  taxExemptStatus: VendorTaxExemptStatus;
+  taxExemptExpires?: string;
+  /** Setup instructions — emitted to signed-in approved members only. */
+  taxExemptNotes?: string;
+  /** General purchasing notes — emitted to signed-in approved members only. */
+  notes?: string;
+  updatedAt: number;
+}
+
 export interface PurchaseRequest {
   _id: string;
   version: number;
@@ -936,6 +972,7 @@ export interface PurchaseRequest {
   purpose?: string;
   itemLink?: string;
   reason?: string;
+  projectId?: string;
   mine: boolean;
   requesterName?: string;
   claimed: boolean;
@@ -977,4 +1014,6 @@ export interface PurchaseOrder {
 export interface Purchasing {
   requests: PurchaseRequest[];
   orders: PurchaseOrder[];
+  projects: PurchaseProject[];
+  vendors: PurchaseVendor[];
 }

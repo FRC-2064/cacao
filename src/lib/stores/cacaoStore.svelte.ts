@@ -255,7 +255,7 @@ class CacaoStore {
    */
   editRequests = $state<User[]>([]);
   auditLogs = $state<AuditLog[]>([]);
-  purchasing = $state<Purchasing>({ requests: [], orders: [] });
+  purchasing = $state<Purchasing>({ requests: [], orders: [], projects: [], vendors: [] });
   expenses = $state<Expense[]>([]);
   incomeDeposits = $state<IncomeDeposit[]>([]);
   teamInfo = $state<TeamInfoField[]>([]);

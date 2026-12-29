@@ -841,3 +841,115 @@ test('auth, role privacy, and buyer identity protect receipt status and user IDs
   expect(demotedViewerOrder.reference).toBeUndefined();
   expect(demotedViewerOrder.buyerName).toBeUndefined();
 });
+
+test('reusable projects, batch submit, batch approve, and batch claim work end-to-end', async () => {
+  const { mentor, student, base, balance } = await setup();
+
+  // Submit a multi-item batch creating a reusable project inline.
+  const firstBatch = await student.mutation(p.submitBatch, {
+    seasonId: base.seasonId,
+    category: 'tools_shop',
+    purpose: 'Measure first test parts before cutting panels',
+    neededBy: base.neededBy,
+    newProjectName: 'Pit / Battery Cart',
+    items: [
+      { title: 'Drawer slides', vendor: 'Zoro', quantity: 1, unitCents: 1624, partNumber: 'G8672716' },
+      { title: 'Shock cord', vendor: 'Zoro', quantity: 1, unitCents: 999, partNumber: 'G913173393' },
+      { title: 'Viking 4 A charger', vendor: 'Harbor Freight', quantity: 1, unitCents: 3800, partNumber: '63350' }
+    ]
+  });
+  expect(firstBatch.projectId).toBeDefined();
+  expect(firstBatch.requestIds).toHaveLength(3);
+
+  // Add another item later to the same reusable project.
+  const secondBatch = await student.mutation(p.submitBatch, {
+    seasonId: base.seasonId,
+    category: 'tools_shop',
+    purpose: 'Plug test wire',
+    neededBy: base.neededBy,
+    projectId: firstBatch.projectId,
+    items: [{ title: 'Blue SB120 kit', vendor: 'Powerwerx', quantity: 1, unitCents: 1811 }]
+  });
+  expect(secondBatch.projectId).toBe(firstBatch.projectId);
+
+  const beforeApprove = await mentor.query(p.list, {});
+  expect(beforeApprove.projects).toMatchObject([{ _id: firstBatch.projectId, name: 'Pit / Battery Cart', archived: false }]);
+  expect(beforeApprove.requests).toHaveLength(4);
+  expect(beforeApprove.requests.every((r) => r.projectId === firstBatch.projectId)).toBe(true);
+
+  // Students cannot batch-approve; mentors can approve the whole project batch in one call.
+  const refs = beforeApprove.requests.map((r) => ({ id: r._id, version: r.version }));
+  await expect(student.mutation(p.approveBatch, { items: refs, account })).rejects.toThrow('Only admins');
+  await mentor.mutation(p.approveBatch, { items: refs, account });
+  // Stale versions are rejected.
+  await expect(mentor.mutation(p.approveBatch, { items: refs, account })).rejects.toThrow('changed');
+
+  // Reservations reflect all 4 items ($16.24 + $9.99 + $38.00 + $18.11 = $82.34).
+  expect(await balance()).toMatchObject({ balance: 1000, pendingOut: 82.34, projected: 917.66 });
+
+  // Mentor can batch-claim the Zoro items in one call.
+  const zoroItems = (await mentor.query(p.list, {})).requests
+    .filter((r) => r.vendor === 'Zoro')
+    .map((r) => ({ id: r._id, version: r.version }));
+  await mentor.mutation(p.claimBatch, { items: zoroItems, release: false });
+  const afterClaim = (await mentor.query(p.list, {})).requests.filter((r) => r.vendor === 'Zoro');
+  expect(afterClaim.every((r) => r.claimedByMe)).toBe(true);
+});
+
+test('vendor directory canonicalizes aliases and keeps account/tax notes private to members', async () => {
+  const { t, mentor, mentorId, student, viewer, base } = await setup();
+
+  await expect(
+    student.mutation(p.saveVendor, {
+      name: 'West Coast Products',
+      aliases: ['WCP'],
+      quickOrderFormat: 'wcp_csv',
+      accountStatus: 'active',
+      taxExemptStatus: 'approved'
+    })
+  ).rejects.toThrow('Only admins');
+
+  const vendorId = await mentor.mutation(p.saveVendor, {
+    name: 'West Coast Products',
+    aliases: ['WCP', 'WCProducts'],
+    website: 'https://wcproducts.com',
+    quickOrderUrl: 'https://wcproducts.com/pages/quick-order',
+    quickOrderFormat: 'wcp_csv',
+    accountStatus: 'active',
+    accountEmail: 'finance@2064.team',
+    accountNumber: 'CUST-2064',
+    taxExemptStatus: 'approved',
+    taxExemptExpires: '2027-06-30',
+    taxExemptNotes: 'Upload CT CERT-119 in portal',
+    notes: 'Free shipping over $250'
+  });
+
+  // Alias submitted by student is canonicalized to "West Coast Products".
+  await student.mutation(p.submit, { ...base, vendor: 'wcp', quantity: 2 });
+  const memberView = await student.query(p.list, {});
+  expect(memberView.requests[0].vendor).toBe('West Coast Products');
+  expect(memberView.vendors).toMatchObject([
+    {
+      _id: vendorId,
+      name: 'West Coast Products',
+      aliases: ['WCP', 'WCProducts'],
+      accountEmail: 'finance@2064.team',
+      accountNumber: 'CUST-2064',
+      taxExemptStatus: 'approved',
+      taxExemptNotes: 'Upload CT CERT-119 in portal',
+      notes: 'Free shipping over $250'
+    }
+  ]);
+
+  // Public and viewer views omit accountEmail, accountNumber, taxExemptNotes, notes, and user IDs.
+  for (const client of [t, viewer]) {
+    const data = await client.query(p.list, {});
+    const raw = JSON.stringify(data);
+    for (const secret of [mentorId, 'finance@2064.team', 'CUST-2064', 'CERT-119', 'Free shipping', 'updatedById']) {
+      expect(raw).not.toContain(secret);
+    }
+    expect(data.vendors).toMatchObject([
+      { _id: vendorId, name: 'West Coast Products', taxExemptStatus: 'approved', accountStatus: 'active' }
+    ]);
+  }
+});

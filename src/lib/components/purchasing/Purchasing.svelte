@@ -3,8 +3,11 @@
   import { page } from '$app/state';
   import {
     Banner,
+    Card,
+    Checkbox,
     EmptyState,
     FilterBar,
+    FilterPopover,
     M3Select,
     PageHeader,
     SectionHeader,
@@ -13,23 +16,55 @@
     StatusPill,
     Switch
   } from '@frc2064/ui';
-  import { PackageCheck, Plus, ShoppingCart } from 'lucide-svelte';
+  import {
+    Building2,
+    CheckCheck,
+    Copy,
+    Download,
+    ExternalLink,
+    FolderPlus,
+    PackageCheck,
+    Pencil,
+    Plus,
+    ShoppingCart
+  } from 'lucide-svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { ACCOUNT_META, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
   import { formatUSD } from '$lib/finance/currency';
   import { todayISO } from '$lib/finance/dates';
-  import { buyingGroups, reservations, toBuy } from '$lib/finance/purchasing';
-  import type { PurchaseRequest, PurchaseOrder, PurchaseLine } from '$lib/types';
+  import {
+    QUICK_ORDER_FORMAT_META,
+    VENDOR_ACCOUNT_META,
+    VENDOR_TAX_EXEMPT_META,
+    buildQuickBuyExport,
+    buyingGroups,
+    canonicalVendorName,
+    findVendorProfile,
+    reservations,
+    toBuy,
+    vendorKey
+  } from '$lib/finance/purchasing';
+  import type {
+    PurchaseLine,
+    PurchaseOrder,
+    PurchaseProject,
+    PurchaseRequest,
+    PurchaseVendor
+  } from '$lib/types';
   import RequestModal from './RequestModal.svelte';
   import ReviewModal from './ReviewModal.svelte';
   import CheckoutModal from './CheckoutModal.svelte';
   import ReceiveModal from './ReceiveModal.svelte';
+  import VendorModal from './VendorModal.svelte';
+  import ProjectModal from './ProjectModal.svelte';
   import { api, ref, save } from './actions';
 
   const admin = $derived(cacao.currentUser.role === 'admin');
   const viewer = $derived(cacao.currentUser.role === 'viewer');
   const data = $derived(cacao.purchasing);
   const requests = $derived(new Map(data.requests.map((r) => [r._id, r])));
+  const projectsById = $derived(new Map(data.projects.map((p) => [p._id, p])));
+
   const requestOrders = $derived.by(() => {
     const byRequest = new Map<string, PurchaseOrder[]>();
     for (const order of data.orders) {
@@ -41,64 +76,132 @@
     }
     return byRequest;
   });
+
   const focusedOrder = $derived(page.url.searchParams.get('order'));
   const focusedRequest = $derived(focusedOrder ? null : page.url.searchParams.get('request'));
   const focusedBuy = $derived(focusedOrder || focusedRequest ? null : page.url.searchParams.get('buy'));
   const focus = $derived(focusedOrder || focusedRequest || focusedBuy);
+
   let tab = $derived(
     focusedOrder ? 'orders' : focusedBuy ? 'buy' : focusedRequest ? 'requests' : 'requests'
   );
   let search = $state('');
+  let projectFilter = $state('all');
   let mine = $state(false);
   let history = $state(false);
   let missingReceipts = $state(false);
-  let edit = $state<PurchaseRequest | 'new'>();
-  let review = $state<PurchaseRequest>();
+
+  // Per-vendor-group unchecked project keys (checked by default so everything
+  // ready to buy is included until a mentor unchecks a project for this checkout).
+  let uncheckedProjects = $state<Record<string, boolean>>({});
+  let exportWarning = $state('');
+
+  let edit = $state<{ request?: PurchaseRequest; initialProjectId?: string } | undefined>();
+  let review = $state<{ request?: PurchaseRequest; batch?: { title: string; requests: PurchaseRequest[] } }>();
   let checkout = $state<{ items: PurchaseRequest[]; order?: PurchaseOrder }>();
   let receiving = $state<{ request: PurchaseRequest; line: PurchaseLine }>();
+  let vendorEdit = $state<{ vendor?: PurchaseVendor; initialName?: string } | undefined>();
+  let projectEdit = $state<PurchaseProject | 'new' | undefined>();
   let error = $state('');
   let busy = $state(false);
 
   const query = $derived(search.toLowerCase().trim());
-  const selected = $derived(cacao.seasons.find((s) => s.label === cacao.selectedSeason)?._id);
-  const seasonRequests = $derived(data.requests.filter((r) => !selected || selected === r.seasonId));
-  const seasonOrders = $derived(data.orders.filter((o) => !selected || selected === o.seasonId));
+  const selectedSeasonId = $derived(cacao.seasons.find((s) => s.label === cacao.selectedSeason)?._id);
+  const seasonRequests = $derived(
+    data.requests.filter((r) => !selectedSeasonId || selectedSeasonId === r.seasonId)
+  );
+  const seasonOrders = $derived(
+    data.orders.filter((o) => !selectedSeasonId || selectedSeasonId === o.seasonId)
+  );
+  const seasonProjects = $derived(
+    data.projects.filter((p) => !selectedSeasonId || selectedSeasonId === p.seasonId)
+  );
+
   const reserved = $derived(
     Object.values(reservations({ requests: seasonRequests, orders: seasonOrders })).reduce(
       (sum, n) => sum + n,
       0
     )
   );
+
   const open = (r: PurchaseRequest) => r.status === 'pending' || toBuy(r) > 0 || r.received < r.ordered;
   const outstanding = (o: PurchaseOrder) => o.lines.reduce((n, l) => n + l.quantity - l.received, 0);
   const needsPayment = (o: PurchaseOrder) => o.payment === 'personal' || o.payment === 'unpaid';
   const missingReceipt = (o: PurchaseOrder) => admin && o.documentation === 'missing';
-  const orderOpen = (o: PurchaseOrder) =>
-    outstanding(o) > 0 || needsPayment(o) || missingReceipt(o);
+  const orderOpen = (o: PurchaseOrder) => outstanding(o) > 0 || needsPayment(o) || missingReceipt(o);
+
+  const activeFilterCount = $derived(
+    (projectFilter !== 'all' ? 1 : 0) +
+      (mine ? 1 : 0) +
+      (tab !== 'buy' && tab !== 'vendors' && history ? 1 : 0) +
+      (admin && tab === 'orders' && missingReceipts ? 1 : 0)
+  );
+
+  function clearFilters() {
+    projectFilter = 'all';
+    mine = false;
+    history = false;
+    missingReceipts = false;
+  }
+
   const matching = $derived(
     seasonRequests
-      .filter(
-        (r) =>
-          (!mine || r.mine) &&
-          [r.vendor, r.title, r.partNumber, r.subsystem, r.requesterName]
-            .join(' ')
-            .toLowerCase()
-            .includes(query)
-      )
+      .filter((r) => {
+        if (mine && !r.mine) return false;
+        if (projectFilter === 'none' && r.projectId) return false;
+        if (projectFilter !== 'all' && projectFilter !== 'none' && r.projectId !== projectFilter) {
+          return false;
+        }
+        if (!query) return true;
+        const projName = r.projectId ? (projectsById.get(r.projectId)?.name ?? '') : '';
+        const canonVendor = canonicalVendorName(r.vendor, data.vendors);
+        return [r.vendor, canonVendor, r.title, r.partNumber, r.subsystem, projName, r.requesterName]
+          .join(' ')
+          .toLowerCase()
+          .includes(query);
+      })
       .sort((a, b) => a.neededBy.localeCompare(b.neededBy))
   );
-  const shown = $derived(
+
+  const shownRequests = $derived(
     focusedRequest
       ? data.requests.filter((r) => r._id === focusedRequest)
       : matching.filter((r) => history || open(r))
   );
+
+  // Group requests by project for a cleaner, scannable layout.
+  const requestGroups = $derived.by(() => {
+    const map = new Map<
+      string,
+      { key: string; project?: PurchaseProject; title: string; items: PurchaseRequest[] }
+    >();
+    for (const r of shownRequests) {
+      const proj = r.projectId ? projectsById.get(r.projectId) : undefined;
+      const gKey = proj ? proj._id : '__standalone__';
+      const entry = map.get(gKey) ?? {
+        key: gKey,
+        project: proj,
+        title: proj ? proj.name : 'Standalone requests',
+        items: []
+      };
+      entry.items.push(r);
+      map.set(gKey, entry);
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === '__standalone__') return 1;
+      if (b.key === '__standalone__') return -1;
+      return a.title.localeCompare(b.title);
+    });
+  });
+
   const groups = $derived.by(() => {
     if (focusedBuy) {
       const all = [...data.requests].sort((a, b) => a.neededBy.localeCompare(b.neededBy));
-      return buyingGroups(all).filter((g) => g.some((r) => r._id === focusedBuy));
+      return buyingGroups(all, data.vendors).filter((g) => g.some((r) => r._id === focusedBuy));
     }
-    return buyingGroups(matching);
+    return buyingGroups(matching, data.vendors);
   });
+
   const matchingIds = $derived(new Set(matching.map((r) => r._id)));
   const orders = $derived(
     (focusedOrder ? data.orders : seasonOrders).filter((o) =>
@@ -110,15 +213,149 @@
             (!mine && !!query && o.reference?.toLowerCase().includes(query)))
     )
   );
+
+  const filteredVendors = $derived(
+    data.vendors.filter(
+      (v) =>
+        !query ||
+        [v.name, ...v.aliases, v.accountEmail, v.taxExemptNotes, v.notes]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(query)
+    )
+  );
+
+  const unconfiguredVendors = $derived.by(() => {
+    const names = new Map<string, { name: string; count: number }>();
+    const add = (raw?: string) => {
+      if (!raw?.trim()) return;
+      if (findVendorProfile(raw, data.vendors)) return;
+      const k = vendorKey(raw);
+      const entry = names.get(k) ?? { name: raw.trim(), count: 0 };
+      entry.count++;
+      names.set(k, entry);
+    };
+    for (const r of data.requests) add(r.vendor);
+    for (const o of data.orders) add(o.vendor);
+    return [...names.values()]
+      .filter((v) => !query || v.name.toLowerCase().includes(query))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  });
+
   const filters = $derived([
     { value: 'requests', label: 'Requests', count: seasonRequests.filter(open).length },
     { value: 'buy', label: 'To buy', count: seasonRequests.filter((r) => toBuy(r)).length },
-    {
-      value: 'orders',
-      label: 'Orders',
-      count: seasonOrders.filter(orderOpen).length
-    }
+    { value: 'orders', label: 'Orders', count: seasonOrders.filter(orderOpen).length },
+    { value: 'vendors', label: 'Vendors', count: data.vendors.length }
   ]);
+
+  function groupKey(group: PurchaseRequest[]) {
+    const first = group[0];
+    return `${vendorKey(canonicalVendorName(first.vendor, data.vendors))}|${first.account}|${first.category}|${first.seasonId}|${first.grantId ?? ''}`;
+  }
+
+  function projectBucketKey(r: PurchaseRequest) {
+    return r.projectId ?? '__standalone__';
+  }
+
+  function projectBucketsForGroup(group: PurchaseRequest[]) {
+    const map = new Map<string, { key: string; label: string; count: number; cents: number }>();
+    for (const r of group) {
+      const pKey = projectBucketKey(r);
+      const proj = r.projectId ? projectsById.get(r.projectId) : undefined;
+      const entry = map.get(pKey) ?? {
+        key: pKey,
+        label: proj ? proj.name : 'Standalone',
+        count: 0,
+        cents: 0
+      };
+      entry.count++;
+      entry.cents += toBuy(r) * r.unitCents;
+      map.set(pKey, entry);
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === '__standalone__') return 1;
+      if (b.key === '__standalone__') return -1;
+      return a.label.localeCompare(b.label);
+    });
+  }
+
+  function isProjectChecked(gKey: string, pKey: string) {
+    return !uncheckedProjects[`${gKey}::${pKey}`];
+  }
+
+  function toggleGroupProject(gKey: string, pKey: string, checked: boolean) {
+    const compound = `${gKey}::${pKey}`;
+    const next = { ...uncheckedProjects };
+    if (checked) delete next[compound];
+    else next[compound] = true;
+    uncheckedProjects = next;
+  }
+
+  function checkedItemsInGroup(group: PurchaseRequest[], gKey: string) {
+    return group.filter((r) => isProjectChecked(gKey, projectBucketKey(r)));
+  }
+
+  function requestStatusPill(r: PurchaseRequest): {
+    tone: 'warning' | 'error' | 'neutral' | 'primary' | 'success' | 'info';
+    label: string;
+  } {
+    if (r.status === 'pending') return { tone: 'warning', label: 'Needs review' };
+    if (r.status === 'declined') return { tone: 'error', label: 'Declined' };
+    if (r.status === 'cancelled') {
+      return { tone: 'neutral', label: r.ordered ? 'Remainder cancelled' : 'Cancelled' };
+    }
+    if (toBuy(r)) return { tone: 'primary', label: `${toBuy(r)} to buy` };
+    if (r.received === r.quantity) return { tone: 'success', label: 'Received' };
+    return { tone: 'info', label: 'Ordered' };
+  }
+
+  function triggerDownload(filename: string, content: string, mime = 'text/csv;charset=utf-8') {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function runQuickBuyExport(
+    selectedItems: PurchaseRequest[],
+    vendorName: string,
+    profile?: PurchaseVendor,
+    overrideFormat?: PurchaseVendor['quickOrderFormat']
+  ) {
+    exportWarning = '';
+    const format = overrideFormat ?? profile?.quickOrderFormat ?? 'generic_csv';
+    const result = buildQuickBuyExport(selectedItems, {
+      vendorName,
+      format,
+      projects: data.projects
+    });
+    if (result.rowCount === 0) {
+      exportWarning = `None of the selected ${vendorName} items have a part number for ${QUICK_ORDER_FORMAT_META[format].shortLabel}. Add part numbers or export Detailed CSV.`;
+      return;
+    }
+    if (result.missingPartItems.length > 0) {
+      exportWarning = `${result.missingPartItems.length} selected ${vendorName} ${result.missingPartItems.length === 1 ? 'item has' : 'items have'} no part number and ${result.missingPartItems.length === 1 ? 'was' : 'were'} omitted from SKU export.`;
+    }
+    if (result.mode === 'paste') {
+      try {
+        await navigator.clipboard.writeText(result.content);
+        cacao.showToast(`Copied ${result.rowCount} SKUs (${result.totalUnits} units) for ${vendorName}`);
+      } catch {
+        triggerDownload(result.filename, result.content, 'text/plain;charset=utf-8');
+        cacao.showToast(`Downloaded ${result.filename}`);
+      }
+      return;
+    }
+    triggerDownload(result.filename, result.content);
+    cacao.showToast(`Exported ${result.rowCount} lines (${result.totalUnits} units) to ${result.filename}`);
+  }
 
   async function claim(r: PurchaseRequest) {
     if (busy) return;
@@ -126,8 +363,9 @@
       r.claimed &&
       !r.claimedByMe &&
       !confirm('Release this buyer’s claim? Check with them first to prevent duplicate orders.')
-    )
+    ) {
       return;
+    }
     busy = true;
     error = await save(
       (c) => c.mutation(api.purchasing.claim, { ...ref(r), release: r.claimed }),
@@ -135,20 +373,43 @@
     );
     busy = false;
   }
+
+  async function claimMany(items: PurchaseRequest[]) {
+    if (busy || !items.length) return;
+    busy = true;
+    error = await save(
+      (c) => c.mutation(api.purchasing.claimBatch, { items: items.map(ref), release: false }),
+      `Claimed ${items.length} ${items.length === 1 ? 'item' : 'items'}`
+    );
+    busy = false;
+  }
 </script>
 
 <PageHeader
   title="Purchasing"
-  stat={formatUSD(reserved / 100) + ' reserved · ' + (selected ? cacao.selectedSeason : 'All seasons')}
+  stat={formatUSD(reserved / 100) + ' reserved · ' + (selectedSeasonId ? cacao.selectedSeason : 'All seasons')}
 >
   {#snippet actions()}
     {#if cacao.expenses.some((e) => !e.purchaseOrderId && ['pending_approval', 'approved'].includes(e.status))}
       <a class="btn btn-text" href="/money">Older requests</a>
     {/if}
     {#if !focus}
-      <button class="btn btn-filled" disabled={viewer} onclick={() => (edit = 'new')}>
-        <Plus size={18} /> New request
-      </button>
+      {#if tab === 'vendors' && admin}
+        <button type="button" class="btn btn-filled" onclick={() => (vendorEdit = {})}>
+          <Plus size={18} />
+          <span>Add vendor</span>
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn btn-filled"
+          disabled={viewer}
+          onclick={() => (edit = {})}
+        >
+          <Plus size={18} />
+          <span>New request</span>
+        </button>
+      {/if}
     {/if}
   {/snippet}
 </PageHeader>
@@ -162,159 +423,404 @@
       bind:value={tab}
       showSearch
       bind:search
-      searchPlaceholder="Find a part or vendor"
-    />
-    <div class="flex flex-wrap items-center gap-4">
-      <M3Select
-        label="Season"
-        compact
-        bind:value={cacao.selectedSeason}
-        options={[
-          { value: 'all', label: 'All seasons' },
-          ...cacao.seasons.map((s) => ({ value: s.label, label: s.label }))
-        ]}
-      />
-      {#if !viewer}<Switch label="My requests" bind:checked={mine} />{/if}
-      {#if tab !== 'buy'}<Switch label="Include closed" bind:checked={history} />{/if}
-      {#if admin && tab === 'orders'}
-        <Switch label="Missing receipts" bind:checked={missingReceipts} />
-      {/if}
-    </div>
+      searchPlaceholder={tab === 'vendors' ? 'Find vendor or email' : 'Find part, project, or vendor'}
+    >
+      {#snippet trailing()}
+        {#if tab !== 'vendors'}
+          <FilterPopover activeCount={activeFilterCount} onclear={clearFilters}>
+            <div class="space-y-3">
+              <M3Select
+                label="Season"
+                compact
+                bind:value={cacao.selectedSeason}
+                options={[
+                  { value: 'all', label: 'All seasons' },
+                  ...cacao.seasons.map((s) => ({ value: s.label, label: s.label }))
+                ]}
+              />
+              <M3Select
+                label="Project"
+                compact
+                bind:value={projectFilter}
+                options={[
+                  { value: 'all', label: 'All projects' },
+                  { value: 'none', label: 'Standalone only' },
+                  ...seasonProjects.map((p) => ({
+                    value: p._id,
+                    label: p.archived ? `${p.name} (archived)` : p.name
+                  }))
+                ]}
+              />
+              {#if !viewer}
+                <Switch label="My requests only" bind:checked={mine} size="sm" />
+              {/if}
+              {#if tab !== 'buy'}
+                <Switch label="Include closed" bind:checked={history} size="sm" />
+              {/if}
+              {#if admin && tab === 'orders'}
+                <Switch label="Missing receipts only" bind:checked={missingReceipts} size="sm" />
+              {/if}
+              {#if !viewer}
+                <button
+                  type="button"
+                  class="btn btn-tonal btn-sm w-full"
+                  onclick={() => (projectEdit = 'new')}
+                >
+                  <FolderPlus size={15} />
+                  <span>New project</span>
+                </button>
+              {/if}
+            </div>
+          </FilterPopover>
+        {/if}
+      {/snippet}
+    </FilterBar>
   {/if}
+
   {#if error}<Banner tone="error" dismissible ondismiss={() => (error = '')}>{error}</Banner>{/if}
+  {#if exportWarning}
+    <Banner tone="warning" dismissible ondismiss={() => (exportWarning = '')}>{exportWarning}</Banner>
+  {/if}
 
   {#if tab === 'requests'}
-    {#if shown.length}
-      <SegmentedList ariaLabel="Purchase requests">
-        {#each shown as r (r._id)}
-          <SegmentedRow>
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div class="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-                {#if r.status === 'pending'}<StatusPill tone="warning" size="sm">Needs review</StatusPill>
-                {:else if r.status === 'declined'}<StatusPill tone="error" size="sm">Declined</StatusPill>
-                {:else if r.status === 'cancelled'}<StatusPill tone="neutral" size="sm"
-                    >{r.ordered ? 'Remainder cancelled' : 'Cancelled'}</StatusPill
-                  >
-                {:else if toBuy(r)}<StatusPill tone="primary" size="sm">{toBuy(r)} to buy</StatusPill>
-                {:else if r.received === r.quantity}<StatusPill tone="success" size="sm">Received</StatusPill>
-                {:else}<StatusPill tone="info" size="sm">Ordered</StatusPill>{/if}
-                <p class="type-title">
-                  {r.quantity} × {r.title} · {formatUSD((r.quantity * r.unitCents) / 100)}
-                </p>
-                <p class="type-body">
-                  {[r.vendor, r.partNumber, r.subsystem, r.requesterName].filter(Boolean).join(' · ')}
-                </p>
-                <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
-                  Needed by {r.neededBy}{open(r) && r.neededBy < todayISO() ? ' · Overdue' : ''}
-                  {#if r.ordered}
-                    · {r.received} of {r.ordered} ordered units received{/if}
-                </p>
-                {#if r.purpose}<p class="type-body">{r.purpose}</p>{/if}
-                {#if r.reason}<p class="type-body">{r.reason}</p>{/if}
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                {#if focusedRequest && toBuy(r)}
-                  <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&buy=' + r._id}>To buy</a>
-                {/if}
-                {#each requestOrders.get(r._id) ?? [] as order, i (order._id)}
-                  <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&order=' + order._id}>
-                    {order.reference || 'View order' + (i ? ' ' + (i + 1) : '')}
-                  </a>
-                {/each}
-                {#if r.itemLink}<a
-                    class="btn btn-text btn-sm"
-                    href={r.itemLink}
-                    target="_blank"
-                    rel="noopener noreferrer">Product</a
-                  >{/if}
-                {#if r.mine && r.status === 'pending' && !viewer}
-                  <button class="btn btn-secondary btn-sm" onclick={() => (edit = r)}>Edit</button>
-                  {#if !admin}<button class="btn btn-text btn-sm" onclick={() => (review = r)}
-                      >Withdraw</button
-                    >{/if}
-                {/if}
-                {#if admin && r.status === 'pending'}
-                  <button class="btn btn-tonal" onclick={() => (review = r)}>Review</button>
-                {:else if admin && toBuy(r)}
-                  <button class="btn btn-text btn-sm" onclick={() => (review = r)}>Cancel remaining</button>
-                {/if}
-              </div>
+    {#each requestGroups as group (group.key)}
+      {@const pendingInGroup = group.items.filter((r) => r.status === 'pending')}
+      {@const groupTotal = group.items.reduce((sum, r) => sum + r.quantity * r.unitCents, 0)}
+      <section class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="type-headline">{group.title}</h2>
+              {#if group.project?.archived}
+                <StatusPill tone="neutral" size="sm">Archived</StatusPill>
+              {/if}
             </div>
-          </SegmentedRow>
-        {/each}
-      </SegmentedList>
+            <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+              {group.items.length} {group.items.length === 1 ? 'item' : 'items'} · {formatUSD(groupTotal / 100)}
+              {#if group.project?.neededBy} · Target {group.project.neededBy}{/if}
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            {#if admin && pendingInGroup.length > 1}
+              <button
+                type="button"
+                class="btn btn-tonal btn-sm"
+                onclick={() => (review = { batch: { title: group.title, requests: pendingInGroup } })}
+              >
+                <CheckCheck size={15} />
+                <span>Approve all ({pendingInGroup.length})</span>
+              </button>
+            {/if}
+            {#if !viewer && group.project}
+              <button
+                type="button"
+                class="btn btn-text btn-sm"
+                onclick={() => (edit = { initialProjectId: group.project?._id })}
+              >
+                <Plus size={15} />
+                <span>Add item</span>
+              </button>
+              <button
+                type="button"
+                class="icon-btn icon-btn-sm"
+                aria-label={`Edit project ${group.title}`}
+                title="Edit project"
+                onclick={() => (projectEdit = group.project)}
+              >
+                <Pencil size={15} />
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        <SegmentedList ariaLabel={group.title}>
+          {#each group.items as r (r._id)}
+            {@const pill = requestStatusPill(r)}
+            {@const overdue = open(r) && r.neededBy < todayISO()}
+            {@const canonVendor = canonicalVendorName(r.vendor, data.vendors)}
+            <SegmentedRow
+              expandable
+              expanded={focusedRequest === r._id}
+              title={`${r.quantity} × ${r.title}`}
+              subtitle={[
+                canonVendor,
+                r.partNumber,
+                `Due ${r.neededBy}${overdue ? ' (overdue)' : ''}`
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              {#snippet trailing()}
+                <div class="flex items-center gap-2.5">
+                  <span class="type-title hidden sm:inline">
+                    {formatUSD((r.quantity * r.unitCents) / 100)}
+                  </span>
+                  <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
+                </div>
+              {/snippet}
+
+              {#snippet detail()}
+                <div class="space-y-3">
+                  <div class="flex flex-wrap items-center gap-x-4 gap-y-1 type-body-sm" style="color: var(--color-on-surface-variant)">
+                    <span class="sm:hidden">Estimate: {formatUSD((r.quantity * r.unitCents) / 100)}</span>
+                    <span>{EXPENSE_CATEGORY_META[r.category].label}</span>
+                    {#if r.subsystem}<span>{r.subsystem}</span>{/if}
+                    {#if r.requesterName}<span>Requested by {r.requesterName}</span>{/if}
+                    {#if r.ordered}
+                      <span>{r.received} of {r.ordered} ordered units received</span>
+                    {/if}
+                  </div>
+                  {#if r.purpose}
+                    <p class="type-body">{r.purpose}</p>
+                  {/if}
+                  {#if r.reason}
+                    <p class="type-body-sm" style="color: var(--color-on-surface-variant)">Note: {r.reason}</p>
+                  {/if}
+                  <div class="flex flex-wrap items-center gap-2">
+                    {#if admin && r.status === 'pending'}
+                      <button type="button" class="btn btn-tonal btn-sm" onclick={() => (review = { request: r })}>
+                        Review
+                      </button>
+                    {:else if admin && toBuy(r)}
+                      <button type="button" class="btn btn-text btn-sm" onclick={() => (review = { request: r })}>
+                        Cancel remaining
+                      </button>
+                    {/if}
+                    {#if r.mine && r.status === 'pending' && !viewer}
+                      <button type="button" class="btn btn-secondary btn-sm" onclick={() => (edit = { request: r })}>
+                        Edit
+                      </button>
+                      {#if !admin}
+                        <button type="button" class="btn btn-text btn-sm" onclick={() => (review = { request: r })}>
+                          Withdraw
+                        </button>
+                      {/if}
+                    {/if}
+                    {#if focusedRequest && toBuy(r)}
+                      <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&buy=' + r._id}>To buy</a>
+                    {/if}
+                    {#each requestOrders.get(r._id) ?? [] as order, i (order._id)}
+                      <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&order=' + order._id}>
+                        {order.reference || 'View order' + (i ? ' ' + (i + 1) : '')}
+                      </a>
+                    {/each}
+                    {#if r.itemLink}
+                      <a
+                        class="btn btn-text btn-sm"
+                        href={r.itemLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink size={14} />
+                        <span>Product</span>
+                      </a>
+                    {/if}
+                  </div>
+                </div>
+              {/snippet}
+            </SegmentedRow>
+          {/each}
+        </SegmentedList>
+      </section>
     {:else}
       <EmptyState
         icon={ShoppingCart}
         title={focusedRequest ? 'Request not found' : 'No matching requests'}
         description={focusedRequest
           ? 'This purchase request may have been removed or is no longer available.'
-          : 'New team purchases start here. Older requests and reimbursements stay in Expenses.'}
+          : 'Submit a single part or batch a whole project together.'}
       />
-    {/if}
+    {/each}
   {:else if tab === 'buy'}
     {#each groups as group (group[0]._id)}
       {@const first = group[0]}
-      {@const claimed = group.filter((r) => r.claimedByMe)}
+      {@const gKey = groupKey(group)}
+      {@const displayVendor = canonicalVendorName(first.vendor, data.vendors)}
+      {@const profile = findVendorProfile(first.vendor, data.vendors)}
+      {@const buckets = projectBucketsForGroup(group)}
+      {@const selectedItems = checkedItemsInGroup(group, gKey)}
+      {@const claimedSelected = selectedItems.filter((r) => r.claimedByMe)}
+      {@const unclaimedSelected = selectedItems.filter((r) => !r.claimed)}
+      {@const selectedTotal = selectedItems.reduce((n, r) => n + toBuy(r) * r.unitCents, 0)}
+      {@const exportMeta = QUICK_ORDER_FORMAT_META[profile?.quickOrderFormat ?? 'generic_csv']}
+
       <section class="space-y-3">
-        <SectionHeader
-          title={first.vendor}
-          subtitle={[
-            ACCOUNT_META[first.account!].label,
-            EXPENSE_CATEGORY_META[first.category].label,
-            cacao.grants.find((g) => g._id === first.grantId)?.title,
-            cacao.seasons.find((s) => s._id === first.seasonId)?.label,
-            formatUSD(group.reduce((n, r) => n + toBuy(r) * r.unitCents, 0) / 100)
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        />
-        <SegmentedList ariaLabel={first.vendor}>
-          {#each group as r (r._id)}
-            <SegmentedRow>
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="min-w-0 [overflow-wrap:anywhere]">
-                  {#if focusedBuy === r._id && group.length > 1}
-                    <div class="mb-1">
-                      <StatusPill tone="primary" size="sm">Selected item</StatusPill>
-                    </div>
-                  {/if}
-                  <p class="type-title">
-                    {toBuy(r)} × {r.title} · {formatUSD((toBuy(r) * r.unitCents) / 100)}
-                  </p>
-                  <p class="type-body-sm">
-                    {[r.partNumber, r.subsystem, r.requesterName, 'Due ' + r.neededBy]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                  {#if r.claimed}<p class="type-label">
-                      Buyer · {r.claimedByMe ? 'You' : (r.buyerName ?? 'Assigned')}
-                    </p>{/if}
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  {#if r.itemLink}<a
-                      href={r.itemLink}
-                      class="btn btn-text"
-                      target="_blank"
-                      rel="noopener noreferrer">Product</a
-                    >{/if}
-                  {#if admin}
-                    <button class="btn btn-secondary" disabled={busy} onclick={() => claim(r)}
-                      >{r.claimed ? (r.claimedByMe ? 'Release' : 'Release buyer') : 'Claim'}</button
-                    >
-                  {/if}
-                </div>
-              </div>
-            </SegmentedRow>
-          {/each}
-          {#snippet footerAction()}
-            {#if admin && claimed.length}
-              <button class="btn btn-surface w-full" onclick={() => (checkout = { items: claimed })}>
-                <ShoppingCart size={16} /> Record order for my claims ({claimed.length})
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="type-headline">{displayVendor}</h2>
+            <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+              {[
+                ACCOUNT_META[first.account!].label,
+                EXPENSE_CATEGORY_META[first.category].label,
+                cacao.grants.find((g) => g._id === first.grantId)?.title,
+                cacao.seasons.find((s) => s._id === first.seasonId)?.label,
+                formatUSD(selectedTotal / 100)
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            {#if profile}
+              {@const taxMeta = VENDOR_TAX_EXEMPT_META[profile.taxExemptStatus]}
+              <StatusPill tone={taxMeta.tone} size="sm">{taxMeta.label}</StatusPill>
+              {#if profile.accountStatus === 'active'}
+                <StatusPill tone="success" size="sm">
+                  {profile.accountEmail ? profile.accountEmail : 'Team account'}
+                </StatusPill>
+              {/if}
+              {#if profile.quickOrderUrl}
+                <a
+                  class="btn btn-text btn-sm"
+                  href={profile.quickOrderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <ExternalLink size={14} />
+                  <span>Quick Order</span>
+                </a>
+              {/if}
+              {#if admin}
+                <button
+                  type="button"
+                  class="btn btn-text btn-sm"
+                  onclick={() => (vendorEdit = { vendor: profile })}
+                >
+                  Vendor info
+                </button>
+              {/if}
+            {:else}
+              <StatusPill tone="warning" size="sm">Tax setup needed</StatusPill>
+              {#if admin}
+                <button
+                  type="button"
+                  class="btn btn-text btn-sm"
+                  onclick={() => (vendorEdit = { initialName: displayVendor })}
+                >
+                  Set up vendor
+                </button>
+              {/if}
+            {/if}
+          </div>
+        </div>
+
+        <Card variant="recessed" padding="md" class="space-y-3">
+          {#if buckets.length > 1 || buckets[0]?.key !== '__standalone__'}
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span class="type-label" style="color: var(--color-on-surface-variant)">
+                Projects in this order
+              </span>
+              {#each buckets as b (b.key)}
+                <Checkbox
+                  label={`${b.label} (${b.count})`}
+                  checked={isProjectChecked(gKey, b.key)}
+                  onchange={(checked) => toggleGroupProject(gKey, b.key, checked)}
+                />
+              {/each}
+            </div>
+          {/if}
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="btn btn-tonal btn-sm"
+              disabled={selectedItems.length === 0}
+              onclick={() => runQuickBuyExport(selectedItems, displayVendor, profile)}
+            >
+              {#if exportMeta.mode === 'paste'}
+                <Copy size={15} />
+                <span>Copy {exportMeta.shortLabel}</span>
+              {:else}
+                <Download size={15} />
+                <span>Export {exportMeta.shortLabel}</span>
+              {/if}
+            </button>
+            {#if (profile?.quickOrderFormat ?? 'generic_csv') !== 'generic_csv'}
+              <button
+                type="button"
+                class="btn btn-text btn-sm"
+                disabled={selectedItems.length === 0}
+                onclick={() => runQuickBuyExport(selectedItems, displayVendor, profile, 'generic_csv')}
+              >
+                Detailed CSV
               </button>
             {/if}
-          {/snippet}
-        </SegmentedList>
+            {#if admin && unclaimedSelected.length > 0}
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                disabled={busy}
+                onclick={() => claimMany(unclaimedSelected)}
+              >
+                Claim checked ({unclaimedSelected.length})
+              </button>
+            {/if}
+          </div>
+        </Card>
+
+        {#if selectedItems.length > 0}
+          <SegmentedList ariaLabel={displayVendor}>
+            {#each selectedItems as r (r._id)}
+              {@const projName = r.projectId ? projectsById.get(r.projectId)?.name : undefined}
+              <SegmentedRow
+                title={`${toBuy(r)} × ${r.title}`}
+                subtitle={[
+                  r.partNumber,
+                  projName ?? r.subsystem,
+                  r.requesterName,
+                  `Due ${r.neededBy}`,
+                  r.claimed ? `Buyer: ${r.claimedByMe ? 'You' : (r.buyerName ?? 'Assigned')}` : ''
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                {#snippet trailing()}
+                  <div class="flex flex-wrap items-center justify-end gap-2">
+                    <span class="type-title">{formatUSD((toBuy(r) * r.unitCents) / 100)}</span>
+                    {#if r.itemLink}
+                      <a
+                        href={r.itemLink}
+                        class="icon-btn icon-btn-sm"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open product link for ${r.title}`}
+                        title="Product page"
+                      >
+                        <ExternalLink size={15} />
+                      </a>
+                    {/if}
+                    {#if admin}
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        disabled={busy}
+                        onclick={() => claim(r)}
+                      >
+                        {r.claimed ? (r.claimedByMe ? 'Release' : 'Release buyer') : 'Claim'}
+                      </button>
+                    {/if}
+                  </div>
+                {/snippet}
+              </SegmentedRow>
+            {/each}
+            {#snippet footerAction()}
+              {#if admin && claimedSelected.length}
+                <button
+                  type="button"
+                  class="btn btn-surface w-full"
+                  onclick={() => (checkout = { items: claimedSelected })}
+                >
+                  <ShoppingCart size={16} />
+                  <span>Record order for my claims ({claimedSelected.length})</span>
+                </button>
+              {/if}
+            {/snippet}
+          </SegmentedList>
+        {:else}
+          <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+            Check at least one project above to include items in this {displayVendor} order.
+          </p>
+        {/if}
       </section>
     {:else}
       <EmptyState
@@ -325,51 +831,56 @@
           : 'Approved requests appear here, grouped by vendor and funding.'}
       />
     {/each}
-  {:else}
+  {:else if tab === 'orders'}
     {#each orders as o (o._id)}
       <section class="space-y-3">
-        <SectionHeader
-          title={[o.vendor, o.reference, formatUSD(o.totalCents / 100)].filter(Boolean).join(' · ')}
-          subtitle={[o.buyerName, o.expected && 'Expected ' + o.expected, ACCOUNT_META[o.account].label]
-            .filter(Boolean)
-            .join(' · ')}
-        />
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="type-headline">
+              {[o.vendor, o.reference, formatUSD(o.totalCents / 100)].filter(Boolean).join(' · ')}
+            </h2>
+            <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+              {[o.buyerName, o.expected && 'Expected ' + o.expected, ACCOUNT_META[o.account].label]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <StatusPill tone={outstanding(o) ? 'info' : 'success'} size="sm">
+              {outstanding(o)
+                ? `${outstanding(o)} outstanding`
+                : o.cancelledCents
+                  ? 'Closed with cancellations'
+                  : 'Received'}
+            </StatusPill>
+            {#if admin && o.documentation === 'reconciled'}
+              <StatusPill tone="success" size="sm">Reconciled</StatusPill>
+            {:else}
+              <StatusPill tone={o.payment === 'paid' ? 'success' : o.payment === 'void' ? 'neutral' : 'warning'} size="sm">
+                {o.payment === 'paid'
+                  ? 'Paid'
+                  : o.payment === 'personal'
+                    ? 'Reimbursement due'
+                    : o.payment === 'void'
+                      ? 'Voided'
+                      : 'Unpaid'}
+              </StatusPill>
+              {#if admin && o.documentation === 'missing'}
+                <StatusPill tone="warning" size="sm">Missing receipt</StatusPill>
+              {:else if admin && o.documentation === 'linked'}
+                <StatusPill tone="info" size="sm">Receipt linked</StatusPill>
+              {/if}
+            {/if}
+          </div>
+        </div>
+
         <div class="flex flex-wrap items-center gap-2">
-          <StatusPill tone={outstanding(o) ? 'info' : 'success'}
-            >{outstanding(o)
-              ? outstanding(o) + ' outstanding'
-              : o.cancelledCents
-                ? 'Closed with cancellations'
-                : 'Received'}</StatusPill
-          >
-          <StatusPill tone={o.payment === 'paid' ? 'success' : 'warning'}
-            >{o.payment === 'paid'
-              ? 'Paid'
-              : o.payment === 'personal'
-                ? 'Reimbursement due'
-                : o.payment === 'void'
-                  ? 'Voided'
-                  : 'Unpaid'}</StatusPill
-          >
-          {#if admin && o.documentation}
-            <StatusPill
-              tone={o.documentation === 'reconciled'
-                ? 'success'
-                : o.documentation === 'linked'
-                  ? 'info'
-                  : 'warning'}
-              >{o.documentation === 'reconciled'
-                ? 'Reconciled'
-                : o.documentation === 'linked'
-                  ? 'Receipt linked'
-                  : 'Missing receipt'}</StatusPill
-            >
-          {/if}
           {#if admin && o.payment !== 'void'}
             <button
               type="button"
-              class={o.payment === 'paid' ? 'btn btn-secondary' : 'btn btn-tonal'}
-              onclick={() => (checkout = { order: o, items: o.lines.map((l) => requests.get(l.requestId)!) })}
+              class={o.payment === 'paid' ? 'btn btn-secondary btn-sm' : 'btn btn-tonal btn-sm'}
+              onclick={() =>
+                (checkout = { order: o, items: o.lines.map((l) => requests.get(l.requestId)!) })}
             >
               {o.payment === 'paid'
                 ? 'Correct payment'
@@ -379,43 +890,44 @@
             </button>
           {/if}
           {#if admin && o.documentation === 'missing'}
-            <a class="btn btn-tonal" href={'/money/receipts?forOrder=' + o._id}>Add receipt</a>
+            <a class="btn btn-tonal btn-sm" href={'/money/receipts?forOrder=' + o._id}>Add receipt</a>
           {:else if admin && (o.documentation === 'linked' || o.documentation === 'reconciled')}
             <a
-              class="btn btn-text"
+              class="btn btn-text btn-sm"
               href={o.payment === 'paid' && o.expenseId
                 ? '/money/receipts?expense=' + o.expenseId
-                : '/money/receipts?order=' + o._id}>Receipts</a
+                : '/money/receipts?order=' + o._id}
             >
+              Receipts
+            </a>
           {/if}
           {#if o.expenseId}
-            <a class="btn btn-text" href={'/money?expense=' + o.expenseId}>Expense</a>
+            <a class="btn btn-text btn-sm" href={'/money?expense=' + o.expenseId}>Expense</a>
           {/if}
         </div>
+
         <SegmentedList ariaLabel={'Items from ' + o.vendor}>
           {#each o.lines as l (l._id)}
             {@const r = requests.get(l.requestId)!}
-            <SegmentedRow>
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="min-w-0 [overflow-wrap:anywhere]">
-                  <p class="type-title">
-                    {r.title} · {l.received} of {l.quantity} received{l.cancelled
-                      ? ' · ' + l.cancelled + ' cancelled'
-                      : ''}
-                  </p>
-                  <p class="type-body-sm">
-                    {[r.partNumber, r.subsystem, r.requesterName, 'Due ' + r.neededBy]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                </div>
+            {@const projName = r.projectId ? projectsById.get(r.projectId)?.name : undefined}
+            <SegmentedRow
+              title={`${r.title} · ${l.received} of ${l.quantity} received${l.cancelled ? ` · ${l.cancelled} cancelled` : ''}`}
+              subtitle={[r.partNumber, projName ?? r.subsystem, r.requesterName, 'Due ' + r.neededBy]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              {#snippet trailing()}
                 {#if !viewer && l.quantity && (admin || l.received < l.quantity)}
-                  <button class="btn btn-tonal" onclick={() => (receiving = { request: r, line: l })}>
-                    <PackageCheck size={16} />
-                    {l.received === l.quantity ? 'Correct' : 'Check in'}
+                  <button
+                    type="button"
+                    class="btn btn-tonal btn-sm"
+                    onclick={() => (receiving = { request: r, line: l })}
+                  >
+                    <PackageCheck size={15} />
+                    <span>{l.received === l.quantity ? 'Correct' : 'Check in'}</span>
                   </button>
                 {/if}
-              </div>
+              {/snippet}
             </SegmentedRow>
           {/each}
         </SegmentedList>
@@ -435,12 +947,168 @@
             : 'Include closed orders to find completed deliveries.'}
       />
     {/each}
+  {:else}
+    <Banner tone="info" title="Team accounts & tax exemption">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="type-body-sm">
+          Keep vendor tax-exempt status, team login emails, and Quick-Buy formats here so mentors can check out tax-free. Team EIN and tax-exempt certificate facts live in Team Info.
+        </p>
+        <a class="btn btn-tonal btn-sm shrink-0" href="/team">Team info</a>
+      </div>
+    </Banner>
+
+    {#if filteredVendors.length > 0}
+      <section class="space-y-2.5">
+        <SectionHeader
+          title="Configured vendors"
+          subtitle={`${filteredVendors.length} ${filteredVendors.length === 1 ? 'vendor' : 'vendors'}`}
+        />
+        <SegmentedList ariaLabel="Configured vendors">
+          {#each filteredVendors as v (v._id)}
+            {@const taxMeta = VENDOR_TAX_EXEMPT_META[v.taxExemptStatus]}
+            {@const acctMeta = VENDOR_ACCOUNT_META[v.accountStatus]}
+            <SegmentedRow
+              expandable
+              title={v.name}
+              subtitle={[
+                v.aliases.length ? `Aliases: ${v.aliases.join(', ')}` : '',
+                QUICK_ORDER_FORMAT_META[v.quickOrderFormat].shortLabel,
+                v.taxExemptExpires ? `Renews ${v.taxExemptExpires}` : ''
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              {#snippet trailing()}
+                <div class="flex flex-wrap items-center justify-end gap-1.5">
+                  <StatusPill tone={taxMeta.tone} size="sm">{taxMeta.label}</StatusPill>
+                  <StatusPill tone={acctMeta.tone} size="sm">{acctMeta.label}</StatusPill>
+                </div>
+              {/snippet}
+
+              {#snippet detail()}
+                <div class="space-y-3">
+                  <div class="grid gap-3 sm:grid-cols-2">
+                    <div class="space-y-1">
+                      <p class="type-label" style="color: var(--color-on-surface-variant)">Account</p>
+                      <p class="type-body-sm">
+                        {v.accountEmail || (viewer ? 'Sign in to view team account details' : 'No team email recorded')}
+                        {#if v.accountNumber} · Account #{v.accountNumber}{/if}
+                      </p>
+                    </div>
+                    <div class="space-y-1">
+                      <p class="type-label" style="color: var(--color-on-surface-variant)">Quick-Buy format</p>
+                      <p class="type-body-sm">{QUICK_ORDER_FORMAT_META[v.quickOrderFormat].label}</p>
+                    </div>
+                  </div>
+                  {#if v.taxExemptNotes}
+                    <div class="space-y-1">
+                      <p class="type-label" style="color: var(--color-on-surface-variant)">
+                        Tax-exempt instructions
+                      </p>
+                      <p class="type-body-sm whitespace-pre-wrap">{v.taxExemptNotes}</p>
+                    </div>
+                  {/if}
+                  {#if v.notes}
+                    <div class="space-y-1">
+                      <p class="type-label" style="color: var(--color-on-surface-variant)">Notes</p>
+                      <p class="type-body-sm whitespace-pre-wrap">{v.notes}</p>
+                    </div>
+                  {/if}
+                  <div class="flex flex-wrap items-center gap-2">
+                    {#if admin}
+                      <button
+                        type="button"
+                        class="btn btn-tonal btn-sm"
+                        onclick={() => (vendorEdit = { vendor: v })}
+                      >
+                        <Pencil size={14} />
+                        <span>Edit vendor</span>
+                      </button>
+                    {/if}
+                    {#if v.quickOrderUrl}
+                      <a
+                        class="btn btn-text btn-sm"
+                        href={v.quickOrderUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink size={14} />
+                        <span>Quick Order</span>
+                      </a>
+                    {/if}
+                    {#if v.website}
+                      <a
+                        class="btn btn-text btn-sm"
+                        href={v.website}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink size={14} />
+                        <span>Website</span>
+                      </a>
+                    {/if}
+                  </div>
+                </div>
+              {/snippet}
+            </SegmentedRow>
+          {/each}
+        </SegmentedList>
+      </section>
+    {:else if unconfiguredVendors.length === 0}
+      <EmptyState
+        icon={Building2}
+        title="No vendors set up yet"
+        description="Add vendors like West Coast Products, McMaster-Carr, REV, or Zoro to track team accounts, tax exemption, and Quick-Buy CSV exports."
+      >
+        {#snippet action()}
+          {#if admin}
+            <button type="button" class="btn btn-filled" onclick={() => (vendorEdit = {})}>
+              <Plus size={16} />
+              <span>Add vendor</span>
+            </button>
+          {/if}
+        {/snippet}
+      </EmptyState>
+    {/if}
+
+    {#if unconfiguredVendors.length > 0}
+      <section class="space-y-2.5">
+        <SectionHeader
+          title="Used in requests (not set up yet)"
+          subtitle="Set up team accounts and tax exemption before ordering"
+        />
+        <SegmentedList ariaLabel="Unconfigured vendors">
+          {#each unconfiguredVendors as uv (uv.name)}
+            <SegmentedRow
+              title={uv.name}
+              subtitle={`${uv.count} ${uv.count === 1 ? 'request or order' : 'requests & orders'}`}
+            >
+              {#snippet trailing()}
+                <div class="flex items-center gap-2">
+                  <StatusPill tone="warning" size="sm">Not set up</StatusPill>
+                  {#if admin}
+                    <button
+                      type="button"
+                      class="btn btn-tonal btn-sm"
+                      onclick={() => (vendorEdit = { initialName: uv.name })}
+                    >
+                      Set up
+                    </button>
+                  {/if}
+                </div>
+              {/snippet}
+            </SegmentedRow>
+          {/each}
+        </SegmentedList>
+      </section>
+    {/if}
   {/if}
 </div>
 
 {#if edit && !viewer}
   <RequestModal
-    request={edit === 'new' ? undefined : edit}
+    request={edit.request}
+    initialProjectId={edit.initialProjectId}
     onclose={() => (edit = undefined)}
     onsaved={() => {
       edit = undefined;
@@ -449,7 +1117,13 @@
     }}
   />
 {/if}
-{#if review && !viewer}<ReviewModal request={review} onclose={() => (review = undefined)} />{/if}
+{#if review && !viewer}
+  <ReviewModal
+    request={review.request}
+    batch={review.batch}
+    onclose={() => (review = undefined)}
+  />
+{/if}
 {#if checkout && admin}
   <CheckoutModal
     {...checkout}
@@ -472,4 +1146,19 @@
     }}
   />
 {/if}
-{#if receiving && !viewer}<ReceiveModal {...receiving} onclose={() => (receiving = undefined)} />{/if}
+{#if receiving && !viewer}
+  <ReceiveModal {...receiving} onclose={() => (receiving = undefined)} />
+{/if}
+{#if vendorEdit && admin}
+  <VendorModal
+    vendor={vendorEdit.vendor}
+    initialName={vendorEdit.initialName}
+    onclose={() => (vendorEdit = undefined)}
+  />
+{/if}
+{#if projectEdit && !viewer}
+  <ProjectModal
+    project={projectEdit === 'new' ? undefined : projectEdit}
+    onclose={() => (projectEdit = undefined)}
+  />
+{/if}
