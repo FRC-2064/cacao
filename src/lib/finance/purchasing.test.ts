@@ -66,8 +66,8 @@ describe('buildQuickBuyExport', () => {
       { vendorName: 'West Coast Products', format: 'wcp_csv' }
     );
     expect(out.mode).toBe('csv');
-    expect(out.filename).toBe('west-coast-products-quick-order.csv');
-    expect(out.content).toBe('SKU,QTY\nWCP-0940,8\nWCP-0252,2');
+    expect(out.filename).toBe('west-coast-products-quick-buy.csv');
+    expect(out.content).toBe('"SKU","QTY"\n"WCP-0940","8"\n"WCP-0252","2"');
     expect(out.rowCount).toBe(2);
     expect(out.totalUnits).toBe(10);
     expect(out.missingPartItems.map((r) => r._id)).toEqual(['r4']);
@@ -139,17 +139,41 @@ describe('parseBatchItems', () => {
     ]);
   });
 
-  test('parses CSV rows with quoted titles', () => {
-    const csv = `Item,Vendor,SKU,Qty,Price,URL\n"Caster, 6 in",The Caster Guy,14938,1,44.50,https://thecasterguy.com/14938`;
-    expect(parseBatchItems(csv)).toEqual([
+  test('parses WCP Quick Buy quoted SKU,QTY CSV and infers vendor', () => {
+    const wcpCsv = `"SKU","QTY"\n"WCP-0914","4"\n"WCP-1023","4"\n"WCP-1554","20"`;
+    expect(parseBatchItems(wcpCsv)).toEqual([
       {
-        title: 'Caster, 6 in',
-        vendor: 'The Caster Guy',
-        partNumber: '14938',
-        quantity: 1,
-        unitPrice: '44.50',
-        itemLink: 'https://thecasterguy.com/14938'
+        title: '',
+        vendor: 'West Coast Products',
+        partNumber: 'WCP-0914',
+        quantity: 4,
+        unitPrice: '',
+        itemLink: ''
+      },
+      {
+        title: '',
+        vendor: 'West Coast Products',
+        partNumber: 'WCP-1023',
+        quantity: 4,
+        unitPrice: '',
+        itemLink: ''
+      },
+      {
+        title: '',
+        vendor: 'West Coast Products',
+        partNumber: 'WCP-1554',
+        quantity: 20,
+        unitPrice: '',
+        itemLink: ''
       }
+    ]);
+  });
+
+  test('parses headerless SKU + QTY lines for REV and AndyMark', () => {
+    const text = `REV-21-1652\t2\nam-3104\t5`;
+    expect(parseBatchItems(text)).toEqual([
+      { title: '', vendor: 'REV Robotics', partNumber: 'REV-21-1652', quantity: 2, unitPrice: '', itemLink: '' },
+      { title: '', vendor: 'AndyMark', partNumber: 'am-3104', quantity: 5, unitPrice: '', itemLink: '' }
     ]);
   });
 });

@@ -1,12 +1,18 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { Banner, Card, Checkbox, M3Input, M3Modal, M3Select, M3Textarea } from '@frc2064/ui';
-  import { ClipboardPaste, Plus, Trash2 } from 'lucide-svelte';
+  import { ClipboardPaste, Plus, Search, Sparkles, Trash2 } from 'lucide-svelte';
+  import { getConvexClient } from '$lib/convex/client';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { PurchaseRequest, ExpenseCategory } from '$lib/types';
   import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
   import { formatUSD } from '$lib/finance/currency';
-  import { canonicalVendorName, parseBatchItems, vendorKey } from '$lib/finance/purchasing';
+  import {
+    canonicalVendorName,
+    inferVendorFromSkuOrUrl,
+    parseBatchItems,
+    vendorKey
+  } from '$lib/finance/purchasing';
   import { defaultSeasonId, seasonIdOptions } from '../finance/seasons';
   import { api, ref, save, type Id } from './actions';
 
@@ -80,6 +86,8 @@
   let showPaste = $state(false);
   let pasteText = $state('');
   let pasteNotice = $state('');
+  let lookingUp = $state(false);
+  let lookupStatus = $state('');
   let busy = $state(false);
   let error = $state('');
   let confirmed = $state(false);
@@ -158,17 +166,92 @@
     items = items.filter((item) => item.key !== key);
   }
 
+  function canLookupRow(item: DraftItem): boolean {
+    return Boolean(
+      inferVendorFromSkuOrUrl(item.partNumber, item.itemLink) ||
+        (item.partNumber.trim() &&
+          /(west coast|wcp|rev|andymark|thrifty|swerve drive specialties)/i.test(item.vendor))
+    );
+  }
+
+  const lookupableMissingKeys = $derived(
+    items
+      .filter((item) => canLookupRow(item) && (!item.title.trim() || !String(item.price).trim()))
+      .map((item) => item.key)
+  );
+
+  async function lookupRows(targetKeys: number[]) {
+    if (lookingUp || !targetKeys.length) return;
+    const client = getConvexClient();
+    if (!client) {
+      lookupStatus = 'Connect to Cacao to look up parts.';
+      return;
+    }
+    const keySet = new Set(targetKeys);
+    const targets = items.filter((i) => keySet.has(i.key) && canLookupRow(i));
+    if (!targets.length) {
+      lookupStatus = 'Enter a WCP, REV, AndyMark, Thrifty Bot, or SDS SKU or product link to look up.';
+      return;
+    }
+    lookingUp = true;
+    lookupStatus = `Looking up ${targets.length} ${targets.length === 1 ? 'part' : 'parts'}…`;
+    let resolved = 0;
+    let failed = 0;
+    try {
+      for (let offset = 0; offset < targets.length; offset += 25) {
+        const chunk = targets.slice(offset, offset + 25);
+        const results = await client.action(api.partLookup.lookupParts, {
+          queries: chunk.map((i) => ({
+            sku: i.partNumber.trim() || undefined,
+            url: i.itemLink.trim() || undefined,
+            vendor: i.vendor.trim() || undefined
+          }))
+        });
+        const byKey = new Map(chunk.map((item, idx) => [item.key, results[idx]]));
+        items = items.map((item) => {
+          const hit = byKey.get(item.key);
+          if (!hit) return item;
+          if (!hit.ok) {
+            failed++;
+            return item;
+          }
+          resolved++;
+          return {
+            ...item,
+            title: hit.title || item.title,
+            vendor: hit.vendor ? canonicalVendorName(hit.vendor, cacao.purchasing.vendors) : item.vendor,
+            partNumber: hit.partNumber || item.partNumber,
+            price: hit.unitCents ? (hit.unitCents / 100).toFixed(2) : item.price,
+            itemLink: hit.itemLink || item.itemLink
+          };
+        });
+      }
+      if (resolved > 0 && failed === 0) {
+        lookupStatus = `Filled ${resolved} ${resolved === 1 ? 'part' : 'parts'} automatically.`;
+      } else if (resolved > 0) {
+        lookupStatus = `Filled ${resolved} of ${targets.length} parts — review the remaining ${failed} manually.`;
+      } else {
+        lookupStatus = 'No matching catalog items found. Enter details manually.';
+      }
+    } catch {
+      lookupStatus = 'Part lookup failed. You can still enter details manually.';
+    } finally {
+      lookingUp = false;
+    }
+  }
+
   function applyPaste() {
     const parsed = parseBatchItems(pasteText);
     if (!parsed.length) {
-      pasteNotice = 'Could not find any item rows. Paste a CSV, spreadsheet rows, or a Markdown table.';
+      pasteNotice =
+        'Could not find any rows. Paste a WCP Quick Buy CSV ("SKU","QTY"), spreadsheet rows, or a Markdown table.';
       return;
     }
     const existingFilled = items.filter((i) => i.title.trim() || i.vendor.trim() || i.partNumber.trim());
     const added: DraftItem[] = parsed.map((row) => ({
       key: nextKey++,
       title: row.title,
-      vendor: row.vendor,
+      vendor: row.vendor ? canonicalVendorName(row.vendor, cacao.purchasing.vendors) : '',
       quantity: row.quantity,
       price: row.unitPrice,
       partNumber: row.partNumber,
@@ -178,6 +261,12 @@
     pasteText = '';
     pasteNotice = '';
     showPaste = false;
+    const autoKeys = added
+      .filter((row) => canLookupRow(row) && (!row.title.trim() || !String(row.price).trim()))
+      .map((row) => row.key);
+    if (autoKeys.length > 0) {
+      void lookupRows(autoKeys);
+    }
   }
 
   async function submit(event: SubmitEvent) {
@@ -322,15 +411,26 @@
         </p>
         {#if !initial}
           <div class="flex flex-wrap items-center gap-1.5">
+            {#if lookupableMissingKeys.length > 0}
+              <button
+                type="button"
+                class="btn btn-tonal btn-sm"
+                disabled={lookingUp}
+                onclick={() => void lookupRows(lookupableMissingKeys)}
+              >
+                <Sparkles size={15} />
+                <span>{lookingUp ? 'Looking up…' : `Look up (${lookupableMissingKeys.length})`}</span>
+              </button>
+            {/if}
             <button
               type="button"
               class="btn btn-text btn-sm"
               onclick={() => (showPaste = !showPaste)}
             >
               <ClipboardPaste size={15} />
-              <span>{showPaste ? 'Hide paste' : 'Paste table / CSV'}</span>
+              <span>{showPaste ? 'Hide paste' : 'Paste WCP CSV / table'}</span>
             </button>
-            <button type="button" class="btn btn-tonal btn-sm" onclick={addRow}>
+            <button type="button" class="btn btn-secondary btn-sm" onclick={addRow}>
               <Plus size={15} />
               <span>Add item</span>
             </button>
@@ -338,14 +438,23 @@
         {/if}
       </div>
 
+      {#if lookupStatus}
+        <Banner tone="info" dismissible ondismiss={() => (lookupStatus = '')}>
+          {lookupStatus}
+        </Banner>
+      {/if}
+
       {#if showPaste && !initial}
         <Card variant="recessed" padding="md" class="space-y-2.5">
           <M3Textarea
-            label="Paste rows (Markdown table, spreadsheet, or CSV)"
-            placeholder="Item | Vendor | Part # | Qty | Unit Est. | Link"
+            label="Paste WCP Quick Buy CSV, spreadsheet rows, or Markdown table"
+            placeholder={'"SKU","QTY"\n"WCP-0914","4"\n"WCP-1023","4"'}
             bind:value={pasteText}
             rows={4}
           />
+          <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+            WCP, REV, AndyMark, Thrifty Bot, and SDS SKUs or links auto-fill names, prices, and links on import.
+          </p>
           {#if pasteNotice}<Banner tone="warning">{pasteNotice}</Banner>{/if}
           <div class="flex justify-end gap-2">
             <button type="button" class="btn btn-text btn-sm" onclick={() => (showPaste = false)}>
@@ -354,7 +463,7 @@
             <button
               type="button"
               class="btn btn-tonal btn-sm"
-              disabled={!pasteText.trim()}
+              disabled={!pasteText.trim() || lookingUp}
               onclick={applyPaste}
             >
               Import rows
@@ -366,20 +475,35 @@
       <div class="space-y-2.5">
         {#each items as item, idx (item.key)}
           <Card variant="recessed" padding="md" class="space-y-3">
-            {#if !initial && items.length > 1}
+            {#if (!initial && items.length > 1) || canLookupRow(item)}
               <div class="flex items-center justify-between gap-2">
                 <span class="type-label" style="color: var(--color-on-surface-variant)">
-                  Item {idx + 1}
+                  {items.length > 1 ? `Item ${idx + 1}` : 'Catalog lookup'}
                 </span>
-                <button
-                  type="button"
-                  class="icon-btn icon-btn-sm"
-                  aria-label={`Remove item ${idx + 1}`}
-                  title="Remove item"
-                  onclick={() => removeRow(item.key)}
-                >
-                  <Trash2 size={15} />
-                </button>
+                <div class="flex items-center gap-1">
+                  {#if canLookupRow(item)}
+                    <button
+                      type="button"
+                      class="btn btn-text btn-sm"
+                      disabled={lookingUp}
+                      onclick={() => void lookupRows([item.key])}
+                    >
+                      <Search size={14} />
+                      <span>{lookingUp ? 'Looking up…' : 'Look up'}</span>
+                    </button>
+                  {/if}
+                  {#if !initial && items.length > 1}
+                    <button
+                      type="button"
+                      class="icon-btn icon-btn-sm"
+                      aria-label={`Remove item ${idx + 1}`}
+                      title="Remove item"
+                      onclick={() => removeRow(item.key)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  {/if}
+                </div>
               </div>
             {/if}
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
