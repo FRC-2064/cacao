@@ -1,76 +1,248 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Banner, Checkbox, M3Input, M3Modal, M3Select, M3Textarea } from '@frc2064/ui';
+  import { Banner, Card, Checkbox, M3Input, M3Modal, M3Select, M3Textarea } from '@frc2064/ui';
+  import { ClipboardPaste, Plus, Trash2 } from 'lucide-svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { PurchaseRequest, ExpenseCategory } from '$lib/types';
   import { EXPENSE_FORM_CATEGORIES, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
   import { formatUSD } from '$lib/finance/currency';
-  import { vendorKey } from '$lib/finance/purchasing';
+  import { canonicalVendorName, parseBatchItems, vendorKey } from '$lib/finance/purchasing';
   import { defaultSeasonId, seasonIdOptions } from '../finance/seasons';
   import { api, ref, save, type Id } from './actions';
 
+  interface DraftItem {
+    key: number;
+    title: string;
+    vendor: string;
+    quantity: string | number;
+    price: string | number;
+    partNumber: string;
+    itemLink: string;
+  }
+
   let {
     request,
+    initialProjectId,
     onclose,
     onsaved
   }: {
     request?: PurchaseRequest;
+    initialProjectId?: string;
     onclose: () => void;
     onsaved: () => void;
   } = $props();
+
   const initial = untrack(() => request);
-  let title = $state(initial?.title ?? '');
-  let vendor = $state(initial?.vendor ?? '');
-  let quantity = $state<string | number>(initial?.quantity ?? 1);
-  let price = $state<string | number>(initial ? initial.unitCents / 100 : '');
-  let partNumber = $state(initial?.partNumber ?? '');
-  let itemLink = $state(initial?.itemLink ?? '');
-  let subsystem = $state(initial?.subsystem ?? '');
-  let purpose = $state(initial?.purpose ?? '');
-  let neededBy = $state(initial?.neededBy ?? '');
-  let category = $state<ExpenseCategory>(initial?.category ?? 'robot_parts');
-  let seasonId = $state(
-    initial?.seasonId ?? untrack(() => defaultSeasonId(cacao.seasons, cacao.selectedSeason))
+  const startProjectId = untrack(() => initial?.projectId ?? initialProjectId ?? '');
+  const startProject = untrack(() =>
+    startProjectId ? cacao.purchasing.projects.find((p) => p._id === startProjectId) : undefined
   );
+
+  let nextKey = 1;
+  const blankItem = (): DraftItem => ({
+    key: nextKey++,
+    title: '',
+    vendor: '',
+    quantity: 1,
+    price: '',
+    partNumber: '',
+    itemLink: ''
+  });
+
+  let seasonId = $state(
+    initial?.seasonId ??
+      startProject?.seasonId ??
+      untrack(() => defaultSeasonId(cacao.seasons, cacao.selectedSeason))
+  );
+  let projectChoice = $state(startProjectId);
+  let newProjectName = $state('');
+  let category = $state<ExpenseCategory>(initial?.category ?? startProject?.category ?? 'robot_parts');
+  let neededBy = $state(initial?.neededBy ?? startProject?.neededBy ?? '');
+  let purpose = $state(initial?.purpose ?? startProject?.description ?? '');
+  let subsystem = $state(initial?.subsystem ?? '');
+
+  let items = $state<DraftItem[]>(
+    initial
+      ? [
+          {
+            key: nextKey++,
+            title: initial.title,
+            vendor: initial.vendor,
+            quantity: initial.quantity,
+            price: initial.unitCents / 100,
+            partNumber: initial.partNumber ?? '',
+            itemLink: initial.itemLink ?? ''
+          }
+        ]
+      : [blankItem()]
+  );
+
+  let showPaste = $state(false);
+  let pasteText = $state('');
+  let pasteNotice = $state('');
   let busy = $state(false);
   let error = $state('');
   let confirmed = $state(false);
-  const unitCents = $derived(Math.round(Number(price) * 100));
-  const duplicate = $derived(
-    cacao.purchasing.requests.find(
-      (r) =>
-        r._id !== initial?._id &&
-        r.seasonId === seasonId &&
-        (r.status === 'pending' || (r.status === 'approved' && r.received < r.quantity)) &&
-        vendorKey(r.vendor) === vendorKey(vendor) &&
-        ((partNumber.trim() && vendorKey(partNumber) === vendorKey(r.partNumber ?? '')) ||
-          (itemLink.trim() && itemLink.trim() === r.itemLink) ||
-          (title.trim() && vendorKey(title) === vendorKey(r.title)))
+
+  const seasonProjects = $derived(
+    cacao.purchasing.projects.filter(
+      (p) => p.seasonId === seasonId && (!p.archived || p._id === projectChoice)
     )
   );
 
+  const projectOptions = $derived([
+    { value: '', label: 'Standalone (no project)' },
+    ...(!initial ? [{ value: '__new__', label: '+ Create new project…' }] : []),
+    ...seasonProjects.map((p) => ({ value: p._id, label: p.name }))
+  ]);
+
+  const totalCents = $derived(
+    items.reduce((sum, item) => {
+      const unit = Math.round(Number(item.price) * 100);
+      const qty = Number(item.quantity);
+      return Number.isFinite(unit) && unit > 0 && Number.isFinite(qty) && qty > 0
+        ? sum + unit * qty
+        : sum;
+    }, 0)
+  );
+
+  const duplicates = $derived.by(() => {
+    const found: { draft: DraftItem; existing: PurchaseRequest }[] = [];
+    for (const item of items) {
+      if (!item.vendor.trim() || (!item.title.trim() && !item.partNumber.trim() && !item.itemLink.trim())) {
+        continue;
+      }
+      const itemVendorKey = vendorKey(canonicalVendorName(item.vendor, cacao.purchasing.vendors));
+      const match = cacao.purchasing.requests.find(
+        (r) =>
+          r._id !== initial?._id &&
+          r.seasonId === seasonId &&
+          (r.status === 'pending' || (r.status === 'approved' && r.received < r.quantity)) &&
+          vendorKey(canonicalVendorName(r.vendor, cacao.purchasing.vendors)) === itemVendorKey &&
+          ((item.partNumber.trim() &&
+            vendorKey(item.partNumber) === vendorKey(r.partNumber ?? '')) ||
+            (item.itemLink.trim() && item.itemLink.trim() === r.itemLink) ||
+            (item.title.trim() && vendorKey(item.title) === vendorKey(r.title)))
+      );
+      if (match) found.push({ draft: item, existing: match });
+    }
+    return found;
+  });
+
+  function handleProjectChange() {
+    if (projectChoice === '__new__' || !projectChoice) return;
+    const proj = seasonProjects.find((p) => p._id === projectChoice);
+    if (!proj || initial) return;
+    category = proj.category;
+    if (!neededBy && proj.neededBy) neededBy = proj.neededBy;
+    if (!purpose.trim() && proj.description) purpose = proj.description;
+  }
+
+  function handleSeasonChange() {
+    if (
+      projectChoice &&
+      projectChoice !== '__new__' &&
+      !cacao.purchasing.projects.some((p) => p._id === projectChoice && p.seasonId === seasonId)
+    ) {
+      projectChoice = '';
+    }
+  }
+
+  function addRow() {
+    const lastVendor = items[items.length - 1]?.vendor ?? '';
+    items = [...items, { ...blankItem(), vendor: lastVendor }];
+  }
+
+  function removeRow(key: number) {
+    if (items.length <= 1) return;
+    items = items.filter((item) => item.key !== key);
+  }
+
+  function applyPaste() {
+    const parsed = parseBatchItems(pasteText);
+    if (!parsed.length) {
+      pasteNotice = 'Could not find any item rows. Paste a CSV, spreadsheet rows, or a Markdown table.';
+      return;
+    }
+    const existingFilled = items.filter((i) => i.title.trim() || i.vendor.trim() || i.partNumber.trim());
+    const added: DraftItem[] = parsed.map((row) => ({
+      key: nextKey++,
+      title: row.title,
+      vendor: row.vendor,
+      quantity: row.quantity,
+      price: row.unitPrice,
+      partNumber: row.partNumber,
+      itemLink: row.itemLink
+    }));
+    items = [...existingFilled, ...added];
+    pasteText = '';
+    pasteNotice = '';
+    showPaste = false;
+  }
+
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || (duplicate && !confirmed)) return;
+    if (busy || (duplicates.length > 0 && !confirmed)) return;
+    if (projectChoice === '__new__' && !newProjectName.trim()) {
+      error = 'Enter a name for the new project.';
+      return;
+    }
+    error = '';
     busy = true;
-    error = await save(
-      (c) =>
-        c.mutation(api.purchasing.submit, {
-          title,
-          vendor,
-          quantity: Number(quantity),
-          unitCents,
-          category,
-          purpose,
-          neededBy,
-          partNumber: partNumber.trim() || undefined,
-          itemLink: itemLink.trim() || undefined,
-          subsystem: subsystem.trim() || undefined,
-          seasonId: seasonId as Id<'seasons'>,
-          edit: initial && ref(initial)
-        }),
-      initial ? 'Request updated' : 'Request sent for review'
-    );
+
+    if (initial) {
+      const first = items[0];
+      const unitCents = Math.round(Number(first.price) * 100);
+      error = await save(
+        (c) =>
+          c.mutation(api.purchasing.submit, {
+            title: first.title,
+            vendor: first.vendor,
+            quantity: Number(first.quantity),
+            unitCents,
+            category,
+            purpose,
+            neededBy,
+            partNumber: first.partNumber.trim() || undefined,
+            itemLink: first.itemLink.trim() || undefined,
+            subsystem: subsystem.trim() || undefined,
+            projectId:
+              projectChoice && projectChoice !== '__new__'
+                ? (projectChoice as Id<'purchaseProjects'>)
+                : undefined,
+            seasonId: seasonId as Id<'seasons'>,
+            edit: ref(initial)
+          }),
+        'Request updated'
+      );
+    } else {
+      const payload = items.map((item) => ({
+        title: item.title,
+        vendor: item.vendor,
+        quantity: Number(item.quantity),
+        unitCents: Math.round(Number(item.price) * 100),
+        partNumber: item.partNumber.trim() || undefined,
+        itemLink: item.itemLink.trim() || undefined
+      }));
+      error = await save(
+        (c) =>
+          c.mutation(api.purchasing.submitBatch, {
+            seasonId: seasonId as Id<'seasons'>,
+            category,
+            purpose,
+            neededBy,
+            subsystem: subsystem.trim() || undefined,
+            projectId:
+              projectChoice && projectChoice !== '__new__'
+                ? (projectChoice as Id<'purchaseProjects'>)
+                : undefined,
+            newProjectName: projectChoice === '__new__' ? newProjectName.trim() : undefined,
+            items: payload
+          }),
+        payload.length === 1 ? 'Request sent for review' : `${payload.length} requests sent for review`
+      );
+    }
+
     busy = false;
     if (!error) {
       const label = cacao.seasons.find((s) => s._id === seasonId)?.label;
@@ -84,49 +256,231 @@
   open
   {onclose}
   title={initial ? 'Edit request' : 'New purchase request'}
-  maxWidth="lg"
-  description="Item and vendor are public. Keep personal details out of these fields."
+  maxWidth="xl"
+  description="Group items under a project so mentors can review the batch together while ordering by vendor."
 >
   <form class="space-y-4 type-num" onsubmit={submit}>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <M3Input label="Item" bind:value={title} required />
-      <M3Input label="Vendor" bind:value={vendor} required />
-      <M3Input label="Quantity" type="number" min={1} step={1} bind:value={quantity} required />
-      <M3Input
-        label="Estimated unit price ($)"
-        type="number"
-        min={0.01}
-        step={0.01}
-        bind:value={price}
+    <Card variant="recessed" padding="md" class="space-y-3">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <M3Select
+          label="Project"
+          bind:value={projectChoice}
+          options={projectOptions}
+          onchange={handleProjectChange}
+        />
+        {#if projectChoice === '__new__'}
+          <M3Input
+            label="New project name"
+            placeholder="e.g. Pit / Battery Cart"
+            bind:value={newProjectName}
+            required
+          />
+        {:else}
+          <M3Input
+            label="Subsystem / tag (optional)"
+            placeholder="e.g. Intake, Electrical"
+            bind:value={subsystem}
+          />
+        {/if}
+        <M3Input label="Needed by" type="date" bind:value={neededBy} required />
+        <M3Select
+          label="Category"
+          bind:value={category}
+          options={EXPENSE_FORM_CATEGORIES.map((value) => ({
+            value,
+            label: EXPENSE_CATEGORY_META[value].label
+          }))}
+        />
+        <M3Select
+          label="Season"
+          bind:value={seasonId}
+          options={seasonIdOptions(cacao.seasons)}
+          onchange={handleSeasonChange}
+          required
+        />
+        {#if projectChoice === '__new__'}
+          <M3Input
+            label="Subsystem / tag (optional)"
+            placeholder="e.g. Intake, Electrical"
+            bind:value={subsystem}
+          />
+        {/if}
+      </div>
+      <M3Textarea
+        label="What is this for?"
+        placeholder="Brief note for mentors reviewing this request"
+        bind:value={purpose}
+        rows={2}
         required
       />
-      <M3Input label="Part number (optional)" bind:value={partNumber} />
-      <M3Input label="Product link (optional)" type="url" bind:value={itemLink} />
-      <M3Input label="Subsystem (optional)" bind:value={subsystem} />
-      <M3Input label="Needed by" type="date" bind:value={neededBy} required />
-      <M3Select
-        label="Category"
-        bind:value={category}
-        options={EXPENSE_FORM_CATEGORIES.map((value) => ({
-          value,
-          label: EXPENSE_CATEGORY_META[value].label
-        }))}
-      />
-      <M3Select label="Season" bind:value={seasonId} options={seasonIdOptions(cacao.seasons)} required />
+    </Card>
+
+    <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="type-title">
+          {initial ? 'Item details' : `Items (${items.length})`}
+        </p>
+        {#if !initial}
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              class="btn btn-text btn-sm"
+              onclick={() => (showPaste = !showPaste)}
+            >
+              <ClipboardPaste size={15} />
+              <span>{showPaste ? 'Hide paste' : 'Paste table / CSV'}</span>
+            </button>
+            <button type="button" class="btn btn-tonal btn-sm" onclick={addRow}>
+              <Plus size={15} />
+              <span>Add item</span>
+            </button>
+          </div>
+        {/if}
+      </div>
+
+      {#if showPaste && !initial}
+        <Card variant="recessed" padding="md" class="space-y-2.5">
+          <M3Textarea
+            label="Paste rows (Markdown table, spreadsheet, or CSV)"
+            placeholder="Item | Vendor | Part # | Qty | Unit Est. | Link"
+            bind:value={pasteText}
+            rows={4}
+          />
+          {#if pasteNotice}<Banner tone="warning">{pasteNotice}</Banner>{/if}
+          <div class="flex justify-end gap-2">
+            <button type="button" class="btn btn-text btn-sm" onclick={() => (showPaste = false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="btn btn-tonal btn-sm"
+              disabled={!pasteText.trim()}
+              onclick={applyPaste}
+            >
+              Import rows
+            </button>
+          </div>
+        </Card>
+      {/if}
+
+      <div class="space-y-2.5">
+        {#each items as item, idx (item.key)}
+          <Card variant="recessed" padding="md" class="space-y-3">
+            {#if !initial && items.length > 1}
+              <div class="flex items-center justify-between gap-2">
+                <span class="type-label" style="color: var(--color-on-surface-variant)">
+                  Item {idx + 1}
+                </span>
+                <button
+                  type="button"
+                  class="icon-btn icon-btn-sm"
+                  aria-label={`Remove item ${idx + 1}`}
+                  title="Remove item"
+                  onclick={() => removeRow(item.key)}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            {/if}
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              <div class="sm:col-span-2 lg:col-span-3">
+                <M3Input
+                  id={`req-title-${item.key}`}
+                  label="Item"
+                  placeholder="e.g. Hex bearings"
+                  bind:value={item.title}
+                  required
+                />
+              </div>
+              <div class="sm:col-span-2 lg:col-span-3">
+                <M3Input
+                  id={`req-vendor-${item.key}`}
+                  label="Vendor"
+                  placeholder="e.g. West Coast Products"
+                  bind:value={item.vendor}
+                  required
+                />
+              </div>
+              <div class="lg:col-span-2">
+                <M3Input
+                  id={`req-part-${item.key}`}
+                  label="Part # / SKU"
+                  placeholder="For Quick Buy CSV"
+                  bind:value={item.partNumber}
+                />
+              </div>
+              <div>
+                <M3Input
+                  id={`req-qty-${item.key}`}
+                  label="Qty"
+                  type="number"
+                  min={1}
+                  step={1}
+                  bind:value={item.quantity}
+                  required
+                />
+              </div>
+              <div class="lg:col-span-1">
+                <M3Input
+                  id={`req-price-${item.key}`}
+                  label="Unit ($)"
+                  type="number"
+                  min={0.01}
+                  step={0.01}
+                  bind:value={item.price}
+                  required
+                />
+              </div>
+              <div class="sm:col-span-2 lg:col-span-2">
+                <M3Input
+                  id={`req-link-${item.key}`}
+                  label="Product link"
+                  type="url"
+                  placeholder="https://…"
+                  bind:value={item.itemLink}
+                />
+              </div>
+            </div>
+          </Card>
+        {/each}
+      </div>
+
+      {#if !initial}
+        <button type="button" class="btn btn-surface w-full" onclick={addRow}>
+          <Plus size={16} />
+          <span>Add another item</span>
+        </button>
+      {/if}
     </div>
-    <M3Textarea label="What do you need it for?" bind:value={purpose} rows={2} required />
-    {#if duplicate}
+
+    {#if duplicates.length > 0}
       <Banner tone="warning">
-        {duplicate.title} already has an open request for {duplicate.quantity} from {duplicate.vendor}.
-        <Checkbox label="These are additional units" bind:checked={confirmed} />
+        <div class="space-y-2">
+          <p>
+            {duplicates.length === 1
+              ? `${duplicates[0].existing.title} already has an open request for ${duplicates[0].existing.quantity} from ${duplicates[0].existing.vendor}.`
+              : `${duplicates.length} items match open requests already in Purchasing.`}
+          </p>
+          <Checkbox label="These are additional units" bind:checked={confirmed} />
+        </div>
       </Banner>
     {/if}
     {#if error}<Banner tone="error">{error}</Banner>{/if}
+
     <div class="flex flex-wrap items-center justify-end gap-2">
-      <span class="type-title mr-auto">Estimate {formatUSD((unitCents * Number(quantity)) / 100)}</span>
+      <span class="type-title mr-auto">
+        Estimate {formatUSD(totalCents / 100)}
+      </span>
       <button class="btn btn-text" type="button" onclick={onclose}>Cancel</button>
-      <button class="btn btn-filled" disabled={busy || !seasonId || (!!duplicate && !confirmed)}>
-        {initial ? 'Save changes' : 'Submit request'}
+      <button
+        class="btn btn-filled"
+        disabled={busy || !seasonId || (duplicates.length > 0 && !confirmed)}
+      >
+        {initial
+          ? 'Save changes'
+          : items.length === 1
+            ? 'Submit request'
+            : `Submit ${items.length} items`}
       </button>
     </div>
   </form>

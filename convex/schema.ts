@@ -2,6 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
   accountKeyValidator, purchaseFields, purchaseStatus,
+  vendorQuickOrderFormatValidator, vendorAccountStatusValidator, vendorTaxExemptStatusValidator,
   receiptFields, receiptStatus, receiptSourceValidator, receiptMimeTypeValidator,
   auditActionValidator,
   depositStatusValidator,
@@ -186,6 +187,38 @@ export default defineSchema({
     ),
   }).index("by_user_id", ["userId"]),
 
+  purchaseProjects: defineTable({
+    name: v.string(),
+    normalizedKey: v.string(),
+    seasonId: v.id("seasons"),
+    category: expenseCategoryValidator,
+    description: v.optional(v.string()),
+    neededBy: v.optional(v.string()),
+    archived: v.boolean(),
+    createdById: v.id("users"),
+    updatedAt: v.number(),
+  })
+    .index("by_season", ["seasonId"])
+    .index("by_season_key", ["seasonId", "normalizedKey"]),
+
+  purchaseVendors: defineTable({
+    name: v.string(),
+    normalizedKey: v.string(),
+    aliases: v.array(v.string()),
+    website: v.optional(v.string()),
+    quickOrderUrl: v.optional(v.string()),
+    quickOrderFormat: vendorQuickOrderFormatValidator,
+    accountStatus: vendorAccountStatusValidator,
+    accountEmail: v.optional(v.string()),
+    accountNumber: v.optional(v.string()),
+    taxExemptStatus: vendorTaxExemptStatusValidator,
+    taxExemptExpires: v.optional(v.string()),
+    taxExemptNotes: v.optional(v.string()),
+    notes: v.optional(v.string()),
+    updatedAt: v.number(),
+    updatedById: v.id("users"),
+  }).index("by_key", ["normalizedKey"]),
+
   purchaseRequests: defineTable({
     ...purchaseFields,
     requesterId: v.id("users"),
@@ -197,7 +230,11 @@ export default defineSchema({
     approvedAt: v.optional(v.number()),
     buyerId: v.optional(v.id("users")),
     reason: v.optional(v.string()),
-  }).index("by_season", ["seasonId"]).index("by_queue", ["status", "vendor"]).index("by_grant", ["grantId"]),
+  })
+    .index("by_season", ["seasonId"])
+    .index("by_queue", ["status", "vendor"])
+    .index("by_grant", ["grantId"])
+    .index("by_project", ["projectId"]),
 
   purchaseOrders: defineTable({
     vendor: v.string(),

@@ -48,7 +48,7 @@ import type {
   DismissedDonorPair,
   Donor,
   DonorGroup,
-  Expense, PurchaseRequest, PurchaseOrder, PurchaseLine,
+  Expense, PurchaseRequest, PurchaseOrder, PurchaseLine, PurchaseProject, PurchaseVendor,
   Grant,
   HcbCategoryRow,
   IncomeDeposit,
@@ -101,6 +101,8 @@ type Purchasing = FunctionReturnType<typeof api.purchasing.list>;
 type _Request = Expect<Assignable<Row<Purchasing['requests']>, PurchaseRequest>>;
 type _Order = Expect<Assignable<Row<Purchasing['orders']>, PurchaseOrder>>;
 type _OrderLine = Expect<Assignable<Row<Row<Purchasing['orders']>['lines']>, PurchaseLine>>;
+type _Project = Expect<Assignable<Row<Purchasing['projects']>, PurchaseProject>>;
+type _Vendor = Expect<Assignable<Row<Purchasing['vendors']>, PurchaseVendor>>;
 type _Expense = Expect<Assignable<Row<FunctionReturnType<typeof api.expenses.list>>, Expense>>;
 type _IncomeDeposit = Expect<Assignable<Row<FunctionReturnType<typeof api.income.list>>, IncomeDeposit>>;
 type _Sponsor = Expect<Assignable<Row<FunctionReturnType<typeof api.sponsors.list>>, Sponsor>>;

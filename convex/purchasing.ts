@@ -4,7 +4,14 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
 import { assertRef, logAudit } from "./lib";
-import { accountKeyValidator, purchaseFields } from "./validators";
+import {
+  accountKeyValidator,
+  expenseCategoryValidator,
+  purchaseFields,
+  vendorAccountStatusValidator,
+  vendorQuickOrderFormatValidator,
+  vendorTaxExemptStatusValidator,
+} from "./validators";
 
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new ConvexError(message);
@@ -27,6 +34,37 @@ export const vendorReference = (vendor: string, reference: string) =>
   JSON.stringify([key(vendor), key(reference)]);
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
 const requestRef = { id: v.id("purchaseRequests"), version: v.number() };
+
+function publicUrl(raw: string | undefined, message = "Enter a valid URL.") {
+  if (!raw?.trim()) return undefined;
+  const value = text(raw, 2048);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConvexError(message);
+  }
+  check(["http:", "https:"].includes(url.protocol) && !url.username && !url.password, message);
+  return value;
+}
+
+async function vendorLookupMap(ctx: MutationCtx) {
+  const vendors = await ctx.db.query("purchaseVendors").collect();
+  const byAlias = new Map<string, string>();
+  for (const v of vendors) {
+    byAlias.set(v.normalizedKey, v.name);
+    for (const alias of v.aliases) {
+      const k = key(alias);
+      if (k && !byAlias.has(k)) byAlias.set(k, v.name);
+    }
+  }
+  return byAlias;
+}
+
+function canonicalVendor(raw: string, byAlias: Map<string, string>) {
+  const clean = text(raw);
+  return byAlias.get(key(clean)) ?? clean;
+}
 
 async function current(ctx: MutationCtx, ref: { id: Id<"purchaseRequests">; version: number }) {
   const r = await ctx.db.get("purchaseRequests", ref.id);
@@ -74,12 +112,14 @@ async function notify(ctx: MutationCtx, actorId: Id<"users">, ids: Id<"users">[]
 export const list = query({
   args: {},
   handler: async (ctx) => {
-    const [actor, requests, orders, lines, accounts] = await Promise.all([
+    const [actor, requests, orders, lines, accounts, projects, vendors] = await Promise.all([
       getActor(ctx),
       ctx.db.query("purchaseRequests").order("desc").collect(),
       ctx.db.query("purchaseOrders").order("desc").collect(),
       ctx.db.query("purchaseLines").collect(),
       ctx.db.query("accounts").collect(),
+      ctx.db.query("purchaseProjects").order("desc").collect(),
+      ctx.db.query("purchaseVendors").collect(),
     ]);
     const member = actor && actor.role !== "viewer";
     const names = member
@@ -137,6 +177,7 @@ export const list = query({
         purpose: member ? r.purpose : undefined,
         itemLink: member ? r.itemLink : undefined,
         reason: member ? r.reason : undefined,
+        projectId: r.projectId,
         mine: actor?._id === r.requesterId,
         requesterName: names?.get(r.requesterId),
         claimed: !!r.buyerId,
@@ -170,6 +211,35 @@ export const list = query({
           received: l.received,
         })),
       })),
+      projects: projects.map((p) => ({
+        _id: p._id,
+        name: p.name,
+        seasonId: p.seasonId,
+        category: p.category,
+        description: member ? p.description : undefined,
+        neededBy: p.neededBy,
+        archived: p.archived,
+        updatedAt: p.updatedAt,
+      })),
+      vendors: vendors
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((v) => ({
+          _id: v._id,
+          name: v.name,
+          aliases: v.aliases,
+          website: v.website,
+          quickOrderUrl: v.quickOrderUrl,
+          quickOrderFormat: v.quickOrderFormat,
+          accountStatus: v.accountStatus,
+          accountEmail: member ? v.accountEmail : undefined,
+          accountNumber: member ? v.accountNumber : undefined,
+          taxExemptStatus: v.taxExemptStatus,
+          taxExemptExpires: v.taxExemptExpires,
+          taxExemptNotes: member ? v.taxExemptNotes : undefined,
+          notes: member ? v.notes : undefined,
+          updatedAt: v.updatedAt,
+        })),
     };
   },
 });
@@ -179,34 +249,28 @@ export const submit = mutation({
   handler: async (ctx, a) => {
     const actor = await requireWriter(ctx);
     await assertRef(ctx, "seasons", a.seasonId);
+    if (a.projectId) {
+      const project = await ctx.db.get("purchaseProjects", a.projectId);
+      check(project && project.seasonId === a.seasonId, "Choose a project in the same season.");
+    }
     check(
       positive(a.quantity) && positive(a.unitCents) && positive(a.quantity * a.unitCents),
       "Enter a whole quantity and a positive unit price.",
     );
-    if (a.itemLink) {
-      let url;
-      try {
-        url = new URL(a.itemLink);
-      } catch {
-        throw new ConvexError("Enter a valid product URL.");
-      }
-      check(
-        url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password,
-        "Enter a public product URL.",
-      );
-    }
+    const byAlias = await vendorLookupMap(ctx);
     const fields = {
       seasonId: a.seasonId,
       category: a.category,
       title: text(a.title),
-      vendor: text(a.vendor),
+      vendor: canonicalVendor(a.vendor, byAlias),
       purpose: text(a.purpose, 600),
       neededBy: day(a.neededBy),
       quantity: a.quantity,
       unitCents: a.unitCents,
       partNumber: a.partNumber ? text(a.partNumber) : undefined,
       subsystem: a.subsystem ? text(a.subsystem) : undefined,
-      itemLink: a.itemLink ? text(a.itemLink, 2048) : undefined,
+      itemLink: publicUrl(a.itemLink, "Enter a valid public product URL."),
+      projectId: a.projectId,
     };
     if (a.edit) {
       const r = await current(ctx, a.edit);
@@ -234,6 +298,314 @@ export const submit = mutation({
     await audit(ctx, actor._id, id, "request", "", "pending");
     await notify(ctx, actor._id, [], true);
     return id;
+  },
+});
+
+export const saveProject = mutation({
+  args: {
+    id: v.optional(v.id("purchaseProjects")),
+    name: v.string(),
+    seasonId: v.id("seasons"),
+    category: expenseCategoryValidator,
+    description: v.optional(v.string()),
+    neededBy: v.optional(v.string()),
+    archived: v.optional(v.boolean()),
+  },
+  handler: async (ctx, a) => {
+    const actor = await requireWriter(ctx);
+    await assertRef(ctx, "seasons", a.seasonId);
+    const name = text(a.name, 120);
+    const normalizedKey = key(name);
+    const description = a.description?.trim() ? text(a.description, 600) : undefined;
+    const neededBy = a.neededBy?.trim() ? day(a.neededBy.trim()) : undefined;
+    const conflict = await ctx.db
+      .query("purchaseProjects")
+      .withIndex("by_season_key", (q) => q.eq("seasonId", a.seasonId).eq("normalizedKey", normalizedKey))
+      .first();
+    check(!conflict || conflict._id === a.id, "A project with this name already exists in this season.");
+    const now = Date.now();
+    if (a.id) {
+      const existing = await ctx.db.get("purchaseProjects", a.id);
+      check(existing, "Project not found.");
+      await ctx.db.patch("purchaseProjects", a.id, {
+        name,
+        normalizedKey,
+        seasonId: a.seasonId,
+        category: a.category,
+        description,
+        neededBy,
+        archived: a.archived ?? existing.archived,
+        updatedAt: now,
+      });
+      await audit(ctx, actor._id, a.id, "purchase project", existing.name, name);
+      return a.id;
+    }
+    const id = await ctx.db.insert("purchaseProjects", {
+      name,
+      normalizedKey,
+      seasonId: a.seasonId,
+      category: a.category,
+      description,
+      neededBy,
+      archived: a.archived ?? false,
+      createdById: actor._id,
+      updatedAt: now,
+    });
+    await audit(ctx, actor._id, id, "purchase project", "", name);
+    return id;
+  },
+});
+
+export const submitBatch = mutation({
+  args: {
+    seasonId: v.id("seasons"),
+    category: expenseCategoryValidator,
+    purpose: v.string(),
+    neededBy: v.string(),
+    subsystem: v.optional(v.string()),
+    projectId: v.optional(v.id("purchaseProjects")),
+    newProjectName: v.optional(v.string()),
+    items: v.array(
+      v.object({
+        title: v.string(),
+        vendor: v.string(),
+        quantity: v.number(),
+        unitCents: v.number(),
+        partNumber: v.optional(v.string()),
+        itemLink: v.optional(v.string()),
+        subsystem: v.optional(v.string()),
+        purpose: v.optional(v.string()),
+        neededBy: v.optional(v.string()),
+        category: v.optional(expenseCategoryValidator),
+      }),
+    ),
+  },
+  handler: async (ctx, a) => {
+    const actor = await requireWriter(ctx);
+    await assertRef(ctx, "seasons", a.seasonId);
+    check(a.items.length >= 1 && a.items.length <= 50, "Add between 1 and 50 items per request.");
+    const sharedPurpose = text(a.purpose, 600);
+    const sharedNeededBy = day(a.neededBy);
+    const sharedSubsystem = a.subsystem?.trim() ? text(a.subsystem) : undefined;
+    let projectId = a.projectId;
+    if (projectId) {
+      const project = await ctx.db.get("purchaseProjects", projectId);
+      check(project && project.seasonId === a.seasonId, "Choose a project in the same season.");
+    } else if (a.newProjectName?.trim()) {
+      const name = text(a.newProjectName, 120);
+      const normalizedKey = key(name);
+      const existing = await ctx.db
+        .query("purchaseProjects")
+        .withIndex("by_season_key", (q) => q.eq("seasonId", a.seasonId).eq("normalizedKey", normalizedKey))
+        .first();
+      if (existing) {
+        projectId = existing._id;
+        if (existing.archived) {
+          await ctx.db.patch("purchaseProjects", existing._id, { archived: false, updatedAt: Date.now() });
+        }
+      } else {
+        projectId = await ctx.db.insert("purchaseProjects", {
+          name,
+          normalizedKey,
+          seasonId: a.seasonId,
+          category: a.category,
+          description: sharedPurpose,
+          neededBy: sharedNeededBy,
+          archived: false,
+          createdById: actor._id,
+          updatedAt: Date.now(),
+        });
+        await audit(ctx, actor._id, projectId, "purchase project", "", name);
+      }
+    }
+    const byAlias = await vendorLookupMap(ctx);
+    const ids: Id<"purchaseRequests">[] = [];
+    for (const item of a.items) {
+      check(
+        positive(item.quantity) && positive(item.unitCents) && positive(item.quantity * item.unitCents),
+        "Enter a whole quantity and a positive unit price for every item.",
+      );
+      const id = await ctx.db.insert("purchaseRequests", {
+        seasonId: a.seasonId,
+        category: item.category ?? a.category,
+        title: text(item.title),
+        vendor: canonicalVendor(item.vendor, byAlias),
+        purpose: item.purpose?.trim() ? text(item.purpose, 600) : sharedPurpose,
+        neededBy: item.neededBy?.trim() ? day(item.neededBy.trim()) : sharedNeededBy,
+        quantity: item.quantity,
+        unitCents: item.unitCents,
+        partNumber: item.partNumber?.trim() ? text(item.partNumber) : undefined,
+        subsystem: item.subsystem?.trim() ? text(item.subsystem) : sharedSubsystem,
+        itemLink: publicUrl(item.itemLink, "Enter a valid public product URL."),
+        projectId,
+        requesterId: actor._id,
+        version: 1,
+        status: "pending",
+      });
+      ids.push(id);
+    }
+    await audit(ctx, actor._id, projectId ?? ids[0], "request batch", "", `${ids.length} items`);
+    await notify(ctx, actor._id, [], true);
+    return { projectId, requestIds: ids };
+  },
+});
+
+export const approveBatch = mutation({
+  args: {
+    items: v.array(v.object(requestRef)),
+    account: accountKeyValidator,
+    grantId: v.optional(v.id("grants")),
+  },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    check(a.items.length >= 1 && a.items.length <= 50, "Select between 1 and 50 requests to approve.");
+    check(new Set(a.items.map((i) => i.id)).size === a.items.length, "Select distinct requests.");
+    const account = await ctx.db
+      .query("accounts")
+      .withIndex("by_key", (q) => q.eq("key", a.account))
+      .unique();
+    check(account, "Verify the paying account in Admin first.");
+    await assertRef(ctx, "grants", a.grantId);
+    const requests = await Promise.all(a.items.map((i) => current(ctx, i)));
+    const now = Date.now();
+    for (const r of requests) {
+      check(r.status === "pending", "Only pending requests can be approved.");
+    }
+    for (const r of requests) {
+      await ctx.db.patch("purchaseRequests", r._id, {
+        version: r.version + 1,
+        status: "approved",
+        accountId: account._id,
+        grantId: a.grantId,
+        approvedById: actor._id,
+        approvedAt: now,
+      });
+      await audit(ctx, actor._id, r._id, "purchase review", "pending", "approve");
+    }
+    await notify(
+      ctx,
+      actor._id,
+      requests.map((r) => r.requesterId),
+    );
+  },
+});
+
+export const claimBatch = mutation({
+  args: {
+    items: v.array(v.object(requestRef)),
+    release: v.boolean(),
+  },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    check(a.items.length >= 1 && a.items.length <= 50, "Select between 1 and 50 requests.");
+    check(new Set(a.items.map((i) => i.id)).size === a.items.length, "Select distinct requests.");
+    const requests = await Promise.all(a.items.map((i) => current(ctx, i)));
+    for (const r of requests) {
+      check(r.status === "approved" && (await remaining(ctx, r)) > 0, "Nothing left to order.");
+      check(a.release ? !!r.buyerId : !r.buyerId, "A buyer has changed. Refresh and try again.");
+    }
+    for (const r of requests) {
+      await ctx.db.patch("purchaseRequests", r._id, {
+        buyerId: a.release ? undefined : actor._id,
+        version: r.version + 1,
+      });
+      await audit(
+        ctx,
+        actor._id,
+        r._id,
+        "buyer",
+        a.release ? "claimed" : "open",
+        a.release ? "open" : "claimed",
+      );
+    }
+  },
+});
+
+export const saveVendor = mutation({
+  args: {
+    id: v.optional(v.id("purchaseVendors")),
+    name: v.string(),
+    aliases: v.array(v.string()),
+    website: v.optional(v.string()),
+    quickOrderUrl: v.optional(v.string()),
+    quickOrderFormat: vendorQuickOrderFormatValidator,
+    accountStatus: vendorAccountStatusValidator,
+    accountEmail: v.optional(v.string()),
+    accountNumber: v.optional(v.string()),
+    taxExemptStatus: vendorTaxExemptStatusValidator,
+    taxExemptExpires: v.optional(v.string()),
+    taxExemptNotes: v.optional(v.string()),
+    notes: v.optional(v.string()),
+  },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const name = text(a.name, 120);
+    const normalizedKey = key(name);
+    const aliasSeen = new Set<string>([normalizedKey]);
+    const aliases: string[] = [];
+    for (const raw of a.aliases) {
+      const cleaned = raw.trim();
+      if (!cleaned) continue;
+      check(cleaned.length <= 120, "Alias is too long.");
+      const k = key(cleaned);
+      if (aliasSeen.has(k)) continue;
+      aliasSeen.add(k);
+      aliases.push(cleaned);
+    }
+    const existingVendors = await ctx.db.query("purchaseVendors").collect();
+    for (const other of existingVendors) {
+      if (other._id === a.id) continue;
+      check(other.normalizedKey !== normalizedKey, "A vendor with this name already exists.");
+      for (const alias of aliases) {
+        const k = key(alias);
+        check(
+          other.normalizedKey !== k && !other.aliases.some((oa) => key(oa) === k),
+          `Alias "${alias}" is already used by ${other.name}.`,
+        );
+      }
+      check(
+        !other.aliases.some((oa) => key(oa) === normalizedKey),
+        `"${name}" is already an alias on ${other.name}.`,
+      );
+    }
+    const fields = {
+      name,
+      normalizedKey,
+      aliases,
+      website: publicUrl(a.website, "Enter a valid vendor website URL."),
+      quickOrderUrl: publicUrl(a.quickOrderUrl, "Enter a valid quick-order URL."),
+      quickOrderFormat: a.quickOrderFormat,
+      accountStatus: a.accountStatus,
+      accountEmail: a.accountEmail?.trim() ? text(a.accountEmail, 160) : undefined,
+      accountNumber: a.accountNumber?.trim() ? text(a.accountNumber, 120) : undefined,
+      taxExemptStatus: a.taxExemptStatus,
+      taxExemptExpires: a.taxExemptExpires?.trim() ? day(a.taxExemptExpires.trim()) : undefined,
+      taxExemptNotes: a.taxExemptNotes?.trim() ? text(a.taxExemptNotes, 800) : undefined,
+      notes: a.notes?.trim() ? text(a.notes, 800) : undefined,
+      updatedAt: Date.now(),
+      updatedById: actor._id,
+    };
+    if (a.id) {
+      const existing = await ctx.db.get("purchaseVendors", a.id);
+      check(existing, "Vendor not found.");
+      await ctx.db.patch("purchaseVendors", a.id, fields);
+      await audit(ctx, actor._id, a.id, "vendor", existing.name, name);
+      return a.id;
+    }
+    const id = await ctx.db.insert("purchaseVendors", fields);
+    await audit(ctx, actor._id, id, "vendor", "", name);
+    return id;
+  },
+});
+
+export const removeVendor = mutation({
+  args: { id: v.id("purchaseVendors") },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const existing = await ctx.db.get("purchaseVendors", a.id);
+    if (!existing) return;
+    await ctx.db.delete("purchaseVendors", a.id);
+    await audit(ctx, actor._id, a.id, "vendor", existing.name, "removed");
   },
 });
 
@@ -461,12 +833,14 @@ export const place = mutation({
     check(first.accountId, "Approve these requests first.");
     await assertRef(ctx, "accounts", first.accountId);
     await assertRef(ctx, "grants", first.grantId);
+    const byAlias = await vendorLookupMap(ctx);
+    const firstVendor = canonicalVendor(first.vendor, byAlias);
     let estimateCents = 0;
     for (const [i, r] of requests.entries()) {
       const qty = a.items[i].quantity;
       check(r.status === "approved" && r.buyerId === actor._id, "Claim every selected request first.");
       check(
-        key(r.vendor) === key(first.vendor) &&
+        key(canonicalVendor(r.vendor, byAlias)) === key(firstVendor) &&
           r.accountId === first.accountId &&
           r.seasonId === first.seasonId &&
           r.category === first.category &&
@@ -478,7 +852,7 @@ export const place = mutation({
     }
     check(positive(estimateCents), "Invalid order estimate.");
     const reference = text(a.reference);
-    const referenceKey = vendorReference(first.vendor, reference);
+    const referenceKey = vendorReference(firstVendor, reference);
     const prior = await ctx.db
       .query("purchaseOrders")
       .withIndex("by_reference", (q) => q.eq("referenceKey", referenceKey))
@@ -487,7 +861,7 @@ export const place = mutation({
     const id = await ctx.db.insert("purchaseOrders", {
       reference,
       referenceKey,
-      vendor: first.vendor,
+      vendor: firstVendor,
       buyerId: actor._id,
       seasonId: first.seasonId,
       category: first.category,
@@ -516,7 +890,7 @@ export const place = mutation({
           e.paymentMethod === "personal_reimbursement" &&
           ["pending_approval", "approved"].includes(e.status) &&
           e.currency === "USD" &&
-          key(e.vendor) === key(first.vendor) &&
+          key(canonicalVendor(e.vendor, byAlias)) === key(firstVendor) &&
           e.seasonId === first.seasonId &&
           e.category === first.category &&
           (!e.linkedGrantId || e.linkedGrantId === first.grantId) &&
