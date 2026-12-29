@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
-  accountKeyValidator,
+  accountKeyValidator, purchaseFields, purchaseStatus,
   receiptFields, receiptStatus, receiptSourceValidator, receiptMimeTypeValidator,
   auditActionValidator,
   depositStatusValidator,
@@ -26,12 +26,14 @@ export default defineSchema({
     expectedDeliveryDate: v.optional(v.string()),
     suggestedTitle: v.optional(v.string()),
     status: receiptStatus,
+    purchaseOrderId: v.optional(v.id("purchaseOrders")),
     expenseId: v.optional(v.id("expenses")),
     depositId: v.optional(v.id("incomeDeposits")),
     hcbTransactionId: v.optional(v.string()),
     reviewedById: v.optional(v.id("users")),
     reviewedAt: v.optional(v.number()),
   }).index("by_message", ["mailbox", "messageId"]).index("by_status", ["status"])
+    .index("by_purchase_order", ["purchaseOrderId"])
     .index("by_expense", ["expenseId"]).index("by_deposit", ["depositId"])
     .index("by_charge", ["hcbTransactionId"]).index("by_original", ["original"])
     .index("by_order", ["mailbox", "orderNumber", "status"])
@@ -123,10 +125,12 @@ export default defineSchema({
     address: v.optional(v.string()),
     notes: v.optional(v.string()),
     primaryContactId: v.optional(v.id("contacts")),
+    followUpAssigneeId: v.optional(v.id("users")),
     updatedAt: v.number(),
   })
     .index("by_tier", ["tier"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_follow_up_assignee_id", ["followUpAssigneeId"]),
 
   contacts: defineTable({
     sponsorId: v.optional(v.id("sponsors")),
@@ -182,7 +186,47 @@ export default defineSchema({
     ),
   }).index("by_user_id", ["userId"]),
 
+  purchaseRequests: defineTable({
+    ...purchaseFields,
+    requesterId: v.id("users"),
+    status: purchaseStatus,
+    version: v.number(),
+    accountId: v.optional(v.id("accounts")),
+    grantId: v.optional(v.id("grants")),
+    approvedById: v.optional(v.id("users")),
+    approvedAt: v.optional(v.number()),
+    buyerId: v.optional(v.id("users")),
+    reason: v.optional(v.string()),
+  }).index("by_season", ["seasonId"]).index("by_queue", ["status", "vendor"]).index("by_grant", ["grantId"]),
+
+  purchaseOrders: defineTable({
+    vendor: v.string(),
+    seasonId: v.id("seasons"),
+    category: expenseCategoryValidator,
+    accountId: v.id("accounts"),
+    grantId: v.optional(v.id("grants")),
+    buyerId: v.id("users"),
+    reference: v.string(),
+    referenceKey: v.string(),
+    expected: v.optional(v.string()),
+    estimateCents: v.number(),
+    cancelledCents: v.optional(v.number()),
+    totalCents: v.number(),
+    payment: v.union(v.literal("void"), v.literal("unpaid"), v.literal("personal"), v.literal("paid")),
+    expenseId: v.optional(v.id("expenses")),
+  }).index("by_reference", ["referenceKey"]).index("by_season", ["seasonId"]),
+
+  purchaseLines: defineTable({
+    requestId: v.id("purchaseRequests"),
+    orderId: v.id("purchaseOrders"),
+    quantity: v.number(),
+    received: v.number(),
+    cancelled: v.optional(v.number()),
+    cancellationReason: v.optional(v.string()),
+  }).index("by_request", ["requestId"]).index("by_order", ["orderId"]),
+
   expenses: defineTable({
+    purchaseOrderId: v.optional(v.id("purchaseOrders")),
     title: v.string(),
     vendor: v.string(),
     amount: v.number(),
@@ -255,6 +299,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_status", ["status"])
+    .index("by_order_number", ["orderNumber"])
     .index("by_season_id", ["seasonId"]),
 
   incomeDeposits: defineTable({

@@ -70,12 +70,12 @@ export const list = query({
     const seasonLabelById = new Map(seasons.map((s) => [s._id, s.label]));
 
     return expenses.map((e) => ({
-      _id: e._id,
+      _id: e._id, purchaseOrderId: e.purchaseOrderId,
       title: e.title, vendor: e.vendor, amount: e.amount,
       finalPaidAmount: e.finalPaidAmount, currency: e.currency,
       category: e.category, status: e.status, seasonId: e.seasonId,
       paymentMethod: e.paymentMethod, date: e.date,
-      orderNumber: e.orderNumber, expectedDeliveryDate: e.expectedDeliveryDate,
+      orderNumber: !e.purchaseOrderId || isAdmin ? e.orderNumber : undefined, expectedDeliveryDate: e.expectedDeliveryDate,
       deliveryStatus: e.deliveryStatus, itemLink: e.itemLink, notes: e.notes,
       taxYear: e.taxYear, linkedGrantId: e.linkedGrantId,
       updatedAt: e.updatedAt,
@@ -289,6 +289,7 @@ export const recordPurchase = mutation({
     const actor = await requireWriter(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
+    if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
     if (
       actor.role !== "admin" &&
       existing.status !== "approved" &&
@@ -348,6 +349,7 @@ export const markDelivered = mutation({
     const actor = await requireWriter(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
+    if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
 
     const now = Date.now();
     await ctx.db.patch("expenses", args.id, {
@@ -404,6 +406,7 @@ export const update = mutation({
     const { id, donorName, accountId, linkedGrantId, receiptUpload, ...fields } = args;
     const existing = await ctx.db.get("expenses", id);
     if (!existing) throw new Error("Expense not found");
+    if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
     if (actor.role !== "admin" && fields.status !== existing.status) {
       if (
         fields.status === "approved" ||
@@ -477,6 +480,7 @@ export const approve = mutation({
     const actor = await requireAdmin(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
+    if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
 
     const now = Date.now();
     await ctx.db.patch("expenses", args.id, {
@@ -503,6 +507,7 @@ export const purchase = mutation({
     const actor = await requireWriter(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
+    if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
     if (
       actor.role !== "admin" &&
       existing.status !== "approved"
@@ -535,6 +540,7 @@ export const reimburse = mutation({
     const actor = await requireAdmin(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
+    if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
 
     const now = Date.now();
     await ctx.db.patch("expenses", args.id, {
@@ -559,6 +565,7 @@ export const remove = mutation({
     const actor = await requireWriter(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) return;
+    if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
 
     await ctx.db.delete("expenses", args.id);
 

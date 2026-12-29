@@ -1,3 +1,4 @@
+import { settleOrder, vendorReference } from "./purchasing";
 import { notifyExpense } from "./notifications";
 import { v, ConvexError, type Infer } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
@@ -64,6 +65,7 @@ function summarizeReceipt(r: Doc<"receipts">) {
   return {
     _id: r._id,
     subject: r.subject,
+    purchaseOrderId: r.purchaseOrderId,
     vendor: r.vendor,
     date: r.date,
     total: r.total,
@@ -86,6 +88,7 @@ type UploadTarget =
   | {
       status: "linked";
       expenseId: Id<"expenses">;
+      purchaseOrderId?: Id<"purchaseOrders">;
       fallbackSubject?: string;
       fallbackVendor?: string;
       fallbackDate?: string;
@@ -189,11 +192,12 @@ export async function insertUploadedReceipt(
     orderNumber,
     expectedDeliveryDate,
     suggestedTitle,
-    shipping: false,
+    shipping: Boolean(upload.shipping),
     original: upload.storageId,
     attachments: [],
     notice,
     status: target.status,
+    purchaseOrderId: "purchaseOrderId" in target ? target.purchaseOrderId : undefined,
     expenseId: "expenseId" in target ? target.expenseId : undefined,
     depositId: "depositId" in target ? target.depositId : undefined,
   });
@@ -239,9 +243,11 @@ export const attachUpload = mutation({
     if (expenseId) {
       const expense = await ctx.db.get("expenses", expenseId);
       if (!expense) throw new ConvexError("Expense not found.");
+      if (expense.purchaseOrderId && actor.role !== "admin") throw new ConvexError("Only mentors can attach order receipts.");
       return await insertUploadedReceipt(ctx, actor, upload, {
         status: "linked",
         expenseId,
+        purchaseOrderId: expense.purchaseOrderId,
         fallbackSubject: expense.title,
         fallbackVendor: expense.vendor,
         fallbackDate: expense.date,
@@ -261,15 +267,39 @@ export const attachUpload = mutation({
   },
 });
 
+// Only mentors can attach order documentation. Linking proof alone must not
+// create an expense, release funds, or change delivery counts.
+async function documentOrder(
+  ctx: MutationCtx, actor: Doc<"users">, receipt: Doc<"receipts">, orderId: Id<"purchaseOrders">,
+) {
+  const order = await ctx.db.get("purchaseOrders", orderId);
+  if (!order || order.payment === "void") throw new ConvexError("Choose an active order.");
+  if (receipt.status !== "pending" || receipt.shipping)
+    throw new ConvexError("Choose a pending receipt or order confirmation, not a shipping notice.");
+  await ctx.db.patch("receipts", receipt._id, {
+    status: "linked", purchaseOrderId: orderId, expenseId: order.expenseId,
+    reviewedById: actor._id, reviewedAt: Date.now(),
+  });
+  await logAudit(ctx, actorFields(actor), {
+    action: "update", entityType: "system", entityId: orderId,
+    change: { field: "order documentation", from: "pending", to: "linked" },
+  });
+}
+
 export const uploadToInbox = mutation({
   args: {
     upload: receiptUploadValidator,
+    orderId: v.optional(v.id("purchaseOrders")),
   },
-  handler: async (ctx, { upload }) => {
+  handler: async (ctx, { upload, orderId }) => {
     const actor = await requireAdmin(ctx);
     const id = await insertUploadedReceipt(ctx, actor, upload, { status: "pending" });
     const row = await ctx.db.get("receipts", id);
     if (!row) throw new ConvexError("Receipt could not be loaded after upload.");
+    if (orderId) {
+      await documentOrder(ctx, actor, row, orderId);
+      return summarizeReceipt((await ctx.db.get("receipts", id))!);
+    }
     return summarizeReceipt(row);
   },
 });
@@ -332,6 +362,7 @@ export const list = query({
   args: {
     status: receiptStatus,
     paginationOpts: paginationOptsValidator,
+    order: v.optional(v.string()),
     expense: v.optional(v.string()),
     deposit: v.optional(v.string()),
     bank: v.optional(v.string()),
@@ -343,7 +374,11 @@ export const list = query({
     if (args.expense && !expenseId) throw new ConvexError("Invalid expense.");
     const depositId = args.deposit && ctx.db.normalizeId("incomeDeposits", args.deposit);
     if (args.deposit && !depositId) throw new ConvexError("Invalid deposit.");
-    const filtered = expenseId
+    const orderId = args.order && ctx.db.normalizeId("purchaseOrders", args.order);
+    if (args.order && !orderId) throw new ConvexError("Invalid order.");
+    const filtered = orderId
+      ? rows.withIndex("by_purchase_order", q => q.eq("purchaseOrderId", orderId))
+      : expenseId
       ? rows.withIndex("by_expense", (q) => q.eq("expenseId", expenseId))
       : depositId
         ? rows.withIndex("by_deposit", (q) => q.eq("depositId", depositId))
@@ -446,6 +481,8 @@ const payment = {
   expectedDeliveryDate: v.optional(v.string()),
 };
 const decision = v.union(
+  v.object({ kind: v.literal("document"), orderId: v.id("purchaseOrders") }),
+  v.object({ kind: v.literal("order"), orderId: v.id("purchaseOrders"), cents: v.number(), date: v.string() }),
   v.object({ kind: v.literal("dismiss") }),
   v.object({ kind: v.literal("bank"), transactionId: v.string() }),
   v.object({ kind: v.literal("attach"), expenseId: v.id("expenses") }),
@@ -469,8 +506,17 @@ export const review = mutation({
       throw new ConvexError("This receipt has already been reviewed or removed.");
     const now = Date.now();
     let expenseId = "expenseId" in d ? d.expenseId : undefined;
+    let purchaseOrderId = d.kind === "order" ? d.orderId : undefined;
+    if (d.kind === "document") return await documentOrder(ctx, actor, r, d.orderId);
+    if (d.kind === "order") {
+      if (r.shipping) throw new ConvexError("Shipping notices cannot record payments.");
+      expenseId = await settleOrder(ctx, actor, d.orderId, d);
+    }
     if (d.kind === "bank" && !d.transactionId.trim()) throw new ConvexError("Choose a bank charge.");
-    if (d.kind === "attach") await assertRef(ctx, "expenses", d.expenseId);
+    if (d.kind === "attach") {
+      await assertRef(ctx, "expenses", d.expenseId);
+      purchaseOrderId = (await ctx.db.get("expenses", d.expenseId))?.purchaseOrderId;
+    }
     if (d.kind === "purchase" || d.kind === "create") {
       if (r.shipping) throw new ConvexError("Attach shipping updates to an existing purchase.");
       const day = Date.parse(d.date + "T12:00:00Z");
@@ -505,7 +551,7 @@ export const review = mutation({
       if (d.kind === "purchase") {
         const e = await ctx.db.get("expenses", d.expenseId);
         if (
-          e?.status !== "approved" ||
+          e?.status !== "approved" || e.purchaseOrderId ||
           e.currency !== "USD" ||
           e.paymentMethod === "personal_reimbursement"
         )
@@ -523,6 +569,11 @@ export const review = mutation({
         await assertRef(ctx, "seasons", d.seasonId);
         if (!d.title.trim() || !d.vendor.trim())
           throw new ConvexError("Enter a public item title and vendor.");
+        if (d.orderNumber) {
+          const order = await ctx.db.query("purchaseOrders").withIndex("by_reference", q =>
+            q.eq("referenceKey", vendorReference(d.vendor, d.orderNumber!))).first();
+          if (order) throw new ConvexError("This checkout is already in Purchasing. Choose its order or expense.");
+        }
         expenseId = await ctx.db.insert("expenses", {
           ...paid,
           title: d.title.trim(),
@@ -540,6 +591,7 @@ export const review = mutation({
     }
     await ctx.db.patch("receipts", id, {
       status: d.kind === "dismiss" ? "dismissed" : "linked",
+      purchaseOrderId,
       expenseId,
       hcbTransactionId: d.kind === "bank" ? d.transactionId : undefined,
       reviewedById: actor._id,

@@ -184,6 +184,7 @@ export async function uploadReceiptToStorage(
     orderNumber: parsed?.orderNumber,
     expectedDeliveryDate: parsed?.expectedDeliveryDate,
     suggestedTitle: parsed?.suggestedTitle,
+    shipping: parsed?.shipping,
     excerpt: parsed?.excerpt || undefined,
     notice: parsed?.notice
   };

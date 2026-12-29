@@ -270,6 +270,8 @@ export const remove = mutation({
     const grant = await ctx.db.get("grants", args.id);
     if (!grant) return;
 
+    const linked = await ctx.db.query("purchaseRequests").withIndex("by_grant", q => q.eq("grantId", args.id)).first();
+    if (linked) throw new Error("A purchase request uses this grant.");
     await ctx.db.delete("grants", args.id);
 
     await logAudit(ctx, actorFields(actor), {

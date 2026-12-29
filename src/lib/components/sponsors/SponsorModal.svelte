@@ -13,16 +13,16 @@
 
   let { sponsor, open = $bindable(false), onclose }: Props = $props();
 
-  let name = $state('');
-  let category = $state<SponsorCategory>('corporate');
-  let tier = $state<SponsorTier>('gold');
-  let status = $state<SponsorStatus>('contacted');
-  let totalDonated = $state<number>(0);
-  let currentYearPledge = $state<number>(1000);
-  let website = $state('');
-  let logoUrl = $state('');
-  let address = $state('');
-  let notes = $state('');
+  let name = $derived(sponsor?.name ?? '');
+  let category = $derived<SponsorCategory>(sponsor?.category ?? 'corporate');
+  let tier = $derived<SponsorTier>(sponsor?.tier ?? 'bronze');
+  let status = $derived<SponsorStatus>(sponsor?.status ?? 'lead');
+  let totalDonated = $derived<number>(sponsor?.totalDonated ?? 0);
+  let currentYearPledge = $derived<number>(sponsor ? sponsor.currentYearPledge || 0 : 500);
+  let website = $derived(sponsor?.website ?? '');
+  let logoUrl = $derived(sponsor?.logoUrl ?? '');
+  let address = $derived(sponsor?.address ?? '');
+  let notes = $derived(sponsor?.notes ?? '');
   /**
    * The `contacts` row id of this sponsor's point of contact.
    *
@@ -32,35 +32,12 @@
    * columns are gone; a sponsor points at a contact instead, and the details
    * are read from `api.contacts.list` by whoever is allowed to see them.
    */
-  let primaryContactId = $state('');
-  let formError = $state('');
-
-  $effect(() => {
-    if (sponsor) {
-      name = sponsor.name;
-      category = sponsor.category;
-      tier = sponsor.tier;
-      status = sponsor.status;
-      totalDonated = sponsor.totalDonated;
-      currentYearPledge = sponsor.currentYearPledge || 0;
-      website = sponsor.website || '';
-      logoUrl = sponsor.logoUrl || '';
-      address = sponsor.address || '';
-      notes = sponsor.notes || '';
-      primaryContactId = sponsor.primaryContactId || '';
-    } else {
-      name = '';
-      category = 'corporate';
-      tier = 'bronze';
-      status = 'lead';
-      totalDonated = 0;
-      currentYearPledge = 500;
-      website = '';
-      logoUrl = '';
-      address = '';
-      notes = '';
-      primaryContactId = '';
-    }
+  let primaryContactId = $derived(sponsor?.primaryContactId ?? '');
+  let followUpAssigneeId = $derived(sponsor?.followUpAssigneeId ?? '');
+  let nextFollowUpDate = $derived(sponsor?.nextFollowUpDate ?? '');
+  let formError = $derived.by(() => {
+    void sponsor;
+    return '';
   });
 
   const categoryOptions = [
@@ -89,6 +66,26 @@
     }))
   ]);
 
+  const editorUsers = $derived(
+    cacao.users
+      .filter((u) => u.role === 'student' || u.role === 'admin')
+      .sort((a, b) => a.displayName.localeCompare(b.displayName))
+  );
+
+  const followUpAssigneeOptions = $derived([
+    { value: '', label: 'Unassigned' },
+    ...editorUsers.map((u) => ({
+      value: u._id,
+      label: u.displayName
+    }))
+  ]);
+
+  function isValidCalendarDay(value: string): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+  }
+
   const statusOptions = [
     { value: 'lead', label: 'Lead / Prospect' },
     { value: 'contacted', label: 'Initial Outreach Sent' },
@@ -105,6 +102,22 @@
       formError = 'An organization name is required.';
       return;
     }
+
+    const trimmedFollowUpDate = nextFollowUpDate.trim();
+    if (trimmedFollowUpDate && !isValidCalendarDay(trimmedFollowUpDate)) {
+      formError = 'Enter a valid follow-up date (YYYY-MM-DD).';
+      return;
+    }
+
+    if (
+      followUpAssigneeId &&
+      cacao.users.length > 0 &&
+      !editorUsers.some((u) => u._id === followUpAssigneeId)
+    ) {
+      formError = 'Follow-up owner must be an approved editor or unassigned.';
+      return;
+    }
+
     formError = '';
 
     if (sponsor) {
@@ -116,11 +129,13 @@
         status,
         totalDonated: roundCents(Number(totalDonated) || 0),
         currentYearPledge: roundCents(Number(currentYearPledge) || 0),
+        nextFollowUpDate: trimmedFollowUpDate || undefined,
         website: website.trim() || undefined,
         logoUrl: logoUrl.trim() || undefined,
         address: address.trim() || undefined,
         notes: notes.trim() || undefined,
-        primaryContactId: primaryContactId || undefined
+        primaryContactId: primaryContactId || undefined,
+        followUpAssigneeId: followUpAssigneeId || undefined
       });
     } else {
       cacao.addSponsor({
@@ -130,11 +145,13 @@
         status,
         totalDonated: roundCents(Number(totalDonated) || 0),
         currentYearPledge: roundCents(Number(currentYearPledge) || 0),
+        nextFollowUpDate: trimmedFollowUpDate || undefined,
         website: website.trim() || undefined,
         logoUrl: logoUrl.trim() || undefined,
         address: address.trim() || undefined,
         notes: notes.trim() || undefined,
         primaryContactId: primaryContactId || undefined,
+        followUpAssigneeId: followUpAssigneeId || undefined,
         // Outreach lives in its own table and is written through
         // `sponsors.logOutreach`, never through `sponsors.create`. Seeding a
         // record here only ever produced a phantom row in the optimistic copy
@@ -198,6 +215,65 @@
         options={contactOptions}
         helper="Chosen from the contacts list. Add the person there first if they are not listed."
       />
+    </Card>
+
+    <Card variant="recessed" padding="md" class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="type-label" style="color: var(--color-on-surface-variant)">
+          Follow-up ownership
+        </span>
+        {#if followUpAssigneeId || nextFollowUpDate}
+          <div class="flex items-center gap-1">
+            {#if nextFollowUpDate}
+              <button
+                type="button"
+                class="btn btn-text btn-sm"
+                onclick={() => (nextFollowUpDate = '')}
+              >
+                Clear date
+              </button>
+            {/if}
+            {#if followUpAssigneeId && nextFollowUpDate}
+              <button
+                type="button"
+                class="btn btn-text btn-sm"
+                onclick={() => {
+                  followUpAssigneeId = '';
+                  nextFollowUpDate = '';
+                }}
+              >
+                Clear follow-up
+              </button>
+            {:else if followUpAssigneeId}
+              <button
+                type="button"
+                class="btn btn-text btn-sm"
+                onclick={() => (followUpAssigneeId = '')}
+              >
+                Unassign
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+
+      <div class="grid gap-3 sm:grid-cols-2">
+        <M3Select
+          label="Follow-up owner"
+          bind:value={followUpAssigneeId}
+          options={followUpAssigneeOptions}
+        />
+        <M3Input
+          label="Next follow-up date"
+          type="date"
+          inputClass="type-num"
+          bind:value={nextFollowUpDate}
+        />
+      </div>
+
+      <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+        Assign an approved editor and date to schedule follow-up tasks. Leave blank to clear.
+      </p>
     </Card>
 
     <!-- Media & Links -->

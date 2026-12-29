@@ -41,6 +41,10 @@ worker.addEventListener('fetch', (event) => {
   );
 });
 
+function notificationPath(path: unknown) {
+  return path === '/grants' || path === '/money?view=purchasing' ? path : '/money';
+}
+
 worker.addEventListener('push', (event) => {
   if (!event.data) return;
   const { body, path } = event.data.json();
@@ -48,7 +52,7 @@ worker.addEventListener('push', (event) => {
     worker.registration.showNotification('Cacao', {
       body,
       icon: '/icon-192.png',
-      data: { path: path === '/grants' ? '/grants' : '/money' }
+      data: { path: notificationPath(path) }
     })
   );
 });
@@ -57,9 +61,9 @@ worker.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil(
     (async () => {
-      const path = event.notification.data?.path === '/grants' ? '/grants' : '/money';
+      const path = notificationPath(event.notification.data?.path);
       const windows = await worker.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      const existing = windows.find((client) => new URL(client.url).pathname === path);
+      const existing = windows.find((client) => new URL(client.url).href === new URL(path, worker.location.origin).href);
       if (existing) await existing.focus();
       else await worker.clients.openWindow(path);
     })()

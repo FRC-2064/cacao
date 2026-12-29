@@ -245,6 +245,7 @@ export const receiptUploadValidator = v.object({
   orderNumber: v.optional(v.string()),
   expectedDeliveryDate: v.optional(v.string()),
   suggestedTitle: v.optional(v.string()),
+  shipping: v.optional(v.boolean()),
   excerpt: v.optional(v.string()),
   notice: v.optional(v.string()),
 });
@@ -272,10 +273,34 @@ export const pushSubscription = v.object({
 
 export const pushEvent = v.union(
   v.object({
+    type: v.literal("purchasing"),
+    actorId: v.id("users"),
+    requesterIds: v.array(v.id("users")),
+    review: v.boolean(),
+  }),
+  v.object({
     type: v.literal("expense"),
     expenseId: v.id("expenses"),
     actorId: v.id("users"),
     status: expenseStatusValidator,
   }),
   v.object({ type: v.literal("deadline"), days: v.union(v.literal(1), v.literal(7)) }),
+);
+
+export const purchaseFields = {
+  title: v.string(),
+  vendor: v.string(),
+  quantity: v.number(),
+  unitCents: v.number(),
+  category: expenseCategoryValidator,
+  seasonId: v.id("seasons"),
+  purpose: v.string(),
+  neededBy: v.string(),
+  partNumber: v.optional(v.string()),
+  itemLink: v.optional(v.string()),
+  subsystem: v.optional(v.string()),
+};
+
+export const purchaseStatus = v.union(
+  v.literal("pending"), v.literal("approved"), v.literal("declined"), v.literal("cancelled")
 );

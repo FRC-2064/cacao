@@ -1,0 +1,843 @@
+import { expect, test } from 'vitest';
+import { convexTest } from 'convex-test';
+import schema from './schema';
+import { api, internal } from './_generated/api';
+import { reservations, buyingGroups } from '../src/lib/finance/purchasing';
+import { buildLedger } from '../src/lib/finance/ledger';
+import { computeBalances } from '../src/lib/finance/balances';
+
+const p = api.purchasing;
+const account = 'school_account' as const;
+const date = '2026-12-10';
+
+async function setup() {
+  const t = convexTest(schema);
+  async function user(name: string, role: 'admin' | 'student' | 'viewer') {
+    const client = t.withIdentity({ tokenIdentifier: 'https://accounts.google.com|' + name });
+    const id = await client.mutation(api.auth.ensureUser, {});
+    await t.run((ctx) => ctx.db.patch('users', id, { role, firstName: name }));
+    return { client, id };
+  }
+  const { client: mentor, id: mentorId } = await user('Mentor', 'admin');
+  const { client: other, id: otherId } = await user('Other', 'admin');
+  const { client: student, id: studentId } = await user('Sam', 'student');
+  const { client: viewer } = await user('Viewer', 'viewer');
+  const config = { openingBalance: 1000, asOfDate: '2026-09-01' };
+  const seasonId = await t.run(async (ctx) => {
+    await ctx.db.insert('accounts', { ...config, key: account, updatedById: mentorId, updatedAt: 1 });
+    return ctx.db.insert('seasons', {
+      label: '2026-2027',
+      startDate: '2026-09-01',
+      endDate: '2027-08-31',
+      isCurrent: true
+    });
+  });
+  const base = {
+    seasonId,
+    category: 'robot_parts' as const,
+    vendor: 'WCP',
+    title: 'Bearing',
+    quantity: 8,
+    unitCents: 400,
+    neededBy: date,
+    purpose: 'Private notes',
+    itemLink: 'https://example.com/item'
+  };
+  async function claimed(quantity: number, vendor = 'WCP', funding: 'school_account' | 'hcb_bank' = account) {
+    const id = await student.mutation(p.submit, { ...base, vendor, quantity });
+    await mentor.mutation(p.review, { id, version: 1, decision: { kind: 'approve', account: funding } });
+    await mentor.mutation(p.claim, { id, version: 2, release: false });
+    return { id, version: 3, quantity };
+  }
+  async function balance() {
+    const reservedCents = reservations(await t.query(p.list, {}));
+    const expenses = await t.query(api.expenses.list, {});
+    return computeBalances({ configs: [{ ...config, account }], deposits: [], expenses, reservedCents }).find(
+      (b) => b.account === account
+    )!;
+  }
+  async function ingestReceipt(
+    messageId: string,
+    overrides: Partial<{ vendor: string; subject: string; total: number; shipping: boolean; orderNumber: string }> = {}
+  ) {
+    return t.mutation(internal.receipts.ingest, {
+      mailbox: 'team',
+      messageId,
+      vendor: 'WCP',
+      subject: 'Order confirmation',
+      date,
+      total: 54,
+      shipping: false,
+      attachments: [],
+      excerpt: '',
+      ...overrides
+    });
+  }
+  async function storePdf(content = '%PDF-1.4\nOrder confirmation') {
+    return t.run((ctx) => ctx.storage.store(new Blob([content], { type: 'application/pdf' })));
+  }
+  return { t, mentor, mentorId, student, viewer, other, otherId, studentId, claimed, base, balance, ingestReceipt, storePdf };
+}
+
+test('combined checkout spends once, deliveries are independent and stale retries fail', async () => {
+  const { t, mentor, student, other, claimed, balance } = await setup();
+  const items = [await claimed(8), await claimed(4, 'wcp')];
+  expect(buyingGroups((await t.query(p.list, {})).requests)).toHaveLength(1);
+  expect(await balance()).toMatchObject({ balance: 1000, projected: 952, pendingOut: 48 });
+  const args = { items, reference: '123', cents: 5400, paidOn: date };
+  await expect(student.mutation(p.place, args)).rejects.toThrow();
+  await expect(other.mutation(p.place, args)).rejects.toThrow();
+  const id = await mentor.mutation(p.place, args);
+  await expect(mentor.mutation(p.place, args)).rejects.toThrow();
+  await expect(mentor.mutation(p.pay, { id, cents: 5400, date })).rejects.toThrow();
+  const [order] = (await student.query(p.list, {})).orders;
+  expect(order.reference).toBeUndefined();
+  const [first, second] = order.lines;
+  await student.mutation(p.receive, { id: first._id, received: first.quantity, previous: 0 });
+  const change = { id: second._id, previous: 0, received: second.quantity - 2 };
+  await student.mutation(p.receive, change);
+  await expect(student.mutation(p.receive, change)).rejects.toThrow();
+  await expect(
+    student.mutation(p.receive, { ...change, previous: change.received, received: 0 })
+  ).rejects.toThrow();
+  await expect(
+    student.mutation(p.receive, { ...change, previous: change.received, received: 20 })
+  ).rejects.toThrow();
+  expect((await t.query(p.list, {})).requests.reduce((n, r) => n + r.received, 0)).toBe(10);
+  const expenses = await t.query(api.expenses.list, {});
+  expect(expenses).toHaveLength(1);
+  expect(expenses[0]).toMatchObject({
+    amount: 48,
+    finalPaidAmount: 54,
+    deliveryStatus: 'ordered',
+    purchaseOrderId: id
+  });
+  await expect(student.mutation(api.expenses.markDelivered, { id: expenses[0]._id })).rejects.toThrow();
+  await expect(student.mutation(api.expenses.remove, { id: expenses[0]._id })).rejects.toThrow();
+  await student.mutation(p.receive, { ...change, previous: change.received, received: second.quantity });
+  expect((await t.query(api.expenses.list, {}))[0].deliveryStatus).toBe('delivered');
+  expect(await balance()).toMatchObject({ balance: 946, projected: 946, pendingOut: 0 });
+});
+
+test('private fields, edits, versioned reviews and cancellation', async () => {
+  const { t, mentor, student, studentId, viewer, base, balance } = await setup();
+  await expect(viewer.mutation(p.submit, base)).rejects.toThrow();
+  await expect(student.mutation(p.submit, { ...base, quantity: -1 })).rejects.toThrow();
+  await expect(student.mutation(p.submit, { ...base, itemLink: 'javascript:alert(1)' })).rejects.toThrow();
+  const id = await student.mutation(p.submit, base);
+  for (const client of [t, viewer]) {
+    const data = JSON.stringify(await client.query(p.list, {}));
+    for (const field of [studentId, base.purpose, base.itemLink, 'requesterName'])
+      expect(data).not.toContain(field);
+  }
+  const edit = { id, version: 1 };
+  const approve = { ...edit, decision: { kind: 'approve' as const, account } };
+  await expect(student.mutation(p.review, approve)).rejects.toThrow();
+  await expect(mentor.mutation(p.submit, { ...base, edit })).rejects.toThrow();
+  await student.mutation(p.submit, { ...base, edit, quantity: 10 });
+  await expect(mentor.mutation(p.review, approve)).rejects.toThrow();
+  expect((await balance()).projected).toBe(1000);
+  await mentor.mutation(p.review, { ...approve, version: 2 });
+  expect((await balance()).projected).toBe(960);
+  await mentor.mutation(p.review, {
+    id,
+    version: 3,
+    decision: { kind: 'cancel', reason: 'No longer needed' }
+  });
+  expect((await balance()).projected).toBe(1000);
+});
+
+test('unpaid partial order reserves its share until payment even if delivered first', async () => {
+  const { mentor, claimed, balance, student } = await setup();
+  const item = await claimed(8);
+  const other = await claimed(2, 'REV');
+  const args = { reference: 'PO 10', cents: 2200 };
+  await expect(mentor.mutation(p.place, { ...args, items: [item, other] })).rejects.toThrow();
+  const id = await mentor.mutation(p.place, { ...args, items: [{ ...item, quantity: 4 }] });
+  const [o] = (await mentor.query(p.list, {})).orders;
+  await student.mutation(p.receive, { id: o.lines[0]._id, previous: 0, received: 4 });
+  expect((await balance()).pendingOut).toBe(40);
+  await mentor.mutation(p.review, {
+    id: item.id,
+    version: 4,
+    decision: { kind: 'cancel', reason: 'Found four' }
+  });
+  expect((await balance()).pendingOut).toBe(24);
+  await mentor.mutation(p.pay, { id, cents: 2200, date });
+  expect(await balance()).toMatchObject({ balance: 978, pendingOut: 8, projected: 970 });
+  expect((await mentor.query(api.expenses.list, {}))[0].deliveryStatus).toBe('delivered');
+});
+
+test('a verified personal purchase reserves the actual cost and settles the original reimbursement', async () => {
+  const { mentor, student, claimed, base, balance } = await setup();
+  const item = await claimed(12);
+  const reimbursementId = await student.mutation(api.expenses.add, {
+    vendor: base.vendor,
+    seasonId: base.seasonId,
+    title: base.title,
+    category: base.category,
+    status: 'pending_approval',
+    amount: 54,
+    currency: 'USD',
+    paymentMethod: 'personal_reimbursement'
+  });
+  const id = await mentor.mutation(p.place, {
+    items: [item],
+    reference: 'Order 42',
+    cents: 5400,
+    reimbursementId
+  });
+  expect(await balance()).toMatchObject({ balance: 1000, pendingOut: 54 });
+  await expect(student.mutation(api.expenses.approve, { id: reimbursementId })).rejects.toThrow();
+  await mentor.mutation(p.pay, { id, date, cents: 5400 });
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0 });
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([
+    { _id: reimbursementId, status: 'reimbursed' }
+  ]);
+});
+
+test('a receipt settles an unpaid checkout only once and the HCB charge matches the single expense', async () => {
+  const { t, mentor, mentorId, claimed, base } = await setup();
+  await t.run((ctx) =>
+    ctx.db.insert('accounts', {
+      key: 'hcb_bank',
+      openingBalance: 0,
+      asOfDate: date,
+      updatedById: mentorId,
+      updatedAt: 1
+    })
+  );
+  const item = await claimed(12, 'WCP', 'hcb_bank');
+  const orderId = await mentor.mutation(p.place, { items: [item], reference: 'ABC', cents: 5400 });
+  const sample = {
+    mailbox: 'team',
+    messageId: 'a',
+    vendor: 'WCP',
+    subject: 'Order',
+    date,
+    total: 54,
+    shipping: false,
+    attachments: [],
+    excerpt: ''
+  };
+  const id = await t.mutation(internal.receipts.ingest, sample);
+  await expect(
+    mentor.mutation(api.receipts.review, {
+      id,
+      decision: {
+        kind: 'create',
+        vendor: 'WCP',
+        title: 'Bearing',
+        category: base.category,
+        seasonId: base.seasonId,
+        total: 54,
+        date,
+        account: 'hcb_bank',
+        orderNumber: 'abc'
+      }
+    })
+  ).rejects.toThrow('already in Purchasing');
+  const decision = { kind: 'order' as const, orderId, cents: 5400, date };
+  await mentor.mutation(api.receipts.review, { id, decision });
+  const second = await t.mutation(internal.receipts.ingest, { ...sample, messageId: 'b' });
+  await expect(mentor.mutation(api.receipts.review, { id: second, decision })).rejects.toThrow();
+  const expenses = await mentor.query(api.expenses.list, {});
+  expect(expenses).toMatchObject([{ receiptCount: 1, purchaseOrderId: orderId, finalPaidAmount: 54 }]);
+  expect((await t.query(api.expenses.list, {}))[0].orderNumber).toBeUndefined();
+  const { entries } = buildLedger({
+    expenses,
+    season: 'all',
+    deposits: [],
+    hcbTransactions: [
+      { id: 'charge', amount_cents: -5400, date, memo: 'WCP', pending: false, type: 'card_charge' }
+    ]
+  });
+  expect(entries).toMatchObject([{ amount: 54, hcbTransactionId: 'charge' }]);
+});
+
+test('receipt-first checkout reuses the existing expense without posting another charge', async () => {
+  const { t, mentor, claimed, base, balance } = await setup();
+  const id = await t.mutation(internal.receipts.ingest, {
+    mailbox: 'team',
+    messageId: 'one',
+    vendor: 'WCP',
+    subject: 'Order',
+    date,
+    total: 54,
+    shipping: false,
+    attachments: [],
+    excerpt: ''
+  });
+  await mentor.mutation(api.receipts.review, {
+    id,
+    decision: {
+      kind: 'create',
+      vendor: 'WCP',
+      title: 'Bearing',
+      category: base.category,
+      seasonId: base.seasonId,
+      total: 54,
+      date,
+      account,
+      orderNumber: 'ABC'
+    }
+  });
+  const [e] = await mentor.query(api.expenses.list, {});
+  const args = { items: [await claimed(12)], reference: 'ABC', cents: 5400, paidOn: date };
+  await expect(mentor.mutation(p.place, args)).rejects.toThrow('already has an expense');
+  const orderId = await mentor.mutation(p.place, { ...args, existingId: e._id });
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([
+    { _id: e._id, receiptCount: 1, purchaseOrderId: orderId }
+  ]);
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0 });
+});
+
+test('a vendor cancellation reopens only the missing units and never refunds a payment', async () => {
+  const { mentor, student, claimed, balance } = await setup();
+  const items = [await claimed(8)];
+  await mentor.mutation(p.place, { items, reference: 'A', cents: 3500, paidOn: date });
+  const line = (await student.query(p.list, {})).orders[0].lines[0];
+  await student.mutation(p.receive, { id: line._id, previous: 0, received: 6 });
+  const cancel = { id: line._id, previous: 6, reason: 'Vendor out of stock' };
+  await expect(student.mutation(p.cancelRemainder, cancel)).rejects.toThrow();
+  await mentor.mutation(p.cancelRemainder, cancel);
+  await expect(mentor.mutation(p.cancelRemainder, cancel)).rejects.toThrow();
+  const data = await student.query(p.list, {});
+  expect(data.requests[0]).toMatchObject({ quantity: 8, ordered: 6, received: 6 });
+  expect(data.orders[0].lines[0]).toMatchObject({ quantity: 6, cancelled: 2, received: 6 });
+  expect(await balance()).toMatchObject({ balance: 965, pendingOut: 8, projected: 957 });
+});
+
+test('only a mentor can correct the linked payment and stale corrections cannot overwrite a newer one', async () => {
+  const { mentor, student, claimed, balance } = await setup();
+  const id = await mentor.mutation(p.place, {
+    items: [await claimed(12)],
+    reference: 'Order A',
+    cents: 5400,
+    paidOn: date
+  });
+  const correction = { id, previousCents: 5400, previousDate: date, cents: 5200, date: '2026-12-11' };
+  await expect(student.mutation(p.correctPayment, correction)).rejects.toThrow();
+  await mentor.mutation(p.correctPayment, correction);
+  await expect(mentor.mutation(p.correctPayment, correction)).rejects.toThrow();
+  expect(await balance()).toMatchObject({ balance: 948, pendingOut: 0 });
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([
+    { date: correction.date, purchaseOrderId: id, amount: 48, finalPaidAmount: 52 }
+  ]);
+});
+
+test('linking a pending Gmail confirmation to unpaid or personal orders leaves payment and reservations untouched until settled', async () => {
+  const { mentor, student, claimed, base, balance, ingestReceipt } = await setup();
+
+  // 1. Unpaid order: confirmation links without settling or creating an expense.
+  const unpaidOrderId = await mentor.mutation(p.place, {
+    items: [await claimed(12)],
+    reference: 'WCP-100',
+    cents: 5400
+  });
+  const [initialUnpaid] = (await mentor.query(p.list, {})).orders;
+  expect(initialUnpaid).toMatchObject({ _id: unpaidOrderId, payment: 'unpaid', documentation: 'missing' });
+  expect(initialUnpaid.expenseId).toBeUndefined();
+  expect(await balance()).toMatchObject({ balance: 1000, pendingOut: 48, projected: 952 });
+
+  const unpaidConfId = await ingestReceipt('unpaid-conf', { orderNumber: 'WCP-100', total: 54 });
+  await mentor.mutation(api.receipts.review, {
+    id: unpaidConfId,
+    decision: { kind: 'document', orderId: unpaidOrderId }
+  });
+
+  const [linkedUnpaid] = (await mentor.query(p.list, {})).orders;
+  expect(linkedUnpaid).toMatchObject({ _id: unpaidOrderId, payment: 'unpaid', documentation: 'linked' });
+  expect(linkedUnpaid.expenseId).toBeUndefined();
+  expect(await balance()).toMatchObject({ balance: 1000, pendingOut: 48, projected: 952 });
+  expect(await mentor.query(api.expenses.list, {})).toEqual([]);
+  const linkedOrderReceipts = (
+    await mentor.query(api.receipts.list, {
+      status: 'linked',
+      order: unpaidOrderId,
+      paginationOpts: { cursor: null, numItems: 20 }
+    })
+  ).page;
+  expect(linkedOrderReceipts).toMatchObject([{ _id: unpaidConfId, purchaseOrderId: unpaidOrderId }]);
+  expect(linkedOrderReceipts[0].expenseId).toBeUndefined();
+  await expect(
+    mentor.mutation(api.receipts.review, {
+      id: unpaidConfId,
+      decision: { kind: 'document', orderId: unpaidOrderId }
+    })
+  ).rejects.toThrow('already been reviewed');
+
+  // Settling separately attaches the existing confirmation to the new expense and marks reconciled.
+  const unpaidExpenseId = await mentor.mutation(p.pay, { id: unpaidOrderId, cents: 5400, date });
+  expect((await mentor.query(p.list, {})).orders).toMatchObject([
+    { _id: unpaidOrderId, payment: 'paid', documentation: 'reconciled', expenseId: unpaidExpenseId }
+  ]);
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([
+    { _id: unpaidExpenseId, purchaseOrderId: unpaidOrderId, receiptCount: 1, finalPaidAmount: 54 }
+  ]);
+  expect(
+    (
+      await mentor.query(api.receipts.list, {
+        status: 'linked',
+        expense: unpaidExpenseId,
+        paginationOpts: { cursor: null, numItems: 20 }
+      })
+    ).page
+  ).toMatchObject([{ _id: unpaidConfId, purchaseOrderId: unpaidOrderId, expenseId: unpaidExpenseId }]);
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0, projected: 946 });
+
+  // 2. Personal order: confirmation links to order + reimbursement without reimbursing or releasing reservation.
+  const personalItem = await claimed(8);
+  const reimbursementId = await student.mutation(api.expenses.add, {
+    vendor: base.vendor,
+    seasonId: base.seasonId,
+    title: base.title,
+    category: base.category,
+    status: 'pending_approval',
+    amount: 32,
+    currency: 'USD',
+    paymentMethod: 'personal_reimbursement'
+  });
+  const personalOrderId = await mentor.mutation(p.place, {
+    items: [personalItem],
+    reference: 'WCP-200',
+    cents: 3200,
+    reimbursementId
+  });
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === personalOrderId)).toMatchObject({
+    payment: 'personal',
+    documentation: 'missing',
+    expenseId: reimbursementId
+  });
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 32, projected: 914 });
+
+  const personalConfId = await ingestReceipt('personal-conf', { orderNumber: 'WCP-200', total: 32 });
+  await mentor.mutation(api.receipts.review, {
+    id: personalConfId,
+    decision: { kind: 'document', orderId: personalOrderId }
+  });
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === personalOrderId)).toMatchObject({
+    payment: 'personal',
+    documentation: 'linked',
+    expenseId: reimbursementId
+  });
+  expect((await mentor.query(api.expenses.list, {})).find((e) => e._id === reimbursementId)).toMatchObject({
+    status: 'pending_approval',
+    receiptCount: 1
+  });
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 32, projected: 914 });
+
+  // Repaying separately settles the reimbursement and marks documentation reconciled.
+  await mentor.mutation(p.pay, { id: personalOrderId, cents: 3200, date });
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === personalOrderId)).toMatchObject({
+    payment: 'paid',
+    documentation: 'reconciled',
+    expenseId: reimbursementId
+  });
+  expect((await mentor.query(api.expenses.list, {})).find((e) => e._id === reimbursementId)).toMatchObject({
+    status: 'reimbursed',
+    receiptCount: 1
+  });
+  expect(await balance()).toMatchObject({ balance: 914, pendingOut: 0, projected: 914 });
+});
+
+test('orders stay missing after delivery and payment without proof, while void orders omit documentation', async () => {
+  const { mentor, student, claimed, ingestReceipt, storePdf } = await setup();
+
+  const paidOrderId = await mentor.mutation(p.place, {
+    items: [await claimed(4)],
+    reference: 'NO-PROOF',
+    cents: 1600,
+    paidOn: date
+  });
+  const [line] = (await mentor.query(p.list, {})).orders[0].lines;
+  await student.mutation(p.receive, { id: line._id, previous: 0, received: 4 });
+
+  expect((await mentor.query(api.expenses.list, {}))[0]).toMatchObject({
+    purchaseOrderId: paidOrderId,
+    deliveryStatus: 'delivered',
+    receiptCount: 0
+  });
+  expect((await mentor.query(p.list, {})).orders[0]).toMatchObject({
+    _id: paidOrderId,
+    payment: 'paid',
+    documentation: 'missing'
+  });
+
+  // Voided unpaid order needs no documentation and refuses new attachments.
+  const voidOrderId = await mentor.mutation(p.place, {
+    items: [await claimed(2)],
+    reference: 'VOID-1',
+    cents: 800
+  });
+  const voidLine = (await mentor.query(p.list, {})).orders.find((o) => o._id === voidOrderId)!.lines[0];
+  await mentor.mutation(p.cancelRemainder, { id: voidLine._id, previous: 0, reason: 'Cancelled' });
+  const voidOrder = (await mentor.query(p.list, {})).orders.find((o) => o._id === voidOrderId)!;
+  expect(voidOrder.payment).toBe('void');
+  expect(voidOrder.documentation).toBeUndefined();
+
+  const gmailId = await ingestReceipt('void-conf');
+  await expect(
+    mentor.mutation(api.receipts.review, { id: gmailId, decision: { kind: 'document', orderId: voidOrderId } })
+  ).rejects.toThrow('active order');
+  const storageId = await storePdf();
+  await expect(
+    mentor.mutation(api.receipts.uploadToInbox, {
+      orderId: voidOrderId,
+      upload: { storageId, filename: 'conf.pdf', mimeType: 'application/pdf' }
+    })
+  ).rejects.toThrow('active order');
+});
+
+test('direct uploads document orders and deleting the last proof reopens missing status', async () => {
+  const { mentor, student, claimed, base, storePdf } = await setup();
+
+  const orderId = await mentor.mutation(p.place, {
+    items: [await claimed(4)],
+    reference: 'UP-1',
+    cents: 1800
+  });
+  const firstUpload = await mentor.mutation(api.receipts.uploadToInbox, {
+    orderId,
+    upload: {
+      storageId: await storePdf('%PDF-1.4\nfirst'),
+      filename: 'confirmation.pdf',
+      mimeType: 'application/pdf',
+      vendor: 'WCP',
+      total: 18
+    }
+  });
+  expect(firstUpload).toMatchObject({
+    status: 'linked',
+    purchaseOrderId: orderId,
+    shipping: false
+  });
+  expect(firstUpload.expenseId).toBeUndefined();
+  expect((await mentor.query(p.list, {})).orders[0]).toMatchObject({
+    _id: orderId,
+    payment: 'unpaid',
+    documentation: 'linked'
+  });
+
+  const expenseId = await mentor.mutation(p.pay, { id: orderId, cents: 1800, date });
+  expect((await mentor.query(p.list, {})).orders[0]).toMatchObject({
+    _id: orderId,
+    payment: 'paid',
+    documentation: 'reconciled'
+  });
+
+  // Upload a second proof directly to the paid order.
+  const secondUpload = await mentor.mutation(api.receipts.uploadToInbox, {
+    orderId,
+    upload: {
+      storageId: await storePdf('%PDF-1.4\nsecond'),
+      filename: 'invoice.pdf',
+      mimeType: 'application/pdf',
+      vendor: 'WCP',
+      total: 18
+    }
+  });
+  expect(secondUpload).toMatchObject({ status: 'linked', purchaseOrderId: orderId, expenseId });
+  expect((await mentor.query(api.expenses.list, {}))[0].receiptCount).toBe(2);
+
+  // Deleting one of two proofs keeps the order reconciled.
+  await mentor.mutation(api.receipts.remove, { id: firstUpload._id });
+  expect((await mentor.query(p.list, {})).orders[0].documentation).toBe('reconciled');
+  expect((await mentor.query(api.expenses.list, {}))[0].receiptCount).toBe(1);
+
+  // Deleting the last proof immediately reopens missing status.
+  await mentor.mutation(api.receipts.remove, { id: secondUpload._id });
+  expect((await mentor.query(p.list, {})).orders[0].documentation).toBe('missing');
+  expect((await mentor.query(api.expenses.list, {}))[0].receiptCount).toBe(0);
+  expect(
+    (
+      await mentor.query(api.receipts.list, {
+        status: 'linked',
+        order: orderId,
+        paginationOpts: { cursor: null, numItems: 20 }
+      })
+    ).page
+  ).toEqual([]);
+
+  // A receipt already uploaded on a personal reimbursement carries over to the order index.
+  const personalItem = await claimed(4);
+  const reimbursementId = await student.mutation(api.expenses.add, {
+    vendor: base.vendor,
+    seasonId: base.seasonId,
+    title: base.title,
+    category: base.category,
+    status: 'pending_approval',
+    amount: 16,
+    currency: 'USD',
+    paymentMethod: 'personal_reimbursement',
+    receiptUpload: {
+      storageId: await storePdf('%PDF-1.4\nreimb'),
+      filename: 'reimb-receipt.pdf',
+      mimeType: 'application/pdf'
+    }
+  });
+  const personalOrderId = await mentor.mutation(p.place, {
+    items: [personalItem],
+    reference: 'REIMB-1',
+    cents: 1600,
+    reimbursementId
+  });
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === personalOrderId)?.documentation).toBe(
+    'linked'
+  );
+  expect(
+    (
+      await mentor.query(api.receipts.list, {
+        status: 'linked',
+        order: personalOrderId,
+        paginationOpts: { cursor: null, numItems: 20 }
+      })
+    ).page
+  ).toMatchObject([{ purchaseOrderId: personalOrderId, expenseId: reimbursementId }]);
+});
+
+test('shipping notices alone never qualify as proof whether from Gmail or uploads', async () => {
+  const { mentor, claimed, ingestReceipt, storePdf } = await setup();
+
+  const unpaidOrderId = await mentor.mutation(p.place, {
+    items: [await claimed(4)],
+    reference: 'SHIP-U',
+    cents: 1600
+  });
+  const paidOrderId = await mentor.mutation(p.place, {
+    items: [await claimed(4)],
+    reference: 'SHIP-P',
+    cents: 1600,
+    paidOn: date
+  });
+  const paidExpenseId = (await mentor.query(p.list, {})).orders.find((o) => o._id === paidOrderId)!.expenseId!;
+
+  // Gmail shipping notice cannot document or settle an order, and attaching it to the expense still leaves missing.
+  const gmailShippingId = await ingestReceipt('gmail-ship', {
+    subject: 'Your order has shipped',
+    shipping: true
+  });
+  await expect(
+    mentor.mutation(api.receipts.review, {
+      id: gmailShippingId,
+      decision: { kind: 'document', orderId: unpaidOrderId }
+    })
+  ).rejects.toThrow('shipping notice');
+  await expect(
+    mentor.mutation(api.receipts.review, {
+      id: gmailShippingId,
+      decision: { kind: 'order', orderId: unpaidOrderId, cents: 1600, date }
+    })
+  ).rejects.toThrow('Shipping notices');
+  await mentor.mutation(api.receipts.review, {
+    id: gmailShippingId,
+    decision: { kind: 'attach', expenseId: paidExpenseId }
+  });
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === paidOrderId)?.documentation).toBe(
+    'missing'
+  );
+  expect(
+    (
+      await mentor.query(api.receipts.list, {
+        status: 'linked',
+        order: paidOrderId,
+        paginationOpts: { cursor: null, numItems: 20 }
+      })
+    ).page
+  ).toMatchObject([{ _id: gmailShippingId, shipping: true, purchaseOrderId: paidOrderId }]);
+
+  // Uploaded shipping notice cannot document an order directly or through inbox review.
+  await expect(
+    mentor.mutation(api.receipts.uploadToInbox, {
+      orderId: unpaidOrderId,
+      upload: {
+        storageId: await storePdf('%PDF-1.4\nshipped'),
+        filename: 'order-shipped.pdf',
+        mimeType: 'application/pdf',
+        shipping: true
+      }
+    })
+  ).rejects.toThrow('shipping notice');
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === unpaidOrderId)?.documentation).toBe(
+    'missing'
+  );
+
+  const inboxShipping = await mentor.mutation(api.receipts.uploadToInbox, {
+    upload: {
+      storageId: await storePdf('%PDF-1.4\ninbox-shipped'),
+      filename: 'carrier-update.pdf',
+      mimeType: 'application/pdf',
+      shipping: true
+    }
+  });
+  expect(inboxShipping).toMatchObject({ status: 'pending', shipping: true });
+  await expect(
+    mentor.mutation(api.receipts.review, {
+      id: inboxShipping._id,
+      decision: { kind: 'document', orderId: unpaidOrderId }
+    })
+  ).rejects.toThrow('shipping notice');
+  await expect(
+    mentor.mutation(api.receipts.review, {
+      id: inboxShipping._id,
+      decision: { kind: 'order', orderId: unpaidOrderId, cents: 1600, date }
+    })
+  ).rejects.toThrow('Shipping notices');
+
+  // Attaching an uploaded shipping notice directly to the paid order's expense still never qualifies as proof.
+  await mentor.mutation(api.receipts.attachUpload, {
+    expenseId: paidExpenseId,
+    upload: {
+      storageId: await storePdf('%PDF-1.4\nattach-shipped'),
+      filename: 'out-for-delivery.pdf',
+      mimeType: 'application/pdf',
+      shipping: true
+    }
+  });
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === paidOrderId)?.documentation).toBe(
+    'missing'
+  );
+
+  // Adding a real proof flips the paid order to reconciled.
+  await mentor.mutation(api.receipts.uploadToInbox, {
+    orderId: paidOrderId,
+    upload: {
+      storageId: await storePdf('%PDF-1.4\nreal-invoice'),
+      filename: 'invoice.pdf',
+      mimeType: 'application/pdf',
+      shipping: false
+    }
+  });
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === paidOrderId)?.documentation).toBe(
+    'reconciled'
+  );
+});
+
+test('auth, role privacy, and buyer identity protect receipt status and user IDs', async () => {
+  const { t, mentor, mentorId, other, otherId, student, studentId, viewer, claimed, base, ingestReceipt, storePdf } =
+    await setup();
+
+  const mentorOrderId = await mentor.mutation(p.place, {
+    items: [await claimed(4)],
+    reference: 'PRIV-A',
+    cents: 1600,
+    paidOn: date
+  });
+  const otherReqId = await student.mutation(p.submit, { ...base, quantity: 2 });
+  await other.mutation(p.review, { id: otherReqId, version: 1, decision: { kind: 'approve', account } });
+  await other.mutation(p.claim, { id: otherReqId, version: 2, release: false });
+  const otherOrderId = await other.mutation(p.place, {
+    items: [{ id: otherReqId, version: 3, quantity: 2 }],
+    reference: 'PRIV-B',
+    cents: 800
+  });
+
+  // Public and viewer views omit documentation, references, names, and all user IDs, with boughtByMe: false.
+  for (const client of [t, viewer]) {
+    const data = await client.query(p.list, {});
+    const serialized = JSON.stringify(data);
+    for (const secret of [mentorId, otherId, studentId, 'PRIV-A', 'PRIV-B', 'buyerId']) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(data.orders).toHaveLength(2);
+    for (const order of data.orders) {
+      expect(order.boughtByMe).toBe(false);
+      expect(order.documentation).toBeUndefined();
+      expect(order.reference).toBeUndefined();
+      expect(order.buyerName).toBeUndefined();
+    }
+  }
+
+  // Students see display names but never documentation, references, boughtByMe: true, or raw user IDs.
+  const studentData = await student.query(p.list, {});
+  const studentJson = JSON.stringify(studentData);
+  for (const secret of [mentorId, otherId, studentId, 'PRIV-A', 'PRIV-B', 'buyerId']) {
+    expect(studentJson).not.toContain(secret);
+  }
+  expect(studentData.orders).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ _id: mentorOrderId, boughtByMe: false, buyerName: 'Mentor' }),
+      expect.objectContaining({ _id: otherOrderId, boughtByMe: false, buyerName: 'Other' })
+    ])
+  );
+  for (const order of studentData.orders) {
+    expect(order.documentation).toBeUndefined();
+    expect(order.reference).toBeUndefined();
+  }
+
+  // Each admin gets boughtByMe only on their own orders, sees documentation/reference, and still receives no user IDs.
+  const mentorData = await mentor.query(p.list, {});
+  for (const id of [mentorId, otherId, studentId, 'buyerId']) {
+    expect(JSON.stringify(mentorData)).not.toContain(id);
+  }
+  expect(mentorData.orders).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        _id: mentorOrderId,
+        boughtByMe: true,
+        buyerName: 'Mentor',
+        documentation: 'missing',
+        reference: 'PRIV-A'
+      }),
+      expect.objectContaining({
+        _id: otherOrderId,
+        boughtByMe: false,
+        buyerName: 'Other',
+        documentation: 'missing',
+        reference: 'PRIV-B'
+      })
+    ])
+  );
+
+  const otherData = await other.query(p.list, {});
+  expect(otherData.orders).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ _id: mentorOrderId, boughtByMe: false, documentation: 'missing' }),
+      expect.objectContaining({ _id: otherOrderId, boughtByMe: true, documentation: 'missing' })
+    ])
+  );
+
+  // Non-admins cannot document, upload to, attach to, or delete receipts for orders.
+  const pendingReceiptId = await ingestReceipt('priv-receipt');
+  const paidExpenseId = mentorData.orders.find((o) => o._id === mentorOrderId)!.expenseId!;
+  const uploaded = await mentor.mutation(api.receipts.uploadToInbox, {
+    orderId: mentorOrderId,
+    upload: { storageId: await storePdf(), filename: 'proof.pdf', mimeType: 'application/pdf' }
+  });
+  for (const nonAdmin of [student, viewer]) {
+    await expect(
+      nonAdmin.mutation(api.receipts.review, {
+        id: pendingReceiptId,
+        decision: { kind: 'document', orderId: otherOrderId }
+      })
+    ).rejects.toThrow('Only admins can do that.');
+    await expect(
+      nonAdmin.mutation(api.receipts.uploadToInbox, {
+        orderId: otherOrderId,
+        upload: { storageId: await storePdf(), filename: 'nope.pdf', mimeType: 'application/pdf' }
+      })
+    ).rejects.toThrow('Only admins can do that.');
+    await expect(nonAdmin.mutation(api.receipts.remove, { id: uploaded._id })).rejects.toThrow(
+      'Only admins can do that.'
+    );
+  }
+  await expect(
+    student.mutation(api.receipts.attachUpload, {
+      expenseId: paidExpenseId,
+      upload: { storageId: await storePdf(), filename: 'student-order.pdf', mimeType: 'application/pdf' }
+    })
+  ).rejects.toThrow('Only mentors can attach order receipts.');
+
+  // Demoting a buyer admin revokes boughtByMe, documentation, and reference immediately.
+  await t.run((ctx) => ctx.db.patch('users', otherId, { role: 'student' }));
+  const demotedStudentOrder = (await other.query(p.list, {})).orders.find((o) => o._id === otherOrderId)!;
+  expect(demotedStudentOrder.boughtByMe).toBe(false);
+  expect(demotedStudentOrder.documentation).toBeUndefined();
+  expect(demotedStudentOrder.reference).toBeUndefined();
+  await t.run((ctx) => ctx.db.patch('users', otherId, { role: 'viewer' }));
+  const demotedViewerOrder = (await other.query(p.list, {})).orders.find((o) => o._id === otherOrderId)!;
+  expect(demotedViewerOrder.boughtByMe).toBe(false);
+  expect(demotedViewerOrder.documentation).toBeUndefined();
+  expect(demotedViewerOrder.reference).toBeUndefined();
+  expect(demotedViewerOrder.buyerName).toBeUndefined();
+});

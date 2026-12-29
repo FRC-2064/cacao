@@ -24,6 +24,7 @@ import type * as income from "../income.js";
 import type * as lib from "../lib.js";
 import type * as notifications from "../notifications.js";
 import type * as personNames from "../personNames.js";
+import type * as purchasing from "../purchasing.js";
 import type * as receiptParsing from "../receiptParsing.js";
 import type * as receiptSync from "../receiptSync.js";
 import type * as receipts from "../receipts.js";
@@ -60,6 +61,7 @@ declare const fullApi: ApiFromModules<{
   lib: typeof lib;
   notifications: typeof notifications;
   personNames: typeof personNames;
+  purchasing: typeof purchasing;
   receiptParsing: typeof receiptParsing;
   receiptSync: typeof receiptSync;
   receipts: typeof receipts;
