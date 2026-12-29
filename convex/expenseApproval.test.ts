@@ -42,6 +42,22 @@ describe('mentor/admin-only expense approval', () => {
     seasonId
   });
 
+  test.each(['pending_approval', 'donated', 'approved'] as const)(
+    'admin creation preserves %s and only records an explicit approval',
+    async (status) => {
+      const id = await asAdmin.mutation(api.expenses.add, { ...baseExpense(), status });
+      const row = await t.run((ctx) => ctx.db.get('expenses', id));
+      expect(row?.status).toBe(status);
+      if (status === 'approved') {
+        expect(row?.approvedById).toBe(adminId);
+        expect(row?.approvedAt).toBeTypeOf('number');
+      } else {
+        expect(row?.approvedById).toBeUndefined();
+        expect(row?.approvedAt).toBeUndefined();
+      }
+    }
+  );
+
   test('student cannot call expenses.approve or expenses.reimburse', async () => {
     const id = await asStudent.mutation(api.expenses.add, {
       ...baseExpense(),
