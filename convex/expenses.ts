@@ -12,7 +12,7 @@ import {
   paymentMethodValidator,
   receiptUploadValidator,
 } from "./validators";
-import { actorFields, getActor, requireWriter, resolveNames } from "./auth";
+import { actorFields, getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
 import { insertUploadedReceipt } from "./receipts";
 
 /**
@@ -218,6 +218,13 @@ export const add = mutation({
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
+    if (
+      actor.role !== "admin" &&
+      args.status !== "pending_approval" &&
+      args.status !== "donated"
+    ) {
+      throw new Error("Only admins can create expenses outside pending approval.");
+    }
     // `accountId` is optional here, which makes a stale one quieter than the
     // deposit case and worse: nothing throws, `list` emits
     // `account: undefined`, and the expense files under neither account's
@@ -236,6 +243,7 @@ export const add = mutation({
       linkedGrantId: linkedGrantIdOrUndefined(linkedGrantId),
       donorId: await resolveDonorByName(ctx, donorName),
       requesterId: actor._id,
+      ...(args.status === "approved" ? { approvedById: actor._id, approvedAt: now } : {}),
       updatedAt: now,
     });
 
@@ -281,6 +289,13 @@ export const recordPurchase = mutation({
     const actor = await requireWriter(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
+    if (
+      actor.role !== "admin" &&
+      existing.status !== "approved" &&
+      existing.status !== "purchased"
+    ) {
+      throw new Error("Expenses must be approved by an admin before purchase.");
+    }
     await assertRef(ctx, "accounts", accountIdOrUndefined(args.accountId));
 
     const now = Date.now();
@@ -389,6 +404,21 @@ export const update = mutation({
     const { id, donorName, accountId, linkedGrantId, receiptUpload, ...fields } = args;
     const existing = await ctx.db.get("expenses", id);
     if (!existing) throw new Error("Expense not found");
+    if (actor.role !== "admin" && fields.status !== existing.status) {
+      if (
+        fields.status === "approved" ||
+        fields.status === "reimbursed" ||
+        fields.status === "rejected"
+      ) {
+        throw new Error("Only admins can approve, reject, or reimburse expenses.");
+      }
+      if (
+        fields.status === "purchased" &&
+        existing.status !== "approved"
+      ) {
+        throw new Error("Expenses must be approved by an admin before purchase.");
+      }
+    }
     await assertRef(ctx, "accounts", accountIdOrUndefined(accountId));
     await assertRef(ctx, "seasons", fields.seasonId);
     await assertRef(ctx, "grants", linkedGrantIdOrUndefined(linkedGrantId));
@@ -396,13 +426,19 @@ export const update = mutation({
     // Absent leaves the donor alone, blank clears it -- see `income.update`.
     const donorPatch =
       donorName === undefined ? {} : { donorId: await resolveDonorByName(ctx, donorName) };
+    const now = Date.now();
+    const approvalPatch =
+      existing.status !== "approved" && fields.status === "approved"
+        ? { approvedById: actor._id, approvedAt: now }
+        : {};
 
     await ctx.db.patch("expenses", id, {
       ...fields,
       ...accountPatch(accountId),
       ...linkedGrantPatch(linkedGrantId),
       ...donorPatch,
-      updatedAt: Date.now(),
+      ...approvalPatch,
+      updatedAt: now,
     });
 
     if (receiptUpload) {
@@ -438,7 +474,7 @@ export const update = mutation({
 export const approve = mutation({
   args: { id: v.id("expenses") },
   handler: async (ctx, args) => {
-    const actor = await requireWriter(ctx);
+    const actor = await requireAdmin(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
 
@@ -467,6 +503,12 @@ export const purchase = mutation({
     const actor = await requireWriter(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
+    if (
+      actor.role !== "admin" &&
+      existing.status !== "approved"
+    ) {
+      throw new Error("Expenses must be approved by an admin before purchase.");
+    }
 
     const now = Date.now();
     await ctx.db.patch("expenses", args.id, {
@@ -490,7 +532,7 @@ export const purchase = mutation({
 export const reimburse = mutation({
   args: { id: v.id("expenses") },
   handler: async (ctx, args) => {
-    const actor = await requireWriter(ctx);
+    const actor = await requireAdmin(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
 

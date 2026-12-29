@@ -136,7 +136,7 @@
     label: EXPENSE_CATEGORY_META[id].label
   }));
 
-  const statusOptions = [
+  const ALL_STATUS_OPTIONS = [
     { value: 'pending_approval', label: 'Pending Approval' },
     { value: 'approved', label: 'Approved' },
     { value: 'purchased', label: 'Purchased' },
@@ -144,6 +144,20 @@
     { value: 'donated', label: 'Donated (not reimbursed)' },
     { value: 'rejected', label: 'Rejected' }
   ];
+
+  // Mirrors the server guard in `convex/expenses.ts`: non-admins cannot
+  // approve, reject, reimburse, or jump an unapproved request to purchased,
+  // while still seeing the current status when editing non-status fields.
+  const statusOptions = $derived.by(() => {
+    if (cacao.currentUser.role === 'admin') return ALL_STATUS_OPTIONS;
+    const current = expense?.status;
+    return ALL_STATUS_OPTIONS.filter((opt) => {
+      if (opt.value === current) return true;
+      if (opt.value === 'pending_approval' || opt.value === 'donated') return true;
+      if (opt.value === 'purchased' && current === 'approved') return true;
+      return false;
+    });
+  });
 
   const paymentMethodOptions = $derived([
     ...(expense?.paymentMethod === 'hcb_card' ? [{ value: 'hcb_card', label: 'Hack Club Bank Card' }] : []),
@@ -269,7 +283,7 @@
               finalPaidAmount: finalPaid,
               currency: 'USD',
               category,
-              status: cacao.currentUser.role === 'admin' ? 'approved' : 'pending_approval',
+              status,
               seasonId,
               season,
               paymentMethod: paymentMethod || undefined,
@@ -284,7 +298,6 @@
               receiptUrl: receiptUrl.trim() || undefined,
               linkedGrantId: linkedGrantId || undefined,
               notes: notes.trim() || undefined,
-              approvedAt: cacao.currentUser.role === 'admin' ? Date.now() : undefined,
               donorName: status === 'donated' ? donorName.trim() || undefined : undefined,
               taxYear: status === 'donated' ? Number(taxYear) || undefined : undefined
             },
