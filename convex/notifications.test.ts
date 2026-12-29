@@ -118,9 +118,23 @@ test("request creation and status transitions deliver once, without expense deta
     expect.stringContaining("purchase was recorded"),
     expect.anything(),
   );
-  await student.user.mutation(api.expenses.reimburse, { id });
+  await mentor.user.mutation(api.expenses.reimburse, { id });
   await flush();
-  expect(sendNotification).toHaveBeenCalledTimes(3);
+  expect(sendNotification).toHaveBeenCalledTimes(4);
+  expect(sendNotification).toHaveBeenLastCalledWith(
+    student.subscription,
+    expect.stringContaining("reimbursement"),
+    expect.anything(),
+  );
+  // Acting on your own request never sends a self-notification.
+  const ownId = await student.user.mutation(api.expenses.add, expense);
+  await flush();
+  await mentor.user.mutation(api.expenses.approve, { id: ownId });
+  await flush();
+  const countBeforeSelfPurchase = vi.mocked(sendNotification).mock.calls.length;
+  await student.user.mutation(api.expenses.purchase, { id: ownId });
+  await flush();
+  expect(sendNotification).toHaveBeenCalledTimes(countBeforeSelfPurchase);
 });
 
 test("grant alerts group active fixed deadlines by device and respect live roles and sessions", async () => {

@@ -372,13 +372,13 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
     // Destroys and rewrites every table.
 
     { name: 'notifications.setSubscription', gate: 'writer', fn: api.notifications.setSubscription, args: { secretHash: 'missing', subscription: null } },
-    { name: 'expenses.add', gate: 'writer', fn: api.expenses.add, args: expenseFields },
+    { name: 'expenses.add', gate: 'writer', fn: api.expenses.add, args: { ...expenseFields, status: 'pending_approval' as const } },
     { name: 'expenses.update', gate: 'writer', fn: api.expenses.update, args: { id: expenseId, ...expenseFields } },
     { name: 'expenses.recordPurchase', gate: 'writer', fn: api.expenses.recordPurchase, args: { id: expenseId, finalPaidAmount: 175, paymentMethod: 'hcb_card', deliveryStatus: 'ordered' } },
     { name: 'expenses.markDelivered', gate: 'writer', fn: api.expenses.markDelivered, args: { id: expenseId } },
-    { name: 'expenses.approve', gate: 'writer', fn: api.expenses.approve, args: { id: expenseId } },
+    { name: 'expenses.approve', gate: 'admin', fn: api.expenses.approve, args: { id: expenseId } },
     { name: 'expenses.purchase', gate: 'writer', fn: api.expenses.purchase, args: { id: expenseId } },
-    { name: 'expenses.reimburse', gate: 'writer', fn: api.expenses.reimburse, args: { id: expenseId } },
+    { name: 'expenses.reimburse', gate: 'admin', fn: api.expenses.reimburse, args: { id: expenseId } },
     { name: 'expenses.remove', gate: 'writer', fn: api.expenses.remove, args: { id: expenseId } },
 
     { name: 'income.add', gate: 'writer', fn: api.income.add, args: depositFields },
