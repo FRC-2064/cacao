@@ -80,7 +80,7 @@ To stop production imports, run `npx convex env remove RECEIPT_GMAIL_CREDENTIALS
 
 ## Releasing a version
 
-The [release workflow](.github/workflows/release.yml) runs tests and both type checks. You can run it manually on a branch to check your changes. Pushing a version tag triggers a production deployment to [finance.2064.team](https://finance.2064.team).
+The [release workflow](.github/workflows/release.yml) runs unit tests, both type checks, and a production build on `trunk`, version tags, and manual workflow dispatches. Vercel's GitHub integration automatically deploys pushes on `trunk` to [finance.2064.team](https://finance.2064.team).
 
 From `trunk`, choose `patch`, `minor` or `major` for the release. For example, to publish a minor version, run
 
@@ -89,4 +89,4 @@ npm version minor
 git push origin trunk --follow-tags
 ```
 
-GitHub needs `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as secrets. Set `CONVEX_DEPLOY_KEY` and the public `PUBLIC_CONVEX_URL` on Vercel. With the deploy key set, `npm run build:vercel` deploys Convex and builds the SvelteKit app against that deployment. Without the key it only builds the frontend.
+Set `CONVEX_DEPLOY_KEY` and the public `PUBLIC_CONVEX_URL` on Vercel. With the deploy key set, `npm run build:vercel` deploys Convex and builds the SvelteKit app against that deployment. Without the key it only builds the frontend.
