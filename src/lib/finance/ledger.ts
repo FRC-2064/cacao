@@ -226,6 +226,8 @@ export function buildLedger(input: {
     d.season ? input.season === 'all' || d.season === input.season : withinRange(d.date, range)
   );
 
+  // Zero-dollar bank events such as account verifications move no money.
+  // Exclude them before matching so the one-cent tolerance can't pair them with a deposit.
   // Sorted only for determinism: with maximum-cardinality matching (below)
   // the processing order can no longer change *how many* transactions
   // match, only which specific transaction wins an over-subscribed record
@@ -233,7 +235,7 @@ export function buildLedger(input: {
   // tiebreak never depends on the order the HCB API happened to return
   // transactions in.
   const transactions = input.hcbTransactions
-    .filter((t) => !t.pending && withinRange(t.date, range))
+    .filter((t) => !t.pending && t.amount_cents !== 0 && withinRange(t.date, range))
     .sort((a, b) => (a.date > b.date ? -1 : a.date < b.date ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const candidates: Candidate[] = [

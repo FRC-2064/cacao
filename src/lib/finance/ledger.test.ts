@@ -309,6 +309,32 @@ describe('buildLedger totals', () => {
     });
     expect(result.entries).toHaveLength(0);
   });
+
+  it('skips zero-dollar bank verifications and keeps the Venmo cashout', () => {
+    const cashout = txn({ id: 'cashout', type: 'bank_account_transaction', memo: 'VENMO CASHOUT', amount_cents: 500 });
+    const result = build({
+      expenses: [],
+      deposits: [],
+      hcbTransactions: [
+        txn({ type: 'bank_account_transaction', memo: 'VENMO ACCTVERIFY', amount_cents: 0 }),
+        cashout
+      ],
+      season: 'all'
+    });
+    expect(result.entries).toMatchObject([{ id: 'cashout', direction: 'in', amount: 5 }]);
+    expect(result.unmatchedHcb).toEqual([cashout]);
+  });
+
+  it('never matches a zero-dollar bank record to a one-cent deposit', () => {
+    const result = build({
+      expenses: [],
+      deposits: [deposit({ amount: 0.01 })],
+      hcbTransactions: [txn({ amount_cents: 0 })],
+      season: 'all'
+    });
+    expect(result.entries).toMatchObject([{ source: 'logged', amount: 0.01 }]);
+    expect(result.entries[0].hcbTransactionId).toBeUndefined();
+  });
 });
 
 describe('buildLedger dedupe is order-independent (Finding 2)', () => {
