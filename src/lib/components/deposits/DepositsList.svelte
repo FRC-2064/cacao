@@ -1,10 +1,12 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import type { IncomeDeposit, DepositAccount } from '$lib/types';
+  import type { IncomeDeposit } from '$lib/types';
   import { buildLedger, type LedgerEntry } from '$lib/finance/ledger';
   import {
     DEPOSIT_FORM_CATEGORIES,
     INCOME_CATEGORY_META,
+    isIncomeCategory,
+    ACCOUNT_META,
     migrateAccount
   } from '$lib/finance/categories';
   import { formatUSD } from '$lib/finance/currency';
@@ -17,6 +19,8 @@
     withinDateRange,
     type DateRangePreset
   } from '$lib/finance/dates';
+  import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
+  import LedgerCategory from '$lib/components/finance/LedgerCategory.svelte';
   import LogDepositModal from './LogDepositModal.svelte';
   import {
     PageHeader,
@@ -30,22 +34,16 @@
   } from '@frc2064/ui';
   import {
     Plus,
-    Download,
     Receipt,
     Landmark,
-    School,
-    Trophy,
-    Banknote,
     Check,
-    Trash2,
-    RefreshCw,
-    Tag,
     CircleAlert
   } from 'lucide-svelte';
 
   let selectedDepositForEdit = $state<IncomeDeposit | null>(null);
   let isAddDepositModalOpen = $state(false);
   let entryToCategorize = $state<LedgerEntry | null>(null);
+  let search = $state('');
   let depositCategoryFilter = $state<string>('all');
   let sourceFilter = $state<'all' | 'logged' | 'hcb'>('all');
   let datePreset = $state<DateRangePreset>('all');
@@ -57,12 +55,15 @@
 
   const dateRange = $derived(dateRangeFor(datePreset, { start: customStart, end: customEnd }, todayISO()));
 
+  const specificCategory = $derived(depositCategoryFilter !== 'all' && depositCategoryFilter !== 'uncategorized');
+
   /** Collapsed filters that are narrowing the list, shown on the trigger. */
   const secondaryFilterCount = $derived(
-    (sourceFilter !== 'all' ? 1 : 0) + (datePreset !== 'all' ? 1 : 0)
+    Number(specificCategory) + (sourceFilter !== 'all' ? 1 : 0) + (datePreset !== 'all' ? 1 : 0)
   );
 
   function clearSecondaryFilters() {
+    if (specificCategory) depositCategoryFilter = 'all';
     sourceFilter = 'all';
     datePreset = 'all';
     customStart = '';
@@ -98,6 +99,13 @@
     if (sourceFilter !== 'all') list = list.filter((e) => e.source === sourceFilter);
     if (depositCategoryFilter !== 'all') list = list.filter((e) => e.category === depositCategoryFilter);
     if (dateRange) list = list.filter((e) => withinDateRange(e.date, dateRange));
+    const q = search.trim().toLowerCase();
+    if (q) {
+      list = list.filter((entry) => {
+        const deposit = findDeposit(entry);
+        return [entry.title, deposit?.donorName, deposit?.notes].some((text) => text?.toLowerCase().includes(q));
+      });
+    }
     return list;
   });
 
@@ -112,9 +120,6 @@
     return list;
   });
 
-  // The filter chips should reflect categories that actually appear in the
-  // data, not only the three the form offers -- migrated `sponsorships`
-  // deposits and classifier-assigned `uncategorized` rows can both exist.
   /** Bank credits the memo rules could not classify. */
   const uncategorizedCount = $derived(
     inEntries.filter((e) => e.category === 'uncategorized').length
@@ -127,13 +132,11 @@
   });
 
   const categoryFilterOptions: FilterOption[] = $derived([
-    { value: 'all', label: 'All categories', count: inEntries.length },
-    ...depositCategories.map((cat) => ({
-      value: cat,
-      label: INCOME_CATEGORY_META[cat].label,
-      count: inEntries.filter((e) => e.category === cat).length
-    })),
-    ...(uncategorizedCount > 0
+    { value: 'all', label: 'All deposits', count: inEntries.length },
+    ...(specificCategory && isIncomeCategory(depositCategoryFilter)
+      ? [{ value: depositCategoryFilter, label: INCOME_CATEGORY_META[depositCategoryFilter].label }]
+      : []),
+    ...(uncategorizedCount > 0 || depositCategoryFilter === 'uncategorized'
       ? [
           {
             value: 'uncategorized',
@@ -150,21 +153,13 @@
     { key: 'title', label: 'Fundraiser / source', sortable: true },
     { key: 'amount', label: 'Deposited', align: 'right', sortable: true },
     { key: 'category', label: 'Category' },
-    { key: 'date', label: 'Date', sortable: true },
-    { key: 'actions', label: 'Actions', align: 'right' }
+    { key: 'date', label: 'Date', sortable: true, align: 'right' }
   ];
 
-  function accountMeta(account: DepositAccount) {
-    switch (migrateAccount(account)) {
-      case 'hcb_bank':
-        return { label: 'Hack Club Bank', icon: Landmark };
-      case 'school_account':
-        return { label: 'Region 15 account', icon: School };
-      case 'first_dashboard':
-        return { label: 'FIRST Dashboard', icon: Trophy };
-      case 'cash_box':
-        return { label: 'Cashbox', icon: Banknote };
-    }
+  function editEntry(entry: LedgerEntry) {
+    if (isViewer) return;
+    if (entry.source === 'hcb') entryToCategorize = entry;
+    else selectedDepositForEdit = findDeposit(entry) ?? null;
   }
 
   function downloadCSV(headers: string[], csvRows: (string | number)[][], filename: string) {
@@ -180,13 +175,7 @@
 
   // Export stays scoped to logged records: the CSV's columns (logged-by,
   // notes, receipt link) describe data this app owns, not a bank feed.
-  const exportRows = $derived.by(() => {
-    if (sourceFilter === 'hcb') return [];
-    let list = [...cacao.incomeDeposits];
-    if (depositCategoryFilter !== 'all') list = list.filter((d) => d.category === depositCategoryFilter);
-    if (dateRange) list = list.filter((d) => withinDateRange(d.date, dateRange));
-    return list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  });
+  const exportRows = $derived(rows.flatMap((row) => findDeposit(row) ?? []));
 
   function exportDepositsCSV() {
     downloadCSV(
@@ -214,19 +203,6 @@
   {#snippet actions()}
     <button
       type="button"
-      class="btn btn-tonal"
-      disabled={cacao.isHcbSyncing}
-      onclick={() => cacao.syncHackClubBank(true)}
-    >
-      <RefreshCw size={18} class={cacao.isHcbSyncing ? 'animate-spin' : ''} />
-      <span>Sync bank</span>
-    </button>
-    <button type="button" class="btn btn-tonal" onclick={exportDepositsCSV}>
-      <Download size={18} />
-      <span>Export CSV</span>
-    </button>
-    <button
-      type="button"
       class="btn btn-filled"
       disabled={isViewer}
       title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
@@ -235,13 +211,41 @@
       <Plus size={18} />
       <span>Log deposit</span>
     </button>
+    <MoneyActions onexport={exportDepositsCSV} disabled={!exportRows.length} />
   {/snippet}
 </PageHeader>
 
 <div class="space-y-5">
-  <FilterBar options={categoryFilterOptions} bind:value={depositCategoryFilter}>
+  <FilterBar
+    options={categoryFilterOptions}
+    bind:value={depositCategoryFilter}
+    bind:search
+    searchPlaceholder="Find deposit or donor"
+  >
     {#snippet trailing()}
       <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
+        <div>
+          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Category</p>
+          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Deposit category">
+            <button
+              type="button"
+              class="filter-chip"
+              aria-pressed={depositCategoryFilter === 'all'}
+              onclick={() => depositCategoryFilter = 'all'}
+            >All</button>
+            {#each depositCategories as category (category)}
+              <button
+                type="button"
+                class="filter-chip"
+                aria-pressed={depositCategoryFilter === category}
+                onclick={() => depositCategoryFilter = category}
+              >
+                {INCOME_CATEGORY_META[category].label}
+                <span class="type-num opacity-70">{inEntries.filter((e) => e.category === category).length}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
         <div>
           <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Source</p>
           <div class="flex flex-wrap items-center gap-1.5">
@@ -296,141 +300,99 @@
     {columns}
     rows={sortedRows}
     rowKey={(r) => r.id}
-    gridTemplate="minmax(0, 2fr) 120px minmax(0, 1.35fr) 110px 132px"
+    gridTemplate="minmax(0, 2fr) 120px minmax(0, 1.5fr) 104px"
     bind:sortBy
     bind:sortDir
-    interactive={(r) => r.source === 'logged' && !isViewer && Boolean(findDeposit(r))}
-    onrowclick={(r) => {
-      const dep = findDeposit(r);
-      if (r.source === 'logged' && !isViewer && dep) selectedDepositForEdit = dep;
-    }}
+    interactive={!isViewer}
+    onrowclick={isViewer ? undefined : editEntry}
     ariaLabel="Deposits and incoming bank credits"
   >
     {#snippet row(entry)}
       {@const dep = findDeposit(entry)}
-      {@const acct = dep ? accountMeta(dep.depositAccount) : null}
-      {@const categoryLabel =
-        INCOME_CATEGORY_META[entry.category as keyof typeof INCOME_CATEGORY_META]?.label ??
-        entry.category}
+      {@const account = dep ? migrateAccount(dep.depositAccount) : 'hcb_bank'}
 
-      <div class="min-w-0">
-        <p class="type-title truncate">{entry.title}</p>
-        {#if dep?.notes}
-          <p class="type-body-sm mt-0.5 truncate" style="color: var(--color-on-surface-variant)">
-            {dep.notes}
-          </p>
-        {:else if entry.source === 'hcb'}
-          <p class="type-body-sm mt-0.5 truncate" style="color: var(--color-on-surface-variant)">
-            Hack Club Bank
-          </p>
-        {/if}
-      </div>
-
-      <span class="type-title type-num md:text-right" style="color: var(--color-success)">
-        +{formatUSD(entry.amount)}
-      </span>
-
-      <div class="flex flex-wrap items-center gap-1.5">
-        <StatusPill
-          tone={entry.category === 'uncategorized' ? 'warning' : 'neutral'}
-          size="sm"
-          icon={entry.source === 'hcb' ? Landmark : acct?.icon}
-          title={entry.source === 'hcb' ? 'Hack Club Bank' : (acct?.label ?? '')}
-        >
-          {categoryLabel}
-        </StatusPill>
-        {#if dep?.status === 'pending'}
-          <StatusPill
-            tone="warning"
-            size="sm"
-            title="Still processing — counted in projected total, not settled balance yet"
-          >
-            Pending
-          </StatusPill>
-        {:else if entry.source === 'logged' && entry.hcbTransactionId}
-          <StatusPill
-            tone="success"
-            size="sm"
-            title="Logged here and confirmed against the bank"
-          >
-            Cleared
-          </StatusPill>
-        {/if}
-      </div>
-
-      <span class="type-body-sm type-num whitespace-nowrap" style="color: var(--color-on-surface-variant)">
-        {formatDay(entry.date)}
-      </span>
-
-      <div class="flex items-center justify-end gap-1">
-        {#if dep}
-          {#if dep.status === 'pending' && !isViewer}
-            <button
-              type="button"
-              class="btn btn-tonal btn-sm"
-              title="Mark this deposit as cleared today"
-              onclick={(e) => {
-                e.stopPropagation();
-                cacao.markDepositCleared(dep._id, todayISO());
-              }}
-            >
-              <Check size={14} />
-              <span>Clear</span>
-            </button>
+      <div class="type-num grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-2 md:contents">
+        <div class="min-w-0">
+          <p class="type-title truncate">{entry.title}</p>
+          {#if dep?.notes}
+            <p class="type-body-sm mt-0.5 truncate" style="color: var(--color-on-surface-variant)">
+              {dep.notes}
+            </p>
+          {:else}
+            <p class="type-body-sm mt-0.5 truncate" style="color: var(--color-on-surface-variant)">
+              {ACCOUNT_META[account].label}
+            </p>
           {/if}
-          {#if cacao.currentUser.role === 'admin' && dep.receiptCount && dep.receiptCount > 0}
-            <a
-              href={`/money/receipts?deposit=${encodeURIComponent(dep._id)}`}
-              class="btn btn-tonal btn-sm type-num"
-              onclick={(e) => e.stopPropagation()}
-              title={`View ${dep.receiptCount} attached ${dep.receiptCount === 1 ? 'file' : 'files'}`}
-            >
-              <Receipt size={15} />
-              <span>{dep.receiptCount}</span>
-            </a>
-          {/if}
-          {#if dep.receiptUrl}
-            <a
-              href={dep.receiptUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="icon-btn icon-btn-sm"
-              onclick={(e) => e.stopPropagation()}
-              aria-label={`View deposit slip for ${dep.title}`}
-              title="Deposit slip"
-            >
-              <Receipt size={16} />
-            </a>
-          {/if}
+        </div>
 
-          {#if cacao.currentUser.role === 'admin'}
-            <button
-              type="button"
-              class="icon-btn icon-btn-sm"
-              aria-label={`Delete deposit ${dep.title}`}
-              title="Delete deposit"
-              onclick={() => {
-                if (confirm(`Delete deposit "${dep.title}"?`)) {
-                  cacao.deleteIncomeDeposit(dep._id);
-                }
-              }}
+        <span class="type-title type-num text-right" style="color: var(--color-success)">
+          +{formatUSD(entry.amount)}
+        </span>
+
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5 max-md:col-span-2">
+          <LedgerCategory {entry} onclick={isViewer ? undefined : () => editEntry(entry)} />
+          {#if dep?.status === 'pending'}
+            <StatusPill
+              tone="warning"
+              size="sm"
+              title="Still processing — counted in projected total, not settled balance yet"
             >
-              <Trash2 size={16} />
-            </button>
+              Pending
+            </StatusPill>
+          {:else if entry.source === 'logged' && entry.hcbTransactionId}
+            <StatusPill
+              tone="success"
+              size="sm"
+              title="Logged here and confirmed against the bank"
+            >
+              Cleared
+            </StatusPill>
           {/if}
-        {:else if !isViewer}
-          <button
-            type="button"
-            class={`btn btn-sm ${entry.category === 'uncategorized' ? 'btn-filled' : 'btn-tonal'}`}
-            onclick={() => (entryToCategorize = entry)}
-            title="File this bank credit under a category"
-          >
-            <Tag size={14} />
-            <span>{entry.category === 'uncategorized' ? 'Categorize' : 'Change'}</span>
-          </button>
-        {:else}
-          <span class="type-body-sm" style="color: var(--color-on-surface-subtle)">—</span>
-        {/if}
+          {#if dep}
+            {#if dep.status === 'pending' && !isViewer}
+              <button
+                type="button"
+                class="btn btn-tonal btn-sm"
+                title="Mark this deposit as cleared today"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  cacao.markDepositCleared(dep._id, todayISO());
+                }}
+              >
+                <Check size={14} />
+                <span>Clear</span>
+              </button>
+            {/if}
+            {#if cacao.currentUser.role === 'admin' && dep.receiptCount && dep.receiptCount > 0}
+              <a
+                href={`/money/receipts?deposit=${encodeURIComponent(dep._id)}`}
+                class="btn btn-text btn-sm type-num"
+                onclick={(e) => e.stopPropagation()}
+                title={`View ${dep.receiptCount} attached ${dep.receiptCount === 1 ? 'file' : 'files'}`}
+              >
+                <Receipt size={15} />
+                <span>{dep.receiptCount}</span>
+              </a>
+            {/if}
+            {#if dep.receiptUrl}
+              <a
+                href={dep.receiptUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="icon-btn icon-btn-sm"
+                onclick={(e) => e.stopPropagation()}
+                aria-label={`View deposit slip for ${dep.title}`}
+                title="Deposit slip"
+              >
+                <Receipt size={16} />
+              </a>
+            {/if}
+          {/if}
+        </div>
+
+        <span class="type-body-sm type-num whitespace-nowrap max-md:col-span-2 max-md:row-start-1 md:text-right" style="color: var(--color-on-surface-variant)">
+          {formatDay(entry.date)}
+        </span>
       </div>
     {/snippet}
 

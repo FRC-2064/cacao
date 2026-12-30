@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { UserRole } from '$lib/types';
   import { ACCOUNT_META, type Account } from '$lib/finance/categories';
@@ -45,6 +46,8 @@
   // until the admin actually types -- `draftFor` then seeds the fields from the
   // current server values, so an untouched row never counts as edited.
   type BalanceDraft = { openingBalance: string; asOfDate: string; expiresOn: string };
+  let verifying = $state<Account | null>(null);
+  let transferOpen = $state(false);
   let drafts = $state<Record<string, BalanceDraft>>({});
 
   // Account transfer form state (e.g. FIRST -> Region 15 end-of-season sweep, Cashbox -> Region 15).
@@ -84,6 +87,7 @@
     });
     transferAmount = '';
     transferNotes = '';
+    transferOpen = false;
   }
 
   let rosterFilter = $state<string>('all');
@@ -140,6 +144,13 @@
     return { label: `Checked ${Math.round(days / 30)} months ago`, tone: 'warning' };
   }
 
+  function expiryWarning(bal: AccountBalance) {
+    if (!bal.expiresOn || bal.balance <= 0) return;
+    const days = Math.round((localDay(bal.expiresOn).getTime() - localDay(todayISO()).getTime()) / 86_400_000);
+    if (days < 0) return { label: `Expired ${formatDay(bal.expiresOn)}`, tone: 'error' as const };
+    if (days <= 60) return { label: `Expires ${formatDay(bal.expiresOn)}`, tone: 'warning' as const };
+  }
+
   function draftFor(bal: AccountBalance): BalanceDraft {
     const existing = drafts[bal.account];
     if (existing) return existing;
@@ -180,6 +191,7 @@
       expiresOn: expiresOn.trim() || null
     });
     delete drafts[bal.account];
+    verifying = null;
   }
 
   const rosterFilterOptions: FilterOption[] = $derived([
@@ -258,15 +270,12 @@
   }
 </script>
 
-<PageHeader
-  title="Admin"
-  description="Approve access requests, set what each member can do, and audit every change"
->
+<PageHeader title="Admin">
   {#snippet actions()}
-    <button type="button" class="btn btn-tonal" onclick={exportFullBackup}>
-      <Download size={18} />
-      <span>Backup JSON</span>
-    </button>
+    <ActionMenu
+      label="More admin actions"
+      actions={[{ label: 'Backup JSON', icon: Download, onclick: exportFullBackup }]}
+    />
   {/snippet}
 </PageHeader>
 
@@ -288,195 +297,221 @@
   {/if}
 
   {#if view === 'verification'}
-    <Card tag="section" padding="md" class="space-y-4">
-      <SectionHeader
-        title="Verify account balances"
-        subtitle="Check an account against its real statement, then record what it actually held and the day you checked it. Everything logged after that day is added on top."
-      />
-
-      <div class="space-y-3">
+    <section class="space-y-3 type-num">
+      <SectionHeader title="Account balances" />
+      <SegmentedList ariaLabel="Verify account balances">
         {#each verifiableBalances as bal (bal.account)}
           {@const meta = ACCOUNT_META[bal.account]}
           {@const Icon = ACCOUNT_ICONS[bal.account]}
           {@const fresh = freshness(bal.asOfDate)}
-          {@const draft = draftFor(bal)}
-          {@const typed = Number(draft.openingBalance)}
-          {@const valid =
-            draft.openingBalance.trim() !== '' && Number.isFinite(typed) && draft.asOfDate !== ''}
-          {@const pending =
-            valid &&
-            (typed !== bal.openingBalance ||
-              draft.asOfDate !== bal.asOfDate ||
-              draft.expiresOn.trim() !== (bal.expiresOn ?? ''))}
-          {@const never = bal.asOfDate === EPOCH_DATE && !pending}
-          {@const baseline = pending ? typed : bal.openingBalance}
-          {@const today = pending ? previewBalance(bal, typed, draft.asOfDate) : bal.computed}
-          {@const activity = today - baseline}
-          {@const accent = pending ? 'color: var(--color-primary)' : ''}
-
-          <Card variant="recessed" padding="md" class="space-y-4">
-            <div class="flex items-center gap-3">
-              <Icon size={18} style="color: var(--color-on-surface-variant)" aria-hidden="true" />
-              <div class="min-w-0 flex-1">
-                <p class="type-title truncate">{meta.label}</p>
-                <p class="type-body-sm truncate" style="color: var(--color-on-surface-variant)">
-                  {meta.note}
-                </p>
+          {@const expiry = expiryWarning(bal)}
+          <SegmentedRow
+            expandable
+            showChevron
+            bind:expanded={
+              () => verifying === bal.account,
+              (expanded) => verifying = expanded ? bal.account : null
+            }
+          >
+            <div class="grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-2 md:grid-cols-[minmax(0,1fr)_140px_272px] md:gap-x-4">
+              <div class="flex min-w-0 items-center gap-2">
+                <Icon size={18} class="shrink-0" aria-hidden="true" />
+                <span class="type-title">{meta.label}</span>
               </div>
-              <StatusPill tone={fresh.tone} size="sm" class="shrink-0">
-                {fresh.label}
-              </StatusPill>
-            </div>
-
-            <!-- The arithmetic the app is actually doing, so the two fields below
-                 read as an edit to a running total rather than as raw settings.
-                 While an edit is pending every figure is the previewed one. -->
-            <div class="grid gap-3 sm:grid-cols-3">
-              <div class="min-w-0">
-                <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
-                  Verified
-                </p>
-                <p class="type-title type-num mt-0.5" style={accent}>{money(baseline)}</p>
-                <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
-                  {never ? 'Never — assumed $0' : formatDay(pending ? draft.asOfDate : bal.asOfDate)}
-                </p>
-              </div>
-              <div class="min-w-0">
-                <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
-                  Since then
-                </p>
-                <p class="type-title type-num mt-0.5" style={accent}>
-                  {activity < 0 ? '−' : '+'}{money(Math.abs(activity))}
-                </p>
-                <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
-                  Deposits and spending
-                </p>
-              </div>
-              <div class="min-w-0">
-                <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
-                  Today
-                </p>
-                <p class="type-title type-num mt-0.5" style={accent}>{money(today)}</p>
-                <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
-                  {pending ? 'After you save' : 'What the app shows'}
-                </p>
+              <span class="type-title text-right">{money(bal.balance)}</span>
+              <div class="flex flex-wrap gap-1.5 max-md:col-span-2 md:justify-end">
+                <StatusPill tone={fresh.tone} size="sm">{fresh.label}</StatusPill>
+                {#if expiry}
+                  <StatusPill tone={expiry.tone} size="sm">{expiry.label}</StatusPill>
+                {/if}
+                {#if drafts[bal.account] && verifying !== bal.account}
+                  <StatusPill tone="info" size="sm">Unsaved</StatusPill>
+                {/if}
               </div>
             </div>
+            {#snippet trailing()}
+              <span class="type-label inline-block w-10 text-right" style="color: var(--color-primary)">
+                {verifying === bal.account ? 'Close' : 'Verify'}
+              </span>
+            {/snippet}
+            {#snippet detail()}
+              {@const draft = draftFor(bal)}
+              {@const typed = Number(draft.openingBalance)}
+              {@const valid =
+                draft.openingBalance.trim() !== '' && Number.isFinite(typed) && draft.asOfDate !== ''}
+              {@const pending =
+                valid &&
+                (typed !== bal.openingBalance ||
+                  draft.asOfDate !== bal.asOfDate ||
+                  draft.expiresOn.trim() !== (bal.expiresOn ?? ''))}
+              {@const never = bal.asOfDate === EPOCH_DATE && !pending}
+              {@const baseline = pending ? typed : bal.openingBalance}
+              {@const today = pending ? previewBalance(bal, typed, draft.asOfDate) : bal.computed}
+              {@const activity = today - baseline}
+              {@const accent = pending ? 'color: var(--color-primary)' : ''}
+              <div class="space-y-4">
+                <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+                  Enter the balance and date you verified for this account.
+                  Cacao adds deposits and spending after that date.
+                </p>
+                <!-- The arithmetic the app is actually doing, so the two fields below
+                     read as an edit to a running total rather than as raw settings.
+                     While an edit is pending every figure is the previewed one. -->
+                <div class="grid gap-3 sm:grid-cols-3">
+                  <div class="min-w-0">
+                    <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
+                      Verified
+                    </p>
+                    <p class="type-title type-num mt-0.5" style={accent}>{money(baseline)}</p>
+                    <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
+                      {never ? 'Never — assumed $0' : formatDay(pending ? draft.asOfDate : bal.asOfDate)}
+                    </p>
+                  </div>
+                  <div class="min-w-0">
+                    <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
+                      Since then
+                    </p>
+                    <p class="type-title type-num mt-0.5" style={accent}>
+                      {activity < 0 ? '−' : '+'}{money(Math.abs(activity))}
+                    </p>
+                    <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
+                      Deposits and spending
+                    </p>
+                  </div>
+                  <div class="min-w-0">
+                    <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
+                      Today
+                    </p>
+                    <p class="type-title type-num mt-0.5" style={accent}>{money(today)}</p>
+                    <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
+                      {pending ? 'After you save' : 'What the app shows'}
+                    </p>
+                  </div>
+                </div>
 
-            <div class="grid gap-3 pt-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                <div class="grid gap-3 pt-2 sm:grid-cols-3 lg:grid-cols-[repeat(3,minmax(0,1fr))_auto] lg:items-end">
+                  <M3Input
+                    id="verified-balance-{bal.account}"
+                    label="Balance on the statement ($)"
+                    type="number"
+                    step="0.01"
+                    inputClass="type-num"
+                    placeholder="0.00"
+                    value={draft.openingBalance}
+                    oninput={(e) => editDraft(bal, { openingBalance: e.currentTarget.value })}
+                  />
+                  <M3Input
+                    id="verified-on-{bal.account}"
+                    label="Date you checked"
+                    type="date"
+                    value={draft.asOfDate}
+                    oninput={(e) => editDraft(bal, { asOfDate: e.currentTarget.value })}
+                  />
+                  <M3Input
+                    id="expires-on-{bal.account}"
+                    label="Funds expire on (optional)"
+                    type="date"
+                    value={draft.expiresOn}
+                    oninput={(e) => editDraft(bal, { expiresOn: e.currentTarget.value })}
+                  />
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      class="btn btn-text btn-sm"
+                      onclick={() => {
+                        delete drafts[bal.account];
+                        verifying = null;
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-filled btn-sm flex-1 sm:flex-none"
+                      disabled={!pending}
+                      onclick={() => saveBalance(bal, typed, draft.asOfDate, draft.expiresOn)}
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              </div>
+            {/snippet}
+          </SegmentedRow>
+        {/each}
+      </SegmentedList>
+      <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+        Hack Club Bank syncs automatically.
+      </p>
+    </section>
+
+    <section class="space-y-3">
+      <SectionHeader
+        title="Account transfers"
+        actionLabel={transferOpen ? 'Close' : 'New transfer'}
+        actionVariant="tonal"
+        onaction={() => transferOpen = !transferOpen}
+      />
+      {#if transferOpen}
+        <Card padding="md" class="space-y-3">
+          <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+            Transfers move money between team accounts without counting it as income or spending.
+          </p>
+          <form
+            class="space-y-3"
+            onsubmit={(e) => {
+              e.preventDefault();
+              submitTransfer();
+            }}
+          >
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <M3Select
+                label="From account"
+                bind:value={transferFrom as any}
+                options={accountSelectOptions}
+              />
+              <M3Select
+                label="To account"
+                bind:value={transferTo as any}
+                options={accountSelectOptions}
+              />
               <M3Input
-                id="verified-balance-{bal.account}"
-                label="Balance on the statement ($)"
+                id="transfer-amount"
+                label="Amount ($)"
                 type="number"
+                min="0.01"
                 step="0.01"
                 inputClass="type-num"
                 placeholder="0.00"
-                value={draft.openingBalance}
-                oninput={(e) => editDraft(bal, { openingBalance: e.currentTarget.value })}
+                bind:value={transferAmount}
               />
               <M3Input
-                id="verified-on-{bal.account}"
-                label="Date you checked"
+                id="transfer-date"
+                label="Transfer date"
                 type="date"
-                value={draft.asOfDate}
-                oninput={(e) => editDraft(bal, { asOfDate: e.currentTarget.value })}
+                bind:value={transferDate}
               />
-              <M3Input
-                id="expires-on-{bal.account}"
-                label="Funds expire on (optional)"
-                type="date"
-                value={draft.expiresOn}
-                oninput={(e) => editDraft(bal, { expiresOn: e.currentTarget.value })}
-              />
-              <div class="flex items-center gap-2">
-                {#if pending}
-                  <button
-                    type="button"
-                    class="btn btn-text btn-sm"
-                    onclick={() => delete drafts[bal.account]}
-                  >
-                    Cancel
-                  </button>
-                {/if}
-                <button
-                  type="button"
-                  class="btn btn-filled btn-sm flex-1 sm:flex-none"
-                  disabled={!pending}
-                  onclick={() => saveBalance(bal, typed, draft.asOfDate, draft.expiresOn)}
-                >
-                  Save
-                </button>
-              </div>
             </div>
-          </Card>
-        {/each}
-      </div>
 
-      <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
-        Hack Club Bank is not listed. Its balance comes straight from the bank, so there is nothing to
-        verify by hand.
-      </p>
-    </Card>
+            <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+              <M3Input
+                id="transfer-notes"
+                label="Notes (optional)"
+                placeholder="e.g. End-of-season FIRST sweep to school account"
+                bind:value={transferNotes}
+              />
+              <button type="submit" class="btn btn-filled btn-sm">
+                <ArrowLeftRight size={16} />
+                <span>Record transfer</span>
+              </button>
+            </div>
 
-    <Card tag="section" padding="md" class="space-y-4">
-      <SectionHeader
-        title="Account transfers"
-        subtitle="Record money moved between team accounts (such as sweeping leftover FIRST funds to Region 15 or banking Cashbox cash) without counting it as new income or spending."
-      />
-
-      <form
-        class="space-y-3"
-        onsubmit={(e) => {
-          e.preventDefault();
-          submitTransfer();
-        }}
-      >
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <M3Select
-            label="From account"
-            bind:value={transferFrom as any}
-            options={accountSelectOptions}
-          />
-          <M3Select
-            label="To account"
-            bind:value={transferTo as any}
-            options={accountSelectOptions}
-          />
-          <M3Input
-            id="transfer-amount"
-            label="Amount ($)"
-            type="number"
-            min="0.01"
-            step="0.01"
-            inputClass="type-num"
-            placeholder="0.00"
-            bind:value={transferAmount}
-          />
-          <M3Input
-            id="transfer-date"
-            label="Transfer date"
-            type="date"
-            bind:value={transferDate}
-          />
-        </div>
-
-        <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-          <M3Input
-            id="transfer-notes"
-            label="Notes (optional)"
-            placeholder="e.g. End-of-season FIRST sweep to school account"
-            bind:value={transferNotes}
-          />
-          <button type="submit" class="btn btn-filled btn-sm">
-            <ArrowLeftRight size={16} />
-            <span>Record transfer</span>
-          </button>
-        </div>
-
-        {#if transferError}
-          <p class="field-error" role="alert">{transferError}</p>
-        {/if}
-      </form>
+            {#if transferError}
+              <p class="field-error" role="alert">{transferError}</p>
+            {/if}
+          </form>
+        </Card>
+      {/if}
 
       {#if cacao.accountTransfers.length > 0}
         <SegmentedList ariaLabel="Recorded account transfers">
@@ -511,8 +546,10 @@
             </div>
           {/each}
         </SegmentedList>
+      {:else if !transferOpen}
+        <p class="type-body-sm" style="color: var(--color-on-surface-variant)">No transfers recorded.</p>
       {/if}
-    </Card>
+    </section>
   {/if}
 
   {#if view === 'users'}

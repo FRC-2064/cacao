@@ -842,6 +842,37 @@ test('auth, role privacy, and buyer identity protect receipt status and user IDs
   expect(demotedViewerOrder.buyerName).toBeUndefined();
 });
 
+test('editing one pending item leaves its project and sibling request unchanged', async () => {
+  const { student, base } = await setup();
+  const { projectId, requestIds } = await student.mutation(p.submitBatch, {
+    seasonId: base.seasonId,
+    category: base.category,
+    purpose: base.purpose,
+    neededBy: base.neededBy,
+    newProjectName: 'Battery cart',
+    items: [
+      { title: base.title, vendor: base.vendor, quantity: base.quantity, unitCents: base.unitCents },
+      { title: 'Axle', vendor: 'Zoro', quantity: 2, unitCents: 900 }
+    ]
+  });
+  const before = await student.query(p.list, {});
+  const [id, siblingId] = requestIds;
+  await student.mutation(p.submit, {
+    ...base,
+    edit: { id, version: 1 },
+    projectId,
+    quantity: 4,
+    neededBy: '2027-01-08',
+    purpose: 'Test fit'
+  });
+  const after = await student.query(p.list, {});
+  expect(after.projects).toEqual(before.projects);
+  expect(after.requests.find((r) => r._id === siblingId)).toEqual(before.requests.find((r) => r._id === siblingId));
+  expect(after.requests.find((r) => r._id === id)).toMatchObject({
+    projectId, quantity: 4, neededBy: '2027-01-08', purpose: 'Test fit', version: 2
+  });
+});
+
 test('reusable projects, batch submit, batch approve, and batch claim work end-to-end', async () => {
   const { mentor, student, base, balance } = await setup();
 
