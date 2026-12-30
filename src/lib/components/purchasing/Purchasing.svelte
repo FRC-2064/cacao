@@ -1,4 +1,7 @@
 <script lang="ts">
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
+  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
+  import { phone } from '$lib/components/shared/viewport';
   import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -10,7 +13,6 @@
     FilterBar,
     FilterPopover,
     M3Select,
-    PageHeader,
     SectionHeader,
     SegmentedList,
     SegmentedRow,
@@ -18,6 +20,7 @@
     Switch
   } from '@frc2064/ui';
   import {
+    History,
     Building2,
     CheckCheck,
     Copy,
@@ -60,6 +63,9 @@
   import ProjectModal from './ProjectModal.svelte';
   import { api, ref, save } from './actions';
 
+  const hasOlderRequests = $derived(
+    cacao.expenses.some((e) => !e.purchaseOrderId && ['pending_approval', 'approved'].includes(e.status))
+  );
   const admin = $derived(cacao.currentUser.role === 'admin');
   const viewer = $derived(cacao.currentUser.role === 'viewer');
   const data = $derived(cacao.purchasing);
@@ -386,53 +392,65 @@
   }
 </script>
 
-<PageHeader
+<ViewHeader
   title="Purchasing"
   stat={formatUSD(reserved / 100) + ' reserved · ' + (selectedSeasonId ? cacao.selectedSeason : 'All seasons')}
 >
   {#snippet actions()}
-    {#if cacao.expenses.some((e) => !e.purchaseOrderId && ['pending_approval', 'approved'].includes(e.status))}
+    {#if hasOlderRequests && !phone.current}
       <a class="btn btn-text" href="/money">Older requests</a>
     {/if}
     {#if !focus}
       {#if tab === 'vendors' && admin}
-        <button type="button" class="btn btn-filled" onclick={() => (vendorEdit = {})}>
-          <Plus size={18} />
+        <button type="button" class="btn btn-filled max-md:!px-3" onclick={() => (vendorEdit = {})}>
+          <Plus size={18} class="max-[360px]:hidden" />
           <span>Add vendor</span>
         </button>
       {:else}
         <button
           type="button"
-          class="btn btn-filled"
+          class="btn btn-filled max-md:!px-3"
           disabled={viewer}
           onclick={() => (edit = {})}
         >
-          <Plus size={18} />
+          <Plus size={18} class="max-[360px]:hidden" />
           <span>New request</span>
         </button>
       {/if}
     {/if}
+    {#if phone.current && (hasOlderRequests || !viewer)}
+      <ActionMenu
+        label="More purchasing actions"
+        actions={[
+          ...(!viewer ? [{ label: 'New project', icon: FolderPlus, onclick: () => projectEdit = 'new' }] : []),
+          ...(hasOlderRequests ? [{ label: 'Older requests', icon: History, href: '/money' }] : [])
+        ]}
+      />
+    {/if}
   {/snippet}
-</PageHeader>
+</ViewHeader>
 
-<div class="space-y-5 type-num">
+<div class="space-y-3 type-num md:space-y-5">
   {#if focus}
     <a class="btn btn-tonal" href="/money?view=purchasing">All purchases</a>
   {:else}
     <FilterBar
-      options={filters}
+      class="money-search purchasing-tabs"
+      options={phone.current ? filters.map(({ value, label }) => ({ value, label })) : filters}
       bind:value={tab}
       showSearch
       bind:search
-      searchPlaceholder={tab === 'vendors' ? 'Find vendor or email' : 'Find part, project, or vendor'}
+      searchPlaceholder={phone.current
+        ? (tab === 'vendors' ? 'Find vendors' : 'Search purchases')
+        : (tab === 'vendors' ? 'Find vendor or email' : 'Find part, project, or vendor')}
     >
       {#snippet trailing()}
         {#if tab !== 'vendors'}
-          <FilterPopover activeCount={activeFilterCount} onclear={clearFilters}>
+          {#snippet filterControls()}
             <div class="space-y-3">
               <M3Select
                 label="Season"
-                compact
+                compact={!phone.current}
                 bind:value={cacao.selectedSeason}
                 options={[
                   { value: 'all', label: 'All seasons' },
@@ -441,7 +459,7 @@
               />
               <M3Select
                 label="Project"
-                compact
+                compact={!phone.current}
                 bind:value={projectFilter}
                 options={[
                   { value: 'all', label: 'All projects' },
@@ -461,7 +479,7 @@
               {#if admin && tab === 'orders'}
                 <Switch label="Missing receipts only" bind:checked={missingReceipts} size="sm" />
               {/if}
-              {#if !viewer}
+              {#if !viewer && !phone.current}
                 <button
                   type="button"
                   class="btn btn-tonal btn-sm w-full"
@@ -472,7 +490,21 @@
                 </button>
               {/if}
             </div>
-          </FilterPopover>
+          {/snippet}
+
+          {#if phone.current}
+            <MobileFilters
+              activeCount={activeFilterCount}
+              count={tab === 'requests' ? shownRequests.length : tab === 'buy' ? groups.reduce((n, g) => n + g.length, 0) : orders.length}
+              onclear={clearFilters}
+            >
+              {@render filterControls()}
+            </MobileFilters>
+          {:else}
+            <FilterPopover activeCount={activeFilterCount} onclear={clearFilters}>
+              {@render filterControls()}
+            </FilterPopover>
+          {/if}
         {/if}
       {/snippet}
     </FilterBar>
@@ -492,18 +524,23 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <h2 class="type-headline">{group.title}</h2>
-              {#if sharedReview}
+              <h2 class={phone.current ? 'type-title-lg' : 'type-headline'}>{group.title}</h2>
+              {#if sharedReview && !phone.current}
                 <StatusPill tone="warning" size="sm">Needs review</StatusPill>
               {/if}
               {#if group.project?.archived}
                 <StatusPill tone="neutral" size="sm">Archived</StatusPill>
               {/if}
             </div>
-            <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
-              {group.items.length} {group.items.length === 1 ? 'item' : 'items'} · {formatUSD(groupTotal / 100)}
-              {#if group.project?.neededBy} · Target {formatDay(group.project.neededBy)}{/if}
-            </p>
+            <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+                {group.items.length} {group.items.length === 1 ? 'item' : 'items'} · {formatUSD(groupTotal / 100)}
+                {#if group.project?.neededBy} · Target {formatDay(group.project.neededBy)}{/if}
+              </p>
+              {#if sharedReview && phone.current}
+                <StatusPill tone="warning" size="sm">Needs review</StatusPill>
+              {/if}
+            </div>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
             {#if admin && pendingInGroup.length > 1}
@@ -512,14 +549,14 @@
                 class="btn btn-tonal btn-sm"
                 onclick={() => (review = { batch: { title: group.title, requests: pendingInGroup } })}
               >
-                <CheckCheck size={15} />
+                <CheckCheck size={15} class="max-[360px]:hidden" />
                 <span>Approve all ({pendingInGroup.length})</span>
               </button>
             {/if}
             {#if !viewer && group.project}
               <button
                 type="button"
-                class="btn btn-text btn-sm"
+                class="btn btn-text btn-sm max-md:!px-2"
                 onclick={() => (edit = { initialProjectId: group.project?._id })}
               >
                 <Plus size={15} />
@@ -539,6 +576,7 @@
             {@const overdue = open(r) && r.neededBy < todayISO()}
             {@const canonVendor = canonicalVendorName(r.vendor, data.vendors)}
             <SegmentedRow
+              class="purchase-item"
               expandable
               expanded={focusedRequest === r._id}
               title={`${r.quantity} × ${r.title}`}
@@ -564,6 +602,7 @@
 
               {#snippet detail()}
                 <div class="space-y-3">
+                  <p class="type-title break-words md:hidden">{r.title}</p>
                   <div class="flex flex-wrap items-center gap-x-4 gap-y-1 type-body-sm" style="color: var(--color-on-surface-variant)">
                     {#if !sharedReview}
                       <span class="sm:hidden">Estimate {formatUSD((r.quantity * r.unitCents) / 100)}</span>
@@ -653,7 +692,7 @@
       <section class="space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div class="min-w-0">
-            <h2 class="type-headline">{displayVendor}</h2>
+            <h2 class={phone.current ? 'type-title-lg' : 'type-headline'}>{displayVendor}</h2>
             <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
               {[
                 ACCOUNT_META[first.account!].label,
@@ -769,6 +808,7 @@
             {#each selectedItems as r (r._id)}
               {@const projName = r.projectId ? projectsById.get(r.projectId)?.name : undefined}
               <SegmentedRow
+                class="purchase-item"
                 title={`${toBuy(r)} × ${r.title}`}
                 subtitle={[
                   r.partNumber,
@@ -842,7 +882,7 @@
       <section class="space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div class="min-w-0">
-            <h2 class="type-headline">
+            <h2 class={phone.current ? 'type-title-lg' : 'type-headline'}>
               {[o.vendor, o.reference, formatUSD(o.totalCents / 100)].filter(Boolean).join(' · ')}
             </h2>
             <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
@@ -917,6 +957,7 @@
             {@const r = requests.get(l.requestId)!}
             {@const projName = r.projectId ? projectsById.get(r.projectId)?.name : undefined}
             <SegmentedRow
+              class="purchase-item"
               title={`${r.title} · ${l.received} of ${l.quantity} received${l.cancelled ? ` · ${l.cancelled} cancelled` : ''}`}
               subtitle={[r.partNumber, projName ?? r.subsystem, r.requesterName, 'Due ' + r.neededBy]
                 .filter(Boolean)
@@ -1168,3 +1209,16 @@
     onclose={() => (projectEdit = undefined)}
   />
 {/if}
+
+<style>
+  @media (width < 768px) {
+    :global(.purchase-item p.type-title.truncate) {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+</style>

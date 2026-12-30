@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
     donorsToCsv,
@@ -10,7 +11,6 @@
     type MatchReason
   } from '$lib/finance/donors';
   import {
-    PageHeader,
     FilterBar,
     Banner,
     Card,
@@ -30,6 +30,8 @@
     Users,
     X
   } from 'lucide-svelte';
+  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
+  import { phone } from '$lib/components/shared/viewport';
   import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
   import LinkDonorsModal from './LinkDonorsModal.svelte';
 
@@ -41,6 +43,7 @@
   let sortBy = $state<string | undefined>('total');
   let sortDir = $state<'asc' | 'desc'>('desc');
 
+  let showSuggestions = $state(false);
   let linkModalOpen = $state(false);
   let linkSuggestion = $state<DonorMatchSuggestion | null>(null);
   let linkDonor = $state<DonorTotals | null>(null);
@@ -163,77 +166,135 @@
   }
 </script>
 
-<PageHeader
+<ViewHeader
   title="Donors"
   stat={`${donors.length} ${donors.length === 1 ? 'donor' : 'donors'} · ${money(grandTotal)} for ${periodLabel}`}
 >
   {#snippet actions()}
     {#if canEdit}
-      <button type="button" class="btn btn-filled" onclick={() => openLinkModal()}>
+      <button type="button" class="btn btn-filled max-md:!px-3" onclick={() => openLinkModal()}>
         <Link2 size={18} />
         <span>Link family</span>
       </button>
     {/if}
     <MoneyActions onexport={exportAll} disabled={donors.length === 0} />
   {/snippet}
-</PageHeader>
+</ViewHeader>
 
-<div class="space-y-5">
+<div class="space-y-3 md:space-y-5">
   <FilterBar
-    options={yearOptions}
-    value={selectedYear === ALL ? ALL : String(selectedYear)}
+    class="money-search"
+    options={phone.current ? [] : yearOptions}
+    value={String(selectedYear)}
     onchange={(v) => (selectedYear = v === ALL ? ALL : Number(v))}
     bind:search={query}
-    showSearch
-    searchPlaceholder="Search donors or family members…"
-  />
-
-  <Banner tone="info">
-    {CSV_CAVEAT}
-  </Banner>
-
-  {#if canEdit && suggestions.length > 0}
-    <Banner tone="warning" title="Possible families & duplicates">
-      <div class="mt-2 space-y-2.5">
-        {#each suggestions as suggestion (suggestion.id)}
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex min-w-0 flex-wrap items-center gap-2">
-              <StatusPill tone={REASON_TONES[suggestion.reason]} size="sm">
-                {suggestion.reasonLabel}
-              </StatusPill>
-              <span class="type-body-sm">
-                {suggestion.candidates.map((c) => `“${c.displayName}”`).join(' · ')}
-              </span>
-            </div>
-            <div class="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                class="btn btn-tonal btn-sm"
-                onclick={() => openLinkModal({ suggestion })}
-              >
-                <Link2 size={14} />
-                <span>Link…</span>
-              </button>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                onclick={() => void cacao.dismissDonorSuggestion(suggestion.memberKeys)}
-              >
-                Not related
-              </button>
-            </div>
+    searchPlaceholder={phone.current ? 'Find donors' : 'Search donors or family members…'}
+  >
+    {#snippet trailing()}
+      {#if phone.current}
+        <MobileFilters
+          defaultSort="total"
+          {columns}
+          bind:sortBy
+          bind:sortDir
+          activeCount={Number(selectedYear !== new Date().getFullYear())}
+          count={donors.length}
+          onclear={() => {
+            selectedYear = new Date().getFullYear();
+          }}
+        >
+          <div>
+            <p class="type-label mb-2">Giving year</p>
+            <FilterBar
+              options={yearOptions}
+              value={String(selectedYear)}
+              onchange={(v) => (selectedYear = v === ALL ? ALL : Number(v))}
+            />
           </div>
-        {/each}
-        <p class="type-body-sm opacity-85">
-          Linking combines totals across Hack Club Bank, checks, and in-kind gifts without changing
-          the underlying records, and can be unlinked anytime.
-        </p>
-      </div>
-    </Banner>
+        </MobileFilters>
+      {/if}
+    {/snippet}
+  </FilterBar>
+
+  {#if phone.current}
+    <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+      Totals reflect what the team received after fees.
+    </p>
+  {:else}
+    <Banner tone="info">{CSV_CAVEAT}</Banner>
   {/if}
 
+  {#if canEdit && suggestions.length > 0}
+    {#if phone.current}
+      <button
+        type="button"
+        class="btn btn-secondary btn-sm type-num"
+        aria-expanded={showSuggestions}
+        onclick={() => showSuggestions = !showSuggestions}
+      >
+        Possible matches ({suggestions.length})
+        <ChevronDown size={16} class={showSuggestions ? 'rotate-180' : ''} aria-hidden="true" />
+      </button>
+    {/if}
+    {#if !phone.current || showSuggestions}
+      <Banner tone="warning" title="Possible families & duplicates">
+        <div class="mt-2 space-y-2.5">
+          {#each suggestions as suggestion (suggestion.id)}
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <StatusPill tone={REASON_TONES[suggestion.reason]} size="sm">
+                  {suggestion.reasonLabel}
+                </StatusPill>
+                <span class="type-body-sm">
+                  {suggestion.candidates.map((c) => `“${c.displayName}”`).join(' · ')}
+                </span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  class="btn btn-tonal btn-sm"
+                  onclick={() => openLinkModal({ suggestion })}
+                >
+                  <Link2 size={14} />
+                  <span>Link…</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  onclick={() => void cacao.dismissDonorSuggestion(suggestion.memberKeys)}
+                >
+                  Not related
+                </button>
+              </div>
+            </div>
+          {/each}
+          <p class="type-body-sm opacity-85">
+            Linking combines totals across Hack Club Bank, checks, and in-kind gifts without changing
+            the underlying records, and can be unlinked anytime.
+          </p>
+        </div>
+      </Banner>
+    {/if}
+  {/if}
+
+  {#snippet breakdown(donor: DonorTotals)}
+    <div class="type-body type-num flex justify-between md:block md:text-right">
+      <span class="type-body-sm md:hidden">Cash</span>{money(donor.cashTotal)}
+    </div>
+    <div class="type-body type-num flex justify-between md:block md:text-right">
+      <span class="type-body-sm md:hidden">In-kind</span>{money(donor.inKindTotal)}
+    </div>
+  {/snippet}
+  {#snippet exportButton(donor: DonorTotals)}
+    <div class="flex justify-end">
+      <button type="button" class="btn btn-tonal btn-sm" onclick={() => exportOne(donor)}>
+        <Download size={15} /> Export
+      </button>
+    </div>
+  {/snippet}
+
   <DataGrid
-    {columns}
+    columns={phone.current ? [] : columns}
     rows={donors}
     rowKey={(d) => d.key}
     gridTemplate="minmax(0, 2fr) 68px 110px 110px 120px 104px"
@@ -244,79 +305,60 @@
     ariaLabel="Donor giving totals"
   >
     {#snippet row(donor, { expanded })}
-      <div class="flex min-w-0 items-center gap-3">
-        <ChevronDown
-          size={16}
-          aria-hidden="true"
-          class={`shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
-          style="color: var(--color-on-surface-variant)"
-        />
-        <Avatar
-          name={donor.displayName}
-          size="sm"
-          tone={donor.isAnonymous ? 'neutral' : 'teal'}
-        />
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="type-title truncate">{donor.displayName}</span>
-            {#if donor.isAnonymous}
-              <StatusPill size="sm" title="Every anonymous gift, added together">
-                Anonymous
-              </StatusPill>
-            {:else if donor.groupId && (donor.linkedMembers?.length ?? 0) > 0}
-              <StatusPill
-                tone="teal"
-                size="sm"
-                title="Combined family or linked donor names"
-              >
-                {donor.linkedMembers!.length} linked
-              </StatusPill>
-            {/if}
+      <div class="flex items-center justify-between gap-3 md:contents">
+        <div class="flex min-w-0 items-center gap-3">
+          <ChevronDown
+            size={16}
+            aria-hidden="true"
+            class={`shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
+            style="color: var(--color-on-surface-variant)"
+          />
+          <Avatar
+            name={donor.displayName}
+            size="sm"
+            tone={donor.isAnonymous ? 'neutral' : 'teal'}
+          />
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="type-title truncate">{donor.displayName}</span>
+              {#if donor.isAnonymous}
+                <StatusPill size="sm" title="Every anonymous gift, added together">
+                  Anonymous
+                </StatusPill>
+              {:else if donor.groupId && (donor.linkedMembers?.length ?? 0) > 0}
+                <StatusPill
+                  tone="teal"
+                  size="sm"
+                  title="Combined family or linked donor names"
+                >
+                  {donor.linkedMembers!.length} linked
+                </StatusPill>
+              {/if}
+            </div>
+            <span class="type-body-sm type-num md:hidden" style="color: var(--color-on-surface-variant)">
+              {donor.gifts.length} {donor.gifts.length === 1 ? 'gift' : 'gifts'}
+            </span>
           </div>
-          <span class="type-body-sm type-num md:hidden" style="color: var(--color-on-surface-variant)">
-            {donor.gifts.length} {donor.gifts.length === 1 ? 'gift' : 'gifts'} ·
-            {expanded ? 'Tap to collapse' : 'Tap for gifts'}
-          </span>
         </div>
-      </div>
 
-      <span class="hidden type-body type-num md:block md:text-right" style="color: var(--color-on-surface-variant)">
-        {donor.gifts.length}
-      </span>
+        <span class="hidden type-body type-num md:block md:text-right" style="color: var(--color-on-surface-variant)">
+          {donor.gifts.length}
+        </span>
 
-      <div class="flex items-center justify-between gap-2 md:block md:text-right">
-        <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Cash</span>
-        <span class="type-body type-num">{money(donor.cashTotal)}</span>
-      </div>
-
-      <div class="flex items-center justify-between gap-2 md:block md:text-right">
-        <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">In-kind</span>
-        <span class="type-body type-num">{money(donor.inKindTotal)}</span>
-      </div>
-
-      <div class="flex items-center justify-between gap-2 md:block md:text-right">
-        <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Total</span>
-        <span class="type-title type-num">{money(donor.total)}</span>
-      </div>
-
-      <div class="flex justify-end">
-        <button
-          type="button"
-          class="btn btn-tonal btn-sm"
-          onclick={(e) => {
-            e.stopPropagation();
-            exportOne(donor);
-          }}
-        >
-          <Download size={15} />
-          <span>Export</span>
-        </button>
+        {#if !phone.current}{@render breakdown(donor)}{/if}
+        <span class="type-title type-num text-right">{money(donor.total)}</span>
+        {#if !phone.current}{@render exportButton(donor)}{/if}
       </div>
     {/snippet}
 
     {#snippet detail(donor)}
       {@const showGiver = hasMultipleGivers(donor)}
       <div class="space-y-3">
+        {#if phone.current}
+          <p class="type-title break-words">{donor.displayName}</p>
+          {@render breakdown(donor)}
+          {@render exportButton(donor)}
+        {/if}
         {#if donor.groupId && (donor.linkedMembers?.length ?? 0) > 0}
           <Card variant="recessed" padding="sm" class="space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -394,12 +436,12 @@
                   {SOURCE_LABELS[gift.source]}
                 </StatusPill>
                 {#if showGiver}
-                  <span class="type-label-sm shrink-0" style="color: var(--color-on-surface)">
+                  <span class="type-label-sm min-w-0 break-words max-md:order-1 max-md:basis-full" style="color: var(--color-on-surface)">
                     {gift.donorName}
                   </span>
                 {/if}
-                <span class="type-body-sm min-w-0 flex-1 truncate">{gift.description}</span>
-                <span class="type-label type-num shrink-0">{money(gift.amount)}</span>
+                <span class="type-body-sm min-w-0 break-words max-md:order-2 max-md:basis-full md:flex-1 md:truncate">{gift.description}</span>
+                <span class="type-label type-num shrink-0 max-md:ml-auto">{money(gift.amount)}</span>
               </li>
             {/each}
           </ul>

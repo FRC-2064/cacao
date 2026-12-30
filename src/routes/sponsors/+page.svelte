@@ -15,7 +15,7 @@
 <SegmentedToggle
   options={viewOptions}
   bind:value={view}
-  class="mb-4"
+  class="view-tabs mb-3 md:mb-4"
   ariaLabel="Sponsors view"
 />
 

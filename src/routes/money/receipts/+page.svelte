@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { page } from '$app/state';
   import { ConvexError } from 'convex/values';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
@@ -16,7 +17,6 @@
   } from '$lib/receipts/client';
   import { rankReceiptsForOrder, type OrderReceiptMatch } from '$lib/receipts/orderMatch';
   import {
-    PageHeader,
     SectionHeader,
     SegmentedList,
     SegmentedRow,
@@ -26,7 +26,7 @@
     Card,
     type StatusTone
   } from '@frc2064/ui';
-  import { Upload } from 'lucide-svelte';
+  import { Upload, ArrowLeft } from 'lucide-svelte';
   import ReceiptReview from '$lib/components/expenses/ReceiptReview.svelte';
 
   let status = $state<ReceiptSummary['status']>('pending');
@@ -264,14 +264,16 @@
     onchange={(e) => void handleUploadFile(e.currentTarget.files?.[0])}
   />
 
-  <PageHeader title={pageTitle}>
+  <ViewHeader title={pageTitle}>
     {#snippet actions()}
-      <a class="btn btn-text" href={backHref}>{backLabel}</a>
+      <a class="btn btn-text max-md:!px-2" href={backHref} aria-label={backLabel} title={backLabel}>
+        <ArrowLeft size={18} class="md:hidden" /><span class="hidden md:inline">{backLabel}</span>
+      </a>
       {#if isForOrder}
         {#if targetOrderValid}
           <button
             type="button"
-            class="btn btn-filled"
+            class="btn btn-filled max-md:!px-3"
             disabled={uploading}
             onclick={() => fileInputEl?.click()}
           >
@@ -281,7 +283,7 @@
         {/if}
       {:else if order}
         {#if filteredOrder && filteredOrder.payment !== 'void'}
-          <a class="btn btn-filled" href={`/money/receipts?forOrder=${encodeURIComponent(order)}`}>
+          <a class="btn btn-filled max-md:!px-3" href={`/money/receipts?forOrder=${encodeURIComponent(order)}`}>
             <Upload size={18} />
             <span>Add receipt</span>
           </a>
@@ -289,16 +291,16 @@
       {:else}
         <button
           type="button"
-          class="btn btn-filled"
+          class="btn btn-filled max-md:!px-3"
           disabled={uploading}
           onclick={() => fileInputEl?.click()}
         >
           <Upload size={18} />
-          <span>{uploading ? 'Uploading…' : 'Upload receipt'}</span>
+          <span>{uploading ? 'Uploading…' : 'Upload'}{#if !uploading}<span class="hidden md:inline"> receipt</span>{/if}</span>
         </button>
       {/if}
     {/snippet}
-  </PageHeader>
+  </ViewHeader>
 
   <div class="space-y-4">
     {#if isFiltered}
@@ -430,7 +432,7 @@
         aria-label={showOrderMode
           ? 'Drop a PDF or image receipt to upload and attach to this order'
           : 'Drop a PDF or image receipt to upload to the inbox'}
-        class="flex cursor-pointer flex-col items-start justify-between gap-3 rounded-[20px] p-4 transition-colors sm:flex-row sm:items-center"
+        class="hidden cursor-pointer flex-col md:flex items-start justify-between gap-3 rounded-[20px] p-4 transition-colors sm:flex-row sm:items-center"
         style={dragOver
           ? 'background: var(--color-primary-container); color: var(--color-on-primary-container)'
           : 'background: var(--color-surface-container); color: var(--color-on-surface)'}
@@ -517,7 +519,7 @@
         />
       {:else}
         <SegmentedToggle
-          ariaLabel="Receipt status"
+          class="view-tabs" ariaLabel="Receipt status"
           options={[
             { value: 'pending', label: 'Needs review' },
             { value: 'linked', label: 'Linked' },
@@ -550,7 +552,7 @@
                 class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
               >
                 <div class="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
-                  <p class="type-title">{r.subject}</p>
+                  <p class="type-title max-md:line-clamp-2">{r.subject}</p>
                   <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
                     {[
                       r.vendor || r.originalName || 'Uploaded receipt',

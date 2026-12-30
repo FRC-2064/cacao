@@ -98,8 +98,8 @@
     <div class="flex items-center gap-3.5">
       <Avatar name={cacao.currentUser.displayName} size="lg" tone="primary" />
       <div class="min-w-0">
-        <div class="flex items-center gap-2">
-          <h3 class="type-title truncate">{cacao.currentUser.displayName}</h3>
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="type-title break-words md:truncate">{cacao.currentUser.displayName}</h3>
           <StatusPill tone="primary" size="sm" class="shrink-0">
             {roleLabel[cacao.currentUser.role] ?? cacao.currentUser.role}
           </StatusPill>
@@ -204,7 +204,7 @@
 
     <div>
       <span class="field-label mb-2 block">Appearance</span>
-      <ThemePicker {theme} class="segmented-full !bg-[var(--color-surface)]" />
+      <ThemePicker {theme} class="view-tabs segmented-full !bg-[var(--color-surface)]" />
     </div>
 
     <DeviceSettings />

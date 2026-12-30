@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { phone } from '$lib/components/shared/viewport';
+  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { GRANT_STATUS_META, toneToStatusTone, type Grant } from '$lib/types';
   import {
-    PageHeader,
     DataGrid,
     StatusPill,
     Avatar,
@@ -98,15 +100,15 @@
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 </script>
 
-<PageHeader title="Grants list">
+<ViewHeader title="Grants list">
   {#snippet actions()}
-    <button type="button" class="btn btn-tonal" onclick={exportCSV}>
+    <button type="button" class="btn btn-tonal max-md:!px-3" aria-label="Export CSV" title="Export CSV" onclick={exportCSV}>
       <Download size={18} />
-      <span>Export CSV</span>
+      <span class="hidden md:inline">Export CSV</span>
     </button>
     <button
       type="button"
-      class="btn btn-filled"
+      class="btn btn-filled max-md:!px-3"
       disabled={isViewer}
       title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
       onclick={onaddgrant}
@@ -115,10 +117,35 @@
       <span>New grant</span>
     </button>
   {/snippet}
-</PageHeader>
+</ViewHeader>
+
+{#if phone.current}
+  <div class="mb-3 flex items-center justify-between gap-2">
+    <span class="type-label type-num">{sortedGrants.length} active</span>
+    <MobileFilters
+      {columns}
+      defaultSort="amount"
+      bind:sortBy
+      bind:sortDir
+      count={sortedGrants.length}
+      activeCount={Number(cacao.selectedAssignee !== 'all')}
+      onclear={() => cacao.selectedAssignee = 'all'}
+    >
+      <label class="type-label block">
+        Assignee
+        <select class="select-input mt-2" bind:value={cacao.selectedAssignee}>
+          <option value="all">All assignees</option>
+          {#each cacao.users as u (u._id)}
+            <option value={u._id}>{u.displayName}</option>
+          {/each}
+        </select>
+      </label>
+    </MobileFilters>
+  </div>
+{/if}
 
 <DataGrid
-  {columns}
+  columns={phone.current ? [] : columns}
   rows={sortedGrants}
   rowKey={(g) => g._id}
   gridTemplate="minmax(0, 1.8fr) minmax(0, 1.2fr) 105px 115px 110px minmax(0, 1fr) 64px 76px"
@@ -135,84 +162,86 @@
     {@const totalReqs = grant.requirements.length}
     {@const meta = GRANT_STATUS_META[grant.status]}
 
-    <div class="min-w-0">
-      <p class="type-title truncate">{grant.title}</p>
-      <p class="type-body-sm truncate md:hidden" style="color: var(--color-on-surface-variant)">
+    <div class="grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-x-2 gap-y-1 md:contents">
+      <div class="min-w-0 max-md:contents">
+        <p class="type-title break-words md:truncate">{grant.title}</p>
+        <p class="type-body-sm col-span-2 row-start-2 break-words md:hidden" style="color: var(--color-on-surface-variant)">
+          {grant.funder}
+        </p>
+      </div>
+
+      <span class="hidden truncate md:block type-body-sm" style="color: var(--color-on-surface-variant)">
         {grant.funder}
-      </p>
-    </div>
-
-    <span class="hidden truncate md:block type-body-sm" style="color: var(--color-on-surface-variant)">
-      {grant.funder}
-    </span>
-
-    <span class="type-title type-num md:text-right">{formatUSD(grant.amount)}</span>
-
-    <div>
-      <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
-        {meta.label}
-      </StatusPill>
-    </div>
-
-    <div class="flex items-center justify-between gap-2 md:block">
-      <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Deadline</span>
-      <span class="type-body-sm type-num truncate" style="color: var(--color-on-surface-variant)">
-        {#if grant.deadlineType === 'rolling'}
-          Rolling
-        {:else if grant.deadlineType === 'tbd'}
-          TBD
-        {:else}
-          {grant.deadline || '—'}
-        {/if}
       </span>
-    </div>
 
-    <div class="flex items-center justify-between gap-2 md:justify-start">
-      <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Assignee</span>
-      {#if grant.assigneeName}
-        <span class="inline-flex min-w-0 items-center gap-2">
-          <Avatar name={grant.assigneeName} size="sm" tone="primary" />
-          <span class="type-body-sm truncate" style="color: var(--color-on-surface-variant)">
-            {grant.assigneeName}
-          </span>
+      <span class="type-title type-num text-right max-md:col-start-2 max-md:row-start-1">{formatUSD(grant.amount)}</span>
+
+      <div>
+        <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
+          {meta.label}
+        </StatusPill>
+      </div>
+
+      <div class="flex flex-wrap justify-end gap-x-1 md:block">
+        <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Due</span>
+        <span class="type-body-sm type-num truncate" style="color: var(--color-on-surface-variant)">
+          {#if grant.deadlineType === 'rolling'}
+            Rolling
+          {:else if grant.deadlineType === 'tbd'}
+            TBD
+          {:else}
+            {grant.deadline || '—'}
+          {/if}
         </span>
-      {:else}
-        <span class="type-body-sm" style="color: var(--color-on-surface-subtle)">—</span>
-      {/if}
-    </div>
+      </div>
 
-    <div class="flex items-center justify-between gap-2 md:justify-center">
-      <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Requirements</span>
-      <span class="type-body-sm type-num" style="color: var(--color-on-surface-variant)">
-        {totalReqs > 0 ? `${completedReqs}/${totalReqs}` : '—'}
-      </span>
-    </div>
+      <div class="flex min-w-0 items-center gap-2 md:justify-start">
+        <span class="sr-only">Assignee</span>
+        {#if grant.assigneeName}
+          <span class="inline-flex min-w-0 items-center gap-2">
+            <Avatar name={grant.assigneeName} size="sm" tone="primary" />
+            <span class="type-body-sm truncate" style="color: var(--color-on-surface-variant)">
+              {grant.assigneeName}
+            </span>
+          </span>
+        {:else}
+          <span class="type-body-sm" style="color: var(--color-on-surface-subtle)">—</span>
+        {/if}
+      </div>
 
-    <div class="flex items-center justify-end gap-0.5">
-      {#if grant.docUrl}
-        <a
-          href={grant.docUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="icon-btn icon-btn-sm"
-          aria-label={`Open draft doc for ${grant.title}`}
-          title="Draft doc"
-        >
-          <FileText size={16} />
-        </a>
-      {/if}
-      {#if grant.portalUrl}
-        <a
-          href={grant.portalUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="icon-btn icon-btn-sm"
-          aria-label={`Open application portal for ${grant.title}`}
-          title="Application portal"
-        >
-          <ExternalLink size={16} />
-        </a>
-      {/if}
+      <div class="flex flex-wrap items-center justify-end gap-x-1 md:justify-center">
+        <span class="type-body-sm md:hidden" style="color: var(--color-on-surface-variant)">Tasks</span>
+        <span class="type-body-sm type-num" style="color: var(--color-on-surface-variant)">
+          {totalReqs > 0 ? `${completedReqs}/${totalReqs}` : '—'}
+        </span>
+      </div>
+
+      <div class="flex items-center justify-end gap-0.5 max-md:col-span-2 max-md:empty:hidden">
+        {#if grant.docUrl}
+          <a
+            href={grant.docUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="icon-btn icon-btn-sm"
+            aria-label={`Open draft doc for ${grant.title}`}
+            title="Draft doc"
+          >
+            <FileText size={16} />
+          </a>
+        {/if}
+        {#if grant.portalUrl}
+          <a
+            href={grant.portalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="icon-btn icon-btn-sm"
+            aria-label={`Open application portal for ${grant.title}`}
+            title="Application portal"
+          >
+            <ExternalLink size={16} />
+          </a>
+        {/if}
+      </div>
     </div>
   {/snippet}
 

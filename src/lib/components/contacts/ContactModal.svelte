@@ -2,6 +2,7 @@
   import type { Contact } from '$lib/types';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea } from '@frc2064/ui';
+  import { phone as mobileLayout } from '$lib/components/shared/viewport';
   import { Save } from 'lucide-svelte';
 
   interface Props {
@@ -106,7 +107,7 @@
   bind:open
   {onclose}
   title={contact ? contact.name : 'Add contact'}
-  description="Sponsor representatives, community liaisons, and grant officers"
+  description={mobileLayout.current ? undefined : 'Sponsor representatives, community liaisons, and grant officers'}
 >
   <form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }} class="space-y-4">
     <div class="grid gap-3 sm:grid-cols-2">
@@ -136,7 +137,7 @@
       <p class="field-error" role="alert">{formError}</p>
     {/if}
 
-    <div class="flex items-center justify-between gap-2 pt-2">
+    <div class="form-actions flex items-center justify-between gap-2 pt-2">
       {#if contact}
         <button
           type="button"

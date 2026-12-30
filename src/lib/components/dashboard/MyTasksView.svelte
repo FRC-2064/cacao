@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { phone } from '$lib/components/shared/viewport';
   import { goto } from '$app/navigation';
   import {
     Banner,
@@ -89,8 +90,8 @@
   }
 </script>
 
-<div class="space-y-5">
-  <LandscapeBand variant="cacao" title="My tasks" description={headerDescription}>
+<div class="space-y-3 md:space-y-5">
+  {#snippet urgency()}
     {#if summary.overdueCount > 0 || summary.upcomingSoonCount > 0}
       <div class="flex flex-wrap items-center gap-1.5">
         {#if summary.overdueCount > 0}
@@ -105,7 +106,28 @@
         {/if}
       </div>
     {/if}
-  </LandscapeBand>
+  {/snippet}
+  {#if phone.current}
+    <div class="space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h1 class="type-headline">My tasks</h1>
+        {#if activeDomainsCount > 1}
+          <select aria-label="Task type" class="select-input select-inline type-num" value={domainFilter}
+            onchange={(e) => selectedDomain = e.currentTarget.value as typeof selectedDomain}>
+            {#each filterOptions as opt (opt.value)}
+              <option value={opt.value}>{opt.label} ({opt.count})</option>
+            {/each}
+          </select>
+        {/if}
+      </div>
+      <p class="type-body-sm type-num">{headerDescription}</p>
+      {@render urgency()}
+    </div>
+  {:else}
+    <LandscapeBand variant="cacao" title="My tasks" description={headerDescription}>
+      {@render urgency()}
+    </LandscapeBand>
+  {/if}
 
   {#if totalCount === 0}
     <EmptyState
@@ -129,7 +151,7 @@
       {/snippet}
     </EmptyState>
   {:else}
-    {#if activeDomainsCount > 1}
+    {#if !phone.current && activeDomainsCount > 1}
       <FilterBar
         options={filterOptions}
         value={domainFilter}

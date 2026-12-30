@@ -10,6 +10,7 @@
     Avatar,
     LandscapeMark
   } from '@frc2064/ui';
+  import { ShieldCheck } from 'lucide-svelte';
   import wordmark from '@frc2064/ui/assets/wordmark.png';
   import UserProfileModal from '$lib/components/layout/UserProfileModal.svelte';
   import { ui } from '$lib/stores/ui.svelte';
@@ -32,6 +33,10 @@
   let { children }: Props = $props();
 
   const items = $derived(navItems());
+  const activePath = $derived(page.url.pathname.startsWith('/money/') ? '/money' : page.url.pathname);
+  const mobileItems = $derived(items
+    .filter(item => item.href !== '/admin')
+    .map(item => item.href === '/dashboard' ? { ...item, label: 'Home' } : item));
 
   /**
    * The route gate.
@@ -56,7 +61,7 @@
     class="app-shell flex min-h-screen flex-col"
     style="background: var(--color-surface); color: var(--color-on-surface)"
   >
-    <SiteHeader {items} pathname={page.url.pathname}>
+    <SiteHeader {items} pathname={activePath}>
       {#snippet brand()}
         <a
           href="/dashboard"
@@ -68,7 +73,7 @@
           <img
             src={wordmark}
             alt="2064 Panther Project"
-            class="h-8 w-auto object-contain transition group-hover:opacity-85 sm:h-9"
+            class="h-8 max-[355px]:h-7 w-auto object-contain transition group-hover:opacity-85 sm:h-9"
             height="36"
           />
         </a>
@@ -78,6 +83,18 @@
           <StatusPill tone="neutral-canvas" size="sm" title="Viewer mode: editing is disabled">
             <span>Guest<span class="hidden sm:inline"> (View-Only)</span></span>
           </StatusPill>
+        {/if}
+        {#if cacao.currentUser.role === 'admin'}
+          <a
+            href="/admin"
+            class="icon-btn md:!hidden"
+            aria-current={page.url.pathname === '/admin' ? 'page' : undefined}
+            aria-label="Admin"
+            title="Admin"
+            style:background={page.url.pathname === '/admin' ? 'var(--color-primary-container)' : undefined}
+          >
+            <ShieldCheck size={20} />
+          </a>
         {/if}
         <ThemeToggle {theme} />
         <button
@@ -102,7 +119,7 @@
       footer jumps and the scroll position lurches. An in-only transition costs
       nothing visually here because the old view is replaced by a rising one.
     -->
-    <main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+    <main class="mx-auto w-full max-w-7xl flex-1 px-4 pt-3 pb-6 sm:px-6 md:pt-6">
       {#key page.url.pathname}
         <div in:fly={{ y: 10, duration: dur.defaultSpatial, easing: emphasizedDecel }}>
           {@render children()}
@@ -111,7 +128,7 @@
     </main>
 
     {#if page.url.pathname !== '/'}
-      <BottomNav {items} pathname={page.url.pathname} />
+      <BottomNav items={mobileItems} pathname={activePath} />
       <ScrollToTop />
     {/if}
 

@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { phone } from '$lib/components/shared/viewport';
+  import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { TeamInfoField } from '$lib/types';
   import {
-    PageHeader,
     M3Modal,
     M3Input,
     SegmentedList,
@@ -78,7 +80,7 @@
 
 <!-- PageHeader shows `stat` in preference to `description`, so only one is
      given: the count is on screen anyway, the explanation is not. -->
-<PageHeader
+<ViewHeader
   title="Team info"
   description="The details grant applications keep asking for. Copy them straight into a form."
 >
@@ -94,7 +96,7 @@
       <span>Add field</span>
     </button>
   {/snippet}
-</PageHeader>
+</ViewHeader>
 
 {#if fields.length === 0}
   <EmptyState
@@ -117,10 +119,10 @@
       <div animate:flip={listRow.flip} role="listitem">
         <SegmentedRow>
           <div class="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-4">
-            <p class="type-label sm:w-56 sm:shrink-0" style="color: var(--color-on-surface-variant)">
+            <p class="type-label break-words sm:w-56 sm:shrink-0" style="color: var(--color-on-surface-variant)">
               {field.label}
             </p>
-            <p class="type-body min-w-0 flex-1 break-words">{field.value}</p>
+            <p class="type-body type-num min-w-0 flex-1 [overflow-wrap:anywhere]">{field.value}</p>
           </div>
 
           {#snippet trailing()}
@@ -139,7 +141,17 @@
                 {/if}
               </button>
 
-              {#if isAdmin}
+              {#if isAdmin && phone.current}
+                <ActionMenu
+                  label={`Actions for ${field.label}`}
+                  actions={[
+                    { label: 'Edit', icon: Pencil, onclick: () => openEdit(field) },
+                    { label: 'Move up', icon: ChevronUp, disabled: i === 0, onclick: () => cacao.moveTeamInfoField(field._id, -1) },
+                    { label: 'Move down', icon: ChevronDown, disabled: i === fields.length - 1, onclick: () => cacao.moveTeamInfoField(field._id, 1) },
+                    { label: 'Remove', icon: Trash2, onclick: () => remove(field) }
+                  ]}
+                />
+              {:else if isAdmin}
                 <button
                   type="button"
                   class="icon-btn icon-btn-sm"
@@ -186,7 +198,7 @@
     {/each}
 
     {#snippet footerAction()}
-      {#if isAdmin}
+      {#if isAdmin && !phone.current}
         <button type="button" class="btn btn-surface w-full" onclick={openAdd}>
           <Plus size={18} />
           <span>Add field</span>

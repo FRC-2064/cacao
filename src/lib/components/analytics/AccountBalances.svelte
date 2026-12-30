@@ -2,7 +2,8 @@
   import { EPOCH_DATE, type AccountBalance } from '$lib/finance/balances';
   import { ACCOUNT_META } from '$lib/finance/categories';
   import { formatDay, localDay, todayISO } from '$lib/finance/dates';
-  import { MetricTile, SectionHeader, type MetricStatusTone } from '@frc2064/ui';
+  import { phone } from '$lib/components/shared/viewport';
+  import { SegmentedList, SegmentedRow, StatusPill, MetricTile, SectionHeader, type MetricStatusTone } from '@frc2064/ui';
 
   interface Props {
     balances: AccountBalance[];
@@ -80,49 +81,77 @@
   });
 </script>
 
-<section class="space-y-3">
-  <!-- The season dropdown does not apply here, and saying so prevents the
-       strip reading as though it were filtered along with the rest. -->
-  <SectionHeader
-    title="What we have right now"
-    subtitle="Current balances across all accounts, not filtered by season"
-  />
-
-  <div class={`grid gap-3 ${hasPending ? 'sm:grid-cols-2' : ''}`}>
-    <MetricTile
-      label={hasPending ? 'Available total' : 'Total across accounts'}
-      value={money(hasPending ? availableTotal : onHandTotal)}
-      note={hasPending
-        ? `On hand ${money(onHandTotal)} · Pending ${signedMoney(pendingNet)}`
-        : anyUnavailable
-          ? 'Hack Club Bank not included'
-          : 'Across all 4 accounts'}
-      status={anyUnavailable ? 'Partial total' : hasPending ? 'After pending' : 'All accounts'}
-      statusTone={anyUnavailable ? 'warning' : 'primary'}
+<section class="space-y-3 type-num">
+  {#if phone.current}
+    <div class="flex flex-wrap items-baseline justify-between gap-x-2">
+      <h2 class="type-headline">{hasPending ? 'Projected' : 'On hand'}</h2>
+      <span class="type-headline">{money(hasPending ? availableTotal : onHandTotal)}</span>
+    </div>
+    <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+      All seasons
+      {#if anyUnavailable} · Excludes Hack Club Bank{/if}
+      {#if hasPending}<br />On hand {money(onHandTotal)} · Pending {signedMoney(pendingNet)}{/if}
+    </p>
+  {:else}
+    <!-- The season dropdown does not apply here, and saying so prevents the
+         strip reading as though it were filtered along with the rest. -->
+    <SectionHeader
+      title="What we have right now"
+      subtitle="Current balances across all accounts, not filtered by season"
     />
 
-    {#if hasPending}
+    <div class={`grid gap-3 ${hasPending ? 'sm:grid-cols-2' : ''}`}>
       <MetricTile
-        label="Still processing"
-        value={signedMoney(pendingNet)}
-        note={pendingNote}
-        status="In transit"
-        statusTone="warning"
+        label={hasPending ? 'Available total' : 'Total across accounts'}
+        value={money(hasPending ? availableTotal : onHandTotal)}
+        note={hasPending
+          ? `On hand ${money(onHandTotal)} · Pending ${signedMoney(pendingNet)}`
+          : anyUnavailable
+            ? 'Hack Club Bank not included'
+            : 'Across all 4 accounts'}
+        status={anyUnavailable ? 'Partial total' : hasPending ? 'After pending' : 'All accounts'}
+        statusTone={anyUnavailable ? 'warning' : 'primary'}
       />
-    {/if}
-  </div>
 
-  <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {#if hasPending}
+        <MetricTile
+          label="Still processing"
+          value={signedMoney(pendingNet)}
+          note={pendingNote}
+          status="In transit"
+          statusTone="warning"
+        />
+      {/if}
+    </div>
+  {/if}
+
+  {#snippet accounts()}
     {#each balances as bal (bal.account)}
       {@const meta = ACCOUNT_META[bal.account]}
       {@const pill = statusFor(bal)}
-      <MetricTile
-        label={meta.label}
-        value={bal.source === 'unavailable' ? null : money(bal.balance)}
-        note={noteFor(bal)}
-        status={pill.label}
-        statusTone={pill.tone}
-      />
+      {@const value = bal.source === 'unavailable' ? null : money(bal.balance)}
+      {#if phone.current}
+        <SegmentedRow expandable showChevron>
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <span class="type-title">{meta.label}</span>
+            <span class="type-title">{value ?? '—'}</span>
+          </div>
+          {#if pill.tone === 'warning' || pill.tone === 'error'}
+            <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
+          {/if}
+          {#snippet detail()}
+            <p class="type-label">{pill.label}</p>
+            <p class="type-body-sm mt-1">{noteFor(bal)}</p>
+          {/snippet}
+        </SegmentedRow>
+      {:else}
+        <MetricTile label={meta.label} {value} note={noteFor(bal)} status={pill.label} statusTone={pill.tone} />
+      {/if}
     {/each}
-  </div>
+  {/snippet}
+  {#if phone.current}
+    <SegmentedList ariaLabel="Current accounts">{@render accounts()}</SegmentedList>
+  {:else}
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{@render accounts()}</div>
+  {/if}
 </section>

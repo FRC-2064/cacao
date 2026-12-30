@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { phone } from '$lib/components/shared/viewport';
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { UserRole } from '$lib/types';
@@ -6,7 +8,6 @@
   import { formatUSD, roundCents } from '$lib/finance/currency';
   import { computeBalances, EPOCH_DATE, type AccountBalance } from '$lib/finance/balances';
   import {
-    PageHeader,
     SectionHeader,
     SegmentedToggle,
     SegmentedList,
@@ -270,23 +271,23 @@
   }
 </script>
 
-<PageHeader title="Admin">
+<ViewHeader title="Admin">
   {#snippet actions()}
     <ActionMenu
       label="More admin actions"
       actions={[{ label: 'Backup JSON', icon: Download, onclick: exportFullBackup }]}
     />
   {/snippet}
-</PageHeader>
+</ViewHeader>
 
 <SegmentedToggle
   options={viewOptions}
   bind:value={view}
-  class="mb-6"
+  class="view-tabs mb-3 md:mb-6"
   ariaLabel="Admin view"
 />
 
-<div class="space-y-6">
+<div class="space-y-4 md:space-y-6">
   <!-- Only the failure state earns space here. A banner announcing that
        things are working is noise on every visit; a banner saying the backend
        is unreachable explains why nothing you do is saving. -->
@@ -330,7 +331,7 @@
               </div>
             </div>
             {#snippet trailing()}
-              <span class="type-label inline-block w-10 text-right" style="color: var(--color-primary)">
+              <span class="type-label hidden md:inline-block md:w-10 text-right" style="color: var(--color-primary)">
                 {verifying === bal.account ? 'Close' : 'Verify'}
               </span>
             {/snippet}
@@ -556,7 +557,7 @@
     <section class="space-y-3">
       <SectionHeader
         title="Access requests"
-        subtitle="Someone who signed in and asked to be able to edit. Approving makes them a student; declining only clears the request, so they can ask again."
+        subtitle={phone.current ? 'Approval grants student access.' : 'Approving makes the member a student. Declining clears the request and they can ask again.'}
       >
         {#snippet action()}
           {#if cacao.editRequests.length > 0}
@@ -577,11 +578,15 @@
         <SegmentedList ariaLabel="Access requests">
           {#each cacao.editRequests as request (request._id)}
             <div animate:flip={listRow.flip} role="listitem">
-              <SegmentedRow title={request.displayName} subtitle="Wants edit access">
+              <SegmentedRow>
                 {#snippet leading()}
                   <Avatar name={request.displayName} tone="warning" />
                 {/snippet}
-                {#snippet trailing()}
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="type-title break-words">{request.displayName}</p>
+                    <p class="type-body-sm">Wants edit access</p>
+                  </div>
                   <div class="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -598,7 +603,7 @@
                       Approve
                     </button>
                   </div>
-                {/snippet}
+                </div>
               </SegmentedRow>
             </div>
           {/each}
@@ -609,10 +614,18 @@
     <section class="space-y-3">
       <SectionHeader
         title="Team roster"
-        subtitle="Change a member’s role or delete them from the roster."
+        subtitle={phone.current ? undefined : "Change a member’s role or delete them from the roster."}
       />
 
-      <FilterBar options={rosterFilterOptions} bind:value={rosterFilter} />
+      {#if phone.current}
+        <select class="select-input type-num" aria-label="Filter members" bind:value={rosterFilter}>
+          {#each rosterFilterOptions as opt (opt.value)}
+            <option value={opt.value}>{opt.label} ({opt.count})</option>
+          {/each}
+        </select>
+      {:else}
+        <FilterBar options={rosterFilterOptions} bind:value={rosterFilter} />
+      {/if}
 
       {#if filteredUsers.length === 0}
         <EmptyState
@@ -623,8 +636,37 @@
       {:else}
         <SegmentedList ariaLabel="Team roster">
           {#each filteredUsers as user (user._id)}
+            {@const editable = user._id !== cacao.currentUser._id}
             <div animate:flip={listRow.flip} role="listitem">
-              <SegmentedRow>
+              {#snippet controls()}
+                <select
+                  class="select-input select-inline shrink-0"
+                  style="background-color: var(--color-surface-container-high)"
+                  aria-label={`Role for ${user.displayName}`}
+                  value={user.role}
+                  onchange={(e) =>
+                    cacao.setUserRole(
+                      user._id,
+                      e.currentTarget.value as 'admin' | 'student' | 'viewer'
+                    )}
+                >
+                  {#each roleOptions as opt (opt.value)}
+                    <option value={opt.value}>{opt.label}</option>
+                  {/each}
+                </select>
+                {#if cacao.currentUser.role === 'admin'}
+                  <button
+                    type="button"
+                    class="icon-btn icon-btn-sm"
+                    title={`Delete ${user.displayName} from the roster`}
+                    aria-label={`Delete ${user.displayName} from the roster`}
+                    onclick={() => (deleteUserId = user._id)}
+                  >
+                    <Trash2 size={16} aria-hidden="true" style="color: var(--color-error)" />
+                  </button>
+                {/if}
+              {/snippet}
+              <SegmentedRow expandable={phone.current && editable} showChevron={phone.current && editable}>
                 {#snippet leading()}
                   <Avatar
                     name={user.displayName}
@@ -634,9 +676,11 @@
 
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="type-title truncate">{user.displayName}</span>
+                    <span class="type-title break-words">{user.displayName}</span>
                     {#if user.role === 'admin'}
                       <StatusPill tone="primary" size="sm">Mentor</StatusPill>
+                    {:else if phone.current}
+                      <StatusPill size="sm">{user.role === 'student' ? 'Student' : 'Viewer'}</StatusPill>
                     {/if}
                     {#if user.requested}
                       <StatusPill tone="warning" size="sm">Asked for edit access</StatusPill>
@@ -645,37 +689,17 @@
                 </div>
 
                 {#snippet trailing()}
-                  {#if user._id === cacao.currentUser._id}
+                  {#if !editable}
                     <StatusPill size="sm" title="You can't change your own role">
                       You
                     </StatusPill>
-                  {:else}
-                    <select
-                      class="select-input select-inline shrink-0"
-                      style="background-color: var(--color-surface-container-high)"
-                      aria-label={`Role for ${user.displayName}`}
-                      value={user.role}
-                      onchange={(e) =>
-                        cacao.setUserRole(
-                          user._id,
-                          e.currentTarget.value as 'admin' | 'student' | 'viewer'
-                        )}
-                    >
-                      {#each roleOptions as opt (opt.value)}
-                        <option value={opt.value}>{opt.label}</option>
-                      {/each}
-                    </select>
-                    {#if cacao.currentUser.role === 'admin'}
-                      <button
-                        type="button"
-                        class="icon-btn icon-btn-sm"
-                        title={`Delete ${user.displayName} from the roster`}
-                        aria-label={`Delete ${user.displayName} from the roster`}
-                        onclick={() => (deleteUserId = user._id)}
-                      >
-                        <Trash2 size={16} aria-hidden="true" style="color: var(--color-error)" />
-                      </button>
-                    {/if}
+                  {:else if !phone.current}
+                    {@render controls()}
+                  {/if}
+                {/snippet}
+                {#snippet detail()}
+                  {#if phone.current && editable}
+                    <div class="flex flex-wrap items-center justify-between gap-2">{@render controls()}</div>
                   {/if}
                 {/snippet}
               </SegmentedRow>
@@ -736,7 +760,9 @@
         <SegmentedList ariaLabel="Audit trail">
           {#each filteredAuditLogs as log (log._id)}
             <div animate:flip={listRow.flip} role="listitem">
-              <SegmentedRow title={log.actorName} subtitle={auditSummary(log)}>
+              <SegmentedRow>
+                <p class="type-title break-words">{log.actorName}</p>
+                <p class="type-body-sm type-num break-words" style="color: var(--color-on-surface-variant)">{auditSummary(log)}</p>
                 {#snippet leading()}
                   <Avatar name={log.actorName} size="sm" tone="neutral" />
                 {/snippet}

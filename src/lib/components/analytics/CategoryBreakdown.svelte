@@ -63,7 +63,7 @@
 </script>
 
 {#snippet column(title: string, rows: Row[], direction: 'in' | 'out', total: number)}
-  <Card variant="well" tag="section" padding="md" class="space-y-3.5">
+  <Card variant="well" tag="section" padding="md" class="space-y-3.5 max-md:!p-2.5">
     <SectionHeader {title}>
       {#snippet action()}
         <span class="type-title type-num" style="color: var(--color-on-surface)">
@@ -94,11 +94,11 @@
           >
             <div class="space-y-2">
               <div class="flex items-center gap-2">
-                <span class="type-label flex-1 truncate">{row.label}</span>
+                <span class="type-label flex-1 max-md:break-words md:truncate">{row.label}</span>
                 <span class="type-num type-label-sm" style="color: var(--color-on-surface-variant)">
                   {row.pct}%
                 </span>
-                <span class="type-label type-num min-w-[5.5rem] text-right">
+                <span class="type-label type-num text-right md:min-w-[5.5rem]">
                   {money(row.value)}
                 </span>
               </div>
@@ -115,9 +115,9 @@
               {@const items = entriesFor(direction, row.id)}
               <ul class="space-y-2">
                 {#each items as entry (entry.id)}
-                  <li class="flex items-center gap-2.5">
+                  <li class="flex flex-wrap items-center gap-2.5">
                     <span
-                      class="type-body-sm min-w-0 flex-1 truncate"
+                      class="type-body-sm min-w-0 flex-1 break-words max-md:basis-full md:truncate"
                       style="color: var(--color-on-surface)"
                     >
                       {entry.title}

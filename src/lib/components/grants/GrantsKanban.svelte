@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { phone } from '$lib/components/shared/viewport';
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
     GRANT_COLUMNS,
@@ -8,7 +10,7 @@
   } from '$lib/types';
   import GrantCard from './GrantCard.svelte';
   import { formatUSD } from '$lib/finance/currency';
-  import { PageHeader, StatusPill } from '@frc2064/ui';
+  import { StatusPill } from '@frc2064/ui';
   import { Plus } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
@@ -20,6 +22,9 @@
   }
 
   let { onselectgrant, onaddgrantforstatus }: Props = $props();
+
+  let stage = $state<BoardGrantStatus | 'all'>('all');
+  const visibleColumns = $derived(GRANT_COLUMNS.filter(col => !phone.current || stage === 'all' || col.id === stage));
 
   let dragOverColumn = $state<BoardGrantStatus | null>(null);
 
@@ -63,19 +68,22 @@
   }
 </script>
 
-<PageHeader title="Grants">
-  {#snippet actions()}
-    <select
-      bind:value={cacao.selectedAssignee}
-      aria-label="Filter by assignee"
-      class="select-input select-inline"
-    >
-      <option value="all">All assignees</option>
-      {#each cacao.users as u (u._id)}
-        <option value={u._id}>{u.displayName}</option>
-      {/each}
-    </select>
+{#snippet assignees()}
+  <select
+    bind:value={cacao.selectedAssignee}
+    aria-label="Filter by assignee"
+    class="select-input select-inline min-w-0 max-md:!w-full max-md:!pr-7 max-md:!pl-2.5"
+  >
+    <option value="all">All assignees</option>
+    {#each cacao.users as u (u._id)}
+      <option value={u._id}>{u.displayName}</option>
+    {/each}
+  </select>
+{/snippet}
 
+<ViewHeader title="Grants">
+  {#snippet actions()}
+    {#if !phone.current}{@render assignees()}{/if}
     <button
       type="button"
       class="btn btn-filled"
@@ -87,23 +95,30 @@
       <span>New grant</span>
     </button>
   {/snippet}
-</PageHeader>
+</ViewHeader>
 
-<!--
-  A swipeable carousel while the columns cannot all fit, a plain grid once they
-  can. Four columns at a fixed 19rem plus gaps need 1264px, but `max-w-7xl`
-  caps the page at 1232px of content -- so the flex row overflowed by 32px at
-  every window size, and no monitor was ever wide enough to clear it.
--->
-<div class="flex snap-x gap-3 overflow-x-auto pb-8 lg:grid lg:grid-cols-4 lg:overflow-x-visible">
-  {#each GRANT_COLUMNS as col (col.id)}
+{#if phone.current}
+  <div class="mb-3 grid grid-cols-2 gap-2">
+    <select class="select-input select-inline min-w-0 !w-full type-num !pl-2.5 !pr-7" aria-label="Grant stage" bind:value={stage}>
+      <option value="all">All stages</option>
+      {#each GRANT_COLUMNS as col (col.id)}
+        <option value={col.id}>{col.title} ({getGrantsForColumn(col.id).length})</option>
+      {/each}
+    </select>
+    {@render assignees()}
+  </div>
+{/if}
+
+<!-- Stack on phones, swipe on tablets, then use four columns. -->
+<div class="grid gap-3 pb-8 md:flex md:snap-x md:overflow-x-auto lg:grid lg:grid-cols-4 lg:overflow-x-visible">
+  {#each visibleColumns as col (col.id)}
     {@const columnGrants = getGrantsForColumn(col.id)}
     {@const columnTotal = getColumnTotal(col.id)}
     {@const isDragActive = dragOverColumn === col.id}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      class="flex w-[85vw] max-w-[19rem] flex-shrink-0 snap-start flex-col p-3 sm:w-[19rem] lg:w-auto lg:max-w-none"
+      class="flex min-w-0 flex-shrink-0 snap-start flex-col p-2 md:w-[19rem] md:p-3 lg:w-auto lg:max-w-none"
       style={`border-radius: var(--shape-card); background: ${
         isDragActive ? 'var(--color-surface-container-high)' : 'var(--color-surface-container-low)'
       }; transition: background-color var(--dur-fast-effects) var(--ease-fast-effects);`}
@@ -111,8 +126,8 @@
       ondragleave={() => handleDragLeave(col.id)}
       ondrop={(e) => handleDrop(e, col.id)}
     >
-      <div class="mb-3 flex items-center justify-between gap-2 px-1 select-none">
-        <div class="min-w-0">
+      <div class="mb-2 flex items-center justify-between gap-2 px-1 select-none md:mb-3">
+        <div class="min-w-0 max-md:flex max-md:flex-wrap max-md:items-baseline max-md:gap-x-2">
           <h2 class="type-title truncate" title={col.description}>{col.title}</h2>
           {#if columnTotal > 0}
             <p class="type-body-sm type-num" style="color: var(--color-on-surface-subtle)">
@@ -125,7 +140,7 @@
         </StatusPill>
       </div>
 
-      <div class="min-h-24 flex-1 space-y-2.5 p-0.5 md:overflow-y-auto">
+      <div class="flex-1 space-y-2.5 p-0.5 md:min-h-24 md:overflow-y-auto">
         {#each columnGrants as grant (grant._id)}
           <div animate:flip={listItem.flip} in:fly={listItem.in} out:scale={listItem.out}>
             <GrantCard {grant} onclick={() => onselectgrant(grant)} />
@@ -133,7 +148,7 @@
         {/each}
 
         {#if columnGrants.length === 0}
-          <p class="type-body-sm px-4 py-8 text-center" style="color: var(--color-on-surface-subtle)">
+          <p class="type-body-sm px-4 py-1 md:py-8 text-center" style="color: var(--color-on-surface-subtle)">
             Nothing here yet
           </p>
         {/if}
@@ -147,7 +162,7 @@
         class="btn btn-text btn-sm mt-2 w-full"
       >
         <Plus size={16} />
-        <span>Add</span>
+        <span>{phone.current ? `Add to ${col.title}` : 'Add'}</span>
       </button>
     </div>
   {/each}
