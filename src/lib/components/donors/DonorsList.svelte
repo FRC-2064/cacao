@@ -24,13 +24,13 @@
   } from '@frc2064/ui';
   import {
     Download,
-    RefreshCw,
     ChevronDown,
     HeartHandshake,
     Link2,
     Users,
     X
   } from 'lucide-svelte';
+  import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
   import LinkDonorsModal from './LinkDonorsModal.svelte';
 
   const ALL = 'all' as const;
@@ -168,25 +168,13 @@
   stat={`${donors.length} ${donors.length === 1 ? 'donor' : 'donors'} · ${money(grandTotal)} for ${periodLabel}`}
 >
   {#snippet actions()}
-    <button
-      type="button"
-      class="btn btn-tonal"
-      disabled={cacao.isHcbSyncing}
-      onclick={() => cacao.syncHackClubBank(true)}
-    >
-      <RefreshCw size={18} class={cacao.isHcbSyncing ? 'animate-spin' : ''} />
-      <span>Sync bank</span>
-    </button>
-    <button type="button" class="btn btn-tonal" disabled={donors.length === 0} onclick={exportAll}>
-      <Download size={18} />
-      <span>Export CSV</span>
-    </button>
     {#if canEdit}
       <button type="button" class="btn btn-filled" onclick={() => openLinkModal()}>
         <Link2 size={18} />
         <span>Link family</span>
       </button>
     {/if}
+    <MoneyActions onexport={exportAll} disabled={donors.length === 0} />
   {/snippet}
 </PageHeader>
 

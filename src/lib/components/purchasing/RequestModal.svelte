@@ -83,6 +83,7 @@
       : [blankItem()]
   );
 
+  let showItemOptions = $state(false);
   let showPaste = $state(false);
   let pasteText = $state('');
   let pasteNotice = $state('');
@@ -272,6 +273,11 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (busy || (duplicates.length > 0 && !confirmed)) return;
+    if (initial && (!purpose.trim() || !neededBy)) {
+      showItemOptions = true;
+      error = 'Enter a deadline and purpose for this item.';
+      return;
+    }
     if (projectChoice === '__new__' && !newProjectName.trim()) {
       error = 'Enter a name for the new project.';
       return;
@@ -295,14 +301,11 @@
             partNumber: first.partNumber.trim() || undefined,
             itemLink: first.itemLink.trim() || undefined,
             subsystem: subsystem.trim() || undefined,
-            projectId:
-              projectChoice && projectChoice !== '__new__'
-                ? (projectChoice as Id<'purchaseProjects'>)
-                : undefined,
-            seasonId: seasonId as Id<'seasons'>,
+            projectId: initial.projectId as Id<'purchaseProjects'> | undefined,
+            seasonId: initial.seasonId as Id<'seasons'>,
             edit: ref(initial)
           }),
-        'Request updated'
+        'Item updated'
       );
     } else {
       const payload = items.map((item) => ({
@@ -335,7 +338,7 @@
     busy = false;
     if (!error) {
       const label = cacao.seasons.find((s) => s._id === seasonId)?.label;
-      if (label && cacao.selectedSeason !== 'all') cacao.selectedSeason = label;
+      if (!initial && label && cacao.selectedSeason !== 'all') cacao.selectedSeason = label;
       onsaved();
     }
   }
@@ -344,72 +347,80 @@
 <M3Modal
   open
   {onclose}
-  title={initial ? 'Edit request' : 'New purchase request'}
-  maxWidth="xl"
-  description="Group items under a project so mentors can review the batch together while ordering by vendor."
+  title={initial ? 'Edit item' : 'New purchase request'}
+  maxWidth={initial ? 'lg' : 'xl'}
+  description={initial ? undefined : 'Group items under a project so mentors can review the batch together while ordering by vendor.'}
 >
   <form class="space-y-4 type-num" onsubmit={submit}>
-    <Card variant="recessed" padding="md" class="space-y-3">
-      <div class="grid gap-3 sm:grid-cols-2">
-        <M3Select
-          label="Project"
-          bind:value={projectChoice}
-          options={projectOptions}
-          onchange={handleProjectChange}
-        />
-        {#if projectChoice === '__new__'}
-          <M3Input
-            label="New project name"
-            placeholder="e.g. Pit / Battery Cart"
-            bind:value={newProjectName}
-            required
+    {#snippet requestFields()}
+      <Card variant="recessed" padding="md" class="space-y-3">
+        <div class="grid gap-3 sm:grid-cols-2">
+          {#if !initial}
+            <M3Select
+              label="Project"
+              bind:value={projectChoice}
+              options={projectOptions}
+              onchange={handleProjectChange}
+            />
+          {/if}
+          {#if projectChoice === '__new__'}
+            <M3Input
+              label="New project name"
+              placeholder="e.g. Pit / Battery Cart"
+              bind:value={newProjectName}
+              required
+            />
+          {:else}
+            <M3Input
+              label="Subsystem / tag (optional)"
+              placeholder="e.g. Intake, Electrical"
+              bind:value={subsystem}
+            />
+          {/if}
+          <M3Input label="Needed by" type="date" bind:value={neededBy} required />
+          <M3Select
+            label="Category"
+            bind:value={category}
+            options={EXPENSE_FORM_CATEGORIES.map((value) => ({
+              value,
+              label: EXPENSE_CATEGORY_META[value].label
+            }))}
           />
-        {:else}
-          <M3Input
-            label="Subsystem / tag (optional)"
-            placeholder="e.g. Intake, Electrical"
-            bind:value={subsystem}
-          />
-        {/if}
-        <M3Input label="Needed by" type="date" bind:value={neededBy} required />
-        <M3Select
-          label="Category"
-          bind:value={category}
-          options={EXPENSE_FORM_CATEGORIES.map((value) => ({
-            value,
-            label: EXPENSE_CATEGORY_META[value].label
-          }))}
-        />
-        <M3Select
-          label="Season"
-          bind:value={seasonId}
-          options={seasonIdOptions(cacao.seasons)}
-          onchange={handleSeasonChange}
+          {#if !initial}
+            <M3Select
+              label="Season"
+              bind:value={seasonId}
+              options={seasonIdOptions(cacao.seasons)}
+              onchange={handleSeasonChange}
+              required
+            />
+          {/if}
+          {#if projectChoice === '__new__'}
+            <M3Input
+              label="Subsystem / tag (optional)"
+              placeholder="e.g. Intake, Electrical"
+              bind:value={subsystem}
+            />
+          {/if}
+        </div>
+        <M3Textarea
+          label={initial ? 'Item purpose' : 'What is this for?'}
+          placeholder="Brief note for mentors reviewing this request"
+          bind:value={purpose}
+          rows={2}
           required
         />
-        {#if projectChoice === '__new__'}
-          <M3Input
-            label="Subsystem / tag (optional)"
-            placeholder="e.g. Intake, Electrical"
-            bind:value={subsystem}
-          />
-        {/if}
-      </div>
-      <M3Textarea
-        label="What is this for?"
-        placeholder="Brief note for mentors reviewing this request"
-        bind:value={purpose}
-        rows={2}
-        required
-      />
-    </Card>
+      </Card>
+    {/snippet}
+
+    {#if !initial}
+      {@render requestFields()}
+    {/if}
 
     <div class="space-y-2.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="type-title">
-          {initial ? 'Item details' : `Items (${items.length})`}
-        </p>
-        {#if !initial}
+      {#if !initial}
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="type-title">Items ({items.length})</p>
           <div class="flex flex-wrap items-center gap-1.5">
             {#if lookupableMissingKeys.length > 0}
               <button
@@ -435,8 +446,8 @@
               <span>Add item</span>
             </button>
           </div>
-        {/if}
-      </div>
+        </div>
+      {/if}
 
       {#if lookupStatus}
         <Banner tone="info" dismissible ondismiss={() => (lookupStatus = '')}>
@@ -448,7 +459,7 @@
         <Card variant="recessed" padding="md" class="space-y-2.5">
           <M3Textarea
             label="Paste WCP Quick Buy CSV, spreadsheet rows, or Markdown table"
-            placeholder={'"SKU","QTY"\n"WCP-0914","4"\n"WCP-1023","4"'}
+            placeholder='"SKU","QTY"&#10;"WCP-0914","4"&#10;"WCP-1023","4"'
             bind:value={pasteText}
             rows={4}
           />
@@ -506,8 +517,8 @@
                 </div>
               </div>
             {/if}
-            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-              <div class="sm:col-span-2 lg:col-span-3">
+            <div class="grid grid-cols-2 gap-3 lg:grid-cols-6">
+              <div class="col-span-2 lg:col-span-3">
                 <M3Input
                   id={`req-title-${item.key}`}
                   label="Item"
@@ -516,7 +527,7 @@
                   required
                 />
               </div>
-              <div class="sm:col-span-2 lg:col-span-3">
+              <div class="col-span-2 lg:col-span-3">
                 <M3Input
                   id={`req-vendor-${item.key}`}
                   label="Vendor"
@@ -525,7 +536,7 @@
                   required
                 />
               </div>
-              <div class="lg:col-span-2">
+              <div class="col-span-2">
                 <M3Input
                   id={`req-part-${item.key}`}
                   label="Part # / SKU"
@@ -555,7 +566,7 @@
                   required
                 />
               </div>
-              <div class="sm:col-span-2 lg:col-span-2">
+              <div class="col-span-2">
                 <M3Input
                   id={`req-link-${item.key}`}
                   label="Product link"
@@ -577,6 +588,20 @@
       {/if}
     </div>
 
+    {#if initial}
+      <button
+        type="button"
+        class="btn btn-text btn-sm"
+        aria-expanded={showItemOptions}
+        onclick={() => showItemOptions = !showItemOptions}
+      >
+        {showItemOptions ? 'Hide item settings' : 'Item deadline, category and notes'}
+      </button>
+      {#if showItemOptions}
+        {@render requestFields()}
+      {/if}
+    {/if}
+
     {#if duplicates.length > 0}
       <Banner tone="warning">
         <div class="space-y-2">
@@ -592,7 +617,7 @@
     {#if error}<Banner tone="error">{error}</Banner>{/if}
 
     <div class="flex flex-wrap items-center justify-end gap-2">
-      <span class="type-title mr-auto">
+      <span class="type-title mr-auto max-sm:w-full">
         Estimate {formatUSD(totalCents / 100)}
       </span>
       <button class="btn btn-text" type="button" onclick={onclose}>Cancel</button>
@@ -601,7 +626,7 @@
         disabled={busy || !seasonId || (duplicates.length > 0 && !confirmed)}
       >
         {initial
-          ? 'Save changes'
+          ? 'Save item'
           : items.length === 1
             ? 'Submit request'
             : `Submit ${items.length} items`}

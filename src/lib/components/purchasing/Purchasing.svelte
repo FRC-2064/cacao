@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
@@ -31,7 +32,7 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { ACCOUNT_META, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
   import { formatUSD } from '$lib/finance/currency';
-  import { todayISO } from '$lib/finance/dates';
+  import { formatDay, todayISO } from '$lib/finance/dates';
   import {
     QUICK_ORDER_FORMAT_META,
     VENDOR_ACCOUNT_META,
@@ -245,9 +246,9 @@
 
   const filters = $derived([
     { value: 'requests', label: 'Requests', count: seasonRequests.filter(open).length },
-    { value: 'buy', label: 'To buy', count: seasonRequests.filter((r) => toBuy(r)).length },
-    { value: 'orders', label: 'Orders', count: seasonOrders.filter(orderOpen).length },
-    { value: 'vendors', label: 'Vendors', count: data.vendors.length }
+    { value: 'buy', label: 'To buy', count: seasonRequests.filter((r) => toBuy(r)).length || undefined },
+    { value: 'orders', label: 'Orders', count: seasonOrders.filter(orderOpen).length || undefined },
+    { value: 'vendors', label: 'Vendors', count: data.vendors.length || undefined }
   ]);
 
   function groupKey(group: PurchaseRequest[]) {
@@ -485,19 +486,23 @@
   {#if tab === 'requests'}
     {#each requestGroups as group (group.key)}
       {@const pendingInGroup = group.items.filter((r) => r.status === 'pending')}
+      {@const sharedReview = group.items.length > 1 && pendingInGroup.length === group.items.length}
       {@const groupTotal = group.items.reduce((sum, r) => sum + r.quantity * r.unitCents, 0)}
       <section class="space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <h2 class="type-headline">{group.title}</h2>
+              {#if sharedReview}
+                <StatusPill tone="warning" size="sm">Needs review</StatusPill>
+              {/if}
               {#if group.project?.archived}
                 <StatusPill tone="neutral" size="sm">Archived</StatusPill>
               {/if}
             </div>
             <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
               {group.items.length} {group.items.length === 1 ? 'item' : 'items'} · {formatUSD(groupTotal / 100)}
-              {#if group.project?.neededBy} · Target {group.project.neededBy}{/if}
+              {#if group.project?.neededBy} · Target {formatDay(group.project.neededBy)}{/if}
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
@@ -520,15 +525,10 @@
                 <Plus size={15} />
                 <span>Add item</span>
               </button>
-              <button
-                type="button"
-                class="icon-btn icon-btn-sm"
-                aria-label={`Edit project ${group.title}`}
-                title="Edit project"
-                onclick={() => (projectEdit = group.project)}
-              >
-                <Pencil size={15} />
-              </button>
+              <ActionMenu
+                label={`More actions for ${group.title}`}
+                actions={[{ label: 'Edit project', icon: Pencil, onclick: () => projectEdit = group.project }]}
+              />
             {/if}
           </div>
         </div>
@@ -544,25 +544,31 @@
               title={`${r.quantity} × ${r.title}`}
               subtitle={[
                 canonVendor,
-                r.partNumber,
-                `Due ${r.neededBy}${overdue ? ' (overdue)' : ''}`
+                overdue || r.neededBy !== group.project?.neededBy
+                  ? `Due ${formatDay(r.neededBy)}${overdue ? ' (overdue)' : ''}`
+                  : ''
               ]
                 .filter(Boolean)
                 .join(' · ')}
             >
               {#snippet trailing()}
                 <div class="flex items-center gap-2.5">
-                  <span class="type-title hidden sm:inline">
+                  <span class={sharedReview ? 'type-title' : 'type-title hidden sm:inline'}>
                     {formatUSD((r.quantity * r.unitCents) / 100)}
                   </span>
-                  <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
+                  {#if !sharedReview}
+                    <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
+                  {/if}
                 </div>
               {/snippet}
 
               {#snippet detail()}
                 <div class="space-y-3">
                   <div class="flex flex-wrap items-center gap-x-4 gap-y-1 type-body-sm" style="color: var(--color-on-surface-variant)">
-                    <span class="sm:hidden">Estimate: {formatUSD((r.quantity * r.unitCents) / 100)}</span>
+                    {#if !sharedReview}
+                      <span class="sm:hidden">Estimate {formatUSD((r.quantity * r.unitCents) / 100)}</span>
+                    {/if}
+                    {#if r.partNumber}<span>Part # {r.partNumber}</span>{/if}
                     <span>{EXPENSE_CATEGORY_META[r.category].label}</span>
                     {#if r.subsystem}<span>{r.subsystem}</span>{/if}
                     {#if r.requesterName}<span>Requested by {r.requesterName}</span>{/if}
@@ -588,7 +594,7 @@
                     {/if}
                     {#if r.mine && r.status === 'pending' && !viewer}
                       <button type="button" class="btn btn-secondary btn-sm" onclick={() => (edit = { request: r })}>
-                        Edit
+                        Edit item
                       </button>
                       {#if !admin}
                         <button type="button" class="btn btn-text btn-sm" onclick={() => (review = { request: r })}>
