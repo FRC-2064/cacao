@@ -19,14 +19,15 @@
   <title>Sign in · 2064 Panther Project</title>
 </svelte:head>
 
-<div class="mx-auto flex min-h-[75vh] max-w-md flex-col justify-center py-6">
-  <Card padding="lg" class="overflow-hidden sm:p-8">
+<div class="mx-auto flex min-h-[65dvh] md:min-h-[75vh] max-w-md flex-col justify-center py-6">
+  <Card padding="lg" class="overflow-hidden max-md:!p-5 sm:p-8">
     <div class="mb-6 flex flex-col items-center text-center">
       <img
         src={wordmark}
         alt="2064 Panther Project"
-        class="mb-3 h-10 w-auto object-contain"
+        class="mb-3 hidden md:block h-10 w-auto object-contain"
       />
+      <h1 class="type-headline mb-2 md:hidden">Cacao</h1>
       <p class="type-body" style="color: var(--color-on-surface-variant)">
         Robotics financials &amp; grants portal
       </p>
@@ -43,7 +44,7 @@
           <p class="type-label-sm" style="color: var(--color-on-surface-variant)">
             Currently signed in as
           </p>
-          <h1 class="type-title-lg mt-1">{cacao.currentUser.displayName}</h1>
+          <p class="type-title-lg mt-1 break-words">{cacao.currentUser.displayName}</p>
           <StatusPill tone="primary" size="sm" class="mt-2">
             {roleLabel[cacao.currentUser.role] ?? cacao.currentUser.role}
           </StatusPill>
@@ -89,7 +90,7 @@
           onclick={() => goto('/dashboard')}
         >
           <Eye size={16} />
-          <span>Browse without signing in</span>
+          <span>Browse as guest</span>
         </button>
       </div>
     {:else}

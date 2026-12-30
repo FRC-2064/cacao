@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { phone } from '$lib/components/shared/viewport';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { type Grant } from '$lib/types';
   import { formatUSD } from '$lib/finance/currency';
@@ -40,7 +41,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
-  draggable={!isViewer}
+  draggable={!isViewer && !phone.current}
   ondragstart={handleDragStart}
   tabindex={isViewer ? undefined : 0}
   role={isViewer ? undefined : 'button'}
@@ -53,7 +54,7 @@
       onclick();
     }
   }}
-  class={`card p-4 text-left select-none ${isViewer ? '' : 'card-interactive'}`}
+  class={`card p-3 md:p-4 text-left select-none ${isViewer ? '' : 'card-interactive'}`}
 >
   <div class="mb-1">
     <span class="type-label-sm block truncate" style="color: var(--color-on-surface-variant)">
@@ -61,7 +62,7 @@
     </span>
   </div>
 
-  <h3 class="type-title mb-2 line-clamp-2">{grant.title}</h3>
+  <h3 class="type-title mb-2 break-words md:line-clamp-2">{grant.title}</h3>
 
   <p class="type-title-lg type-num mb-3">{formatUSD(grant.amount)}</p>
 
@@ -89,7 +90,7 @@
     </div>
   {/if}
 
-  <div class="flex items-center justify-between gap-2">
+  <div class="flex flex-wrap items-center justify-between gap-2">
     <StatusPill
       tone={deadlineInfo.urgent ? 'error' : allDone ? 'success' : 'neutral'}
       size="sm"

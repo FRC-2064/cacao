@@ -290,7 +290,7 @@
         <p class="field-error" role="alert">{formError}</p>
       {/if}
 
-      <div class="flex items-center justify-between gap-2 pt-2">
+      <div class="form-actions flex items-center justify-between gap-2 pt-2">
         {#if deposit}
           <button
             type="button"
@@ -315,7 +315,7 @@
               {#if saving}
                 {receiptFile ? 'Uploading file…' : 'Saving…'}
               {:else}
-                {deposit ? 'Save Changes' : 'Record Deposit'}
+                {deposit ? 'Save changes' : 'Record deposit'}
               {/if}
             </span>
           </button>

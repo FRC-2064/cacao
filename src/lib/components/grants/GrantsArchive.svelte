@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
     GRANT_OUTCOMES,
@@ -6,7 +7,7 @@
     toneToStatusTone,
     type Grant
   } from '$lib/types';
-  import { PageHeader, Card, StatusPill, EmptyState } from '@frc2064/ui';
+  import { Card, StatusPill, EmptyState } from '@frc2064/ui';
   import { formatDay } from '$lib/finance/dates';
   import { formatUSD } from '$lib/finance/currency';
   import { Undo2, ExternalLink, Archive } from 'lucide-svelte';
@@ -48,7 +49,7 @@
   }
 </script>
 
-<PageHeader
+<ViewHeader
   title="Archive"
   stat={`${archived.length} finished · ${usd(cacao.totalAwarded)} awarded`}
 />
@@ -60,7 +61,7 @@
     description="Use Finish grant on a card once you hear back from a funder."
   />
 {:else}
-  <div class="space-y-8">
+  <div class="space-y-4 md:space-y-8">
     {#each byOutcome as group (group.outcome)}
       {@const total = group.grants.reduce((sum, g) => sum + (g.awardedAmount ?? 0), 0)}
       <section class="space-y-3">
@@ -85,7 +86,7 @@
                 interactive
                 padding="md"
                 onclick={() => onselectgrant(grant)}
-                class="flex h-full flex-col gap-2"
+                class="flex h-full flex-col gap-2 max-md:!p-3 [overflow-wrap:anywhere]"
               >
                 <div class="flex items-start justify-between gap-2">
                   <h3 class="type-title min-w-0 leading-snug">{grant.title}</h3>
@@ -100,7 +101,7 @@
                   {grant.funder}
                 </p>
 
-                <div class="type-label-sm mt-auto flex items-center justify-between gap-2 pt-1">
+                <div class="type-label-sm mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
                   <span class="type-num" style="color: var(--color-on-surface-variant)">
                     {#if grant.awardedDate}
                       Received {formatDay(grant.awardedDate)}

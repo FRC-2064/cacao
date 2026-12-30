@@ -17,7 +17,7 @@
       Reconnect to load the latest team finances and grants.
     </p>
     <form method="get">
-      <button class="btn btn-filled" type="submit">
+      <button class="btn btn-filled max-md:w-full" type="submit">
         <RefreshCw size={18} aria-hidden="true" />
         Try again
       </button>

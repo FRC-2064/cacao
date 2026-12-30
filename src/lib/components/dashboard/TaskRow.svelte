@@ -52,7 +52,7 @@
 >
   {#snippet leading()}
     <div
-      class="grid h-10 w-10 place-items-center rounded-full"
+      class="grid h-8 w-8 md:h-10 md:w-10 place-items-center rounded-full"
       style={iconWellStyle}
       aria-hidden="true"
     >
@@ -62,7 +62,7 @@
 
   <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
     <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-      <p class="type-body-sm type-num truncate" style="color: var(--color-on-surface-variant)">
+      <p class="type-body-sm type-num break-words md:truncate" style="color: var(--color-on-surface-variant)">
         {task.meta}
       </p>
       <p class="type-title text-pretty" style="color: var(--color-on-surface)">
@@ -94,7 +94,7 @@
     <ChevronRight
       size={18}
       aria-hidden="true"
-      class="shrink-0"
+      class="hidden shrink-0 md:block"
       style="color: var(--color-on-surface-subtle)"
     />
   {/snippet}

@@ -37,8 +37,9 @@
 </script>
 
 {#if isApproved}
-  <div class="mb-4">
+  <div class="mb-3 md:mb-4">
     <SegmentedToggle
+      class="view-tabs"
       options={viewOptions}
       value={view}
       onchange={(v) =>

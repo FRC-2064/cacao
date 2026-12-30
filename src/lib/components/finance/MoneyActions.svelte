@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Download, Receipt, RefreshCw } from 'lucide-svelte';
+  import { Download, HandCoins, Receipt, RefreshCw } from 'lucide-svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
 
-  let { onexport, disabled = false, receipts = false }: {
+  let { onexport, onreimburse, disabled = false, receipts = false }: {
     onexport: () => void;
+    onreimburse?: () => void;
     disabled?: boolean;
     receipts?: boolean;
   } = $props();
@@ -13,6 +14,9 @@
 <ActionMenu
   label="More actions"
   actions={[
+    ...(onreimburse && cacao.currentUser.role !== 'viewer'
+      ? [{ label: 'Reimbursement', icon: HandCoins, onclick: onreimburse }]
+      : []),
     ...(receipts && cacao.currentUser.role === 'admin'
       ? [{ label: 'Receipts', icon: Receipt, href: '/money/receipts' }]
       : []),

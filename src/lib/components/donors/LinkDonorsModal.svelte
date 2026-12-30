@@ -397,7 +397,7 @@
         <p class="field-error" role="alert">{formError}</p>
       {/if}
 
-      <div class="flex items-center justify-between gap-2 pt-2">
+      <div class="form-actions flex items-center justify-between gap-2 pt-2">
         {#if editingGroupId}
           <button
             type="button"

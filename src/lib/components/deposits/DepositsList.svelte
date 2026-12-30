@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { IncomeDeposit } from '$lib/types';
   import { buildLedger, type LedgerEntry } from '$lib/finance/ledger';
@@ -19,11 +20,12 @@
     withinDateRange,
     type DateRangePreset
   } from '$lib/finance/dates';
+  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
+  import { phone } from '$lib/components/shared/viewport';
   import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
   import LedgerCategory from '$lib/components/finance/LedgerCategory.svelte';
   import LogDepositModal from './LogDepositModal.svelte';
   import {
-    PageHeader,
     FilterBar,
     FilterPopover,
     DataGrid,
@@ -199,11 +201,11 @@
   }
 </script>
 
-<PageHeader title="Deposits">
+<ViewHeader title="Deposits">
   {#snippet actions()}
     <button
       type="button"
-      class="btn btn-filled"
+      class="btn btn-filled max-md:!px-3"
       disabled={isViewer}
       title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
       onclick={() => (isAddDepositModalOpen = true)}
@@ -213,91 +215,123 @@
     </button>
     <MoneyActions onexport={exportDepositsCSV} disabled={!exportRows.length} />
   {/snippet}
-</PageHeader>
+</ViewHeader>
 
-<div class="space-y-5">
+{#snippet filterFields()}
+  <div>
+    <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Category</p>
+    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Deposit category">
+      <button
+        type="button"
+        class="filter-chip"
+        aria-pressed={depositCategoryFilter === 'all'}
+        onclick={() => depositCategoryFilter = 'all'}
+      >All</button>
+      {#if phone.current && (uncategorizedCount > 0 || depositCategoryFilter === 'uncategorized')}
+        <button
+          type="button"
+          class="filter-chip"
+          aria-pressed={depositCategoryFilter === 'uncategorized'}
+          onclick={() => depositCategoryFilter = 'uncategorized'}
+        >
+          Needs category <span class="type-num">{uncategorizedCount}</span>
+        </button>
+      {/if}
+      {#each depositCategories as category (category)}
+        <button
+          type="button"
+          class="filter-chip"
+          aria-pressed={depositCategoryFilter === category}
+          onclick={() => depositCategoryFilter = category}
+        >
+          {INCOME_CATEGORY_META[category].label}
+          <span class="type-num opacity-70">{inEntries.filter((e) => e.category === category).length}</span>
+        </button>
+      {/each}
+    </div>
+  </div>
+  <div>
+    <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Source</p>
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        aria-pressed={sourceFilter === 'all'}
+        onclick={() => (sourceFilter = 'all')}
+        class="filter-chip"
+      >
+        All
+      </button>
+      <button
+        type="button"
+        aria-pressed={sourceFilter === 'logged'}
+        onclick={() => (sourceFilter = 'logged')}
+        class="filter-chip"
+      >
+        <span>Logged</span>
+        <span class="type-num opacity-70">
+          {inEntries.filter((e) => e.source === 'logged').length}
+        </span>
+      </button>
+      <button
+        type="button"
+        aria-pressed={sourceFilter === 'hcb'}
+        onclick={() => (sourceFilter = 'hcb')}
+        class="filter-chip"
+      >
+        <span>Bank only</span>
+        <span class="type-num opacity-70">
+          {inEntries.filter((e) => e.source === 'hcb').length}
+        </span>
+      </button>
+    </div>
+  </div>
+
+  <div>
+    <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Date</p>
+    <DateRangeFilter
+      bind:preset={datePreset}
+      bind:customStart
+      bind:customEnd
+      matchCount={rows.length}
+      ariaLabel="Filter deposits by date"
+    />
+  </div>
+{/snippet}
+
+<div class="space-y-3 md:space-y-5">
   <FilterBar
-    options={categoryFilterOptions}
+    class="money-search"
+    options={phone.current ? [] : categoryFilterOptions}
     bind:value={depositCategoryFilter}
     bind:search
-    searchPlaceholder="Find deposit or donor"
+    searchPlaceholder={phone.current ? 'Find deposits' : 'Find deposit or donor'}
   >
     {#snippet trailing()}
-      <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
-        <div>
-          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Category</p>
-          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Deposit category">
-            <button
-              type="button"
-              class="filter-chip"
-              aria-pressed={depositCategoryFilter === 'all'}
-              onclick={() => depositCategoryFilter = 'all'}
-            >All</button>
-            {#each depositCategories as category (category)}
-              <button
-                type="button"
-                class="filter-chip"
-                aria-pressed={depositCategoryFilter === category}
-                onclick={() => depositCategoryFilter = category}
-              >
-                {INCOME_CATEGORY_META[category].label}
-                <span class="type-num opacity-70">{inEntries.filter((e) => e.category === category).length}</span>
-              </button>
-            {/each}
-          </div>
-        </div>
-        <div>
-          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Source</p>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              aria-pressed={sourceFilter === 'all'}
-              onclick={() => (sourceFilter = 'all')}
-              class="filter-chip"
-            >
-              All
-            </button>
-            <button
-              type="button"
-              aria-pressed={sourceFilter === 'logged'}
-              onclick={() => (sourceFilter = 'logged')}
-              class="filter-chip"
-            >
-              <span>Logged</span>
-              <span class="type-num opacity-70">
-                {inEntries.filter((e) => e.source === 'logged').length}
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={sourceFilter === 'hcb'}
-              onclick={() => (sourceFilter = 'hcb')}
-              class="filter-chip"
-            >
-              <span>Bank only</span>
-              <span class="type-num opacity-70">
-                {inEntries.filter((e) => e.source === 'hcb').length}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Date</p>
-          <DateRangeFilter
-            bind:preset={datePreset}
-            bind:customStart
-            bind:customEnd
-            matchCount={rows.length}
-            ariaLabel="Filter deposits by date"
-          />
-        </div>
-      </FilterPopover>
+      {#if phone.current}
+        <MobileFilters
+          defaultSort="date"
+          {columns}
+          bind:sortBy
+          bind:sortDir
+          count={rows.length}
+          activeCount={secondaryFilterCount + Number(depositCategoryFilter === 'uncategorized')}
+          onclear={() => {
+            depositCategoryFilter = 'all';
+            clearSecondaryFilters();
+          }}
+        >
+          {@render filterFields()}
+        </MobileFilters>
+      {:else}
+        <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
+          {@render filterFields()}
+        </FilterPopover>
+      {/if}
     {/snippet}
   </FilterBar>
 
   <DataGrid
-    {columns}
+    columns={phone.current ? [] : columns}
     rows={sortedRows}
     rowKey={(r) => r.id}
     gridTemplate="minmax(0, 2fr) 120px minmax(0, 1.5fr) 104px"
@@ -311,26 +345,31 @@
       {@const dep = findDeposit(entry)}
       {@const account = dep ? migrateAccount(dep.depositAccount) : 'hcb_bank'}
 
-      <div class="type-num grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-2 md:contents">
-        <div class="min-w-0">
-          <p class="type-title truncate">{entry.title}</p>
-          {#if dep?.notes}
-            <p class="type-body-sm mt-0.5 truncate" style="color: var(--color-on-surface-variant)">
-              {dep.notes}
-            </p>
-          {:else}
-            <p class="type-body-sm mt-0.5 truncate" style="color: var(--color-on-surface-variant)">
-              {ACCOUNT_META[account].label}
-            </p>
-          {/if}
+      <div class="type-num grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-x-2 md:contents">
+        <div class="min-w-0 max-md:contents">
+          <p class={['type-title min-w-0 break-words md:truncate', { 'line-clamp-2': phone.current && !isViewer }]}>{entry.title}</p>
+          <p class="type-body-sm mt-0.5 max-md:col-span-2 max-md:row-start-2 md:truncate" style="color: var(--color-on-surface-variant)">
+            {#if phone.current}
+              {formatDay(entry.date)} · {isIncomeCategory(entry.category) && entry.category !== 'uncategorized'
+                ? INCOME_CATEGORY_META[entry.category].label
+                : ACCOUNT_META[account].label}
+              {#if isViewer && entry.category !== 'uncategorized'}
+                <span class="block">{dep?.notes || ACCOUNT_META[account].label}</span>
+              {/if}
+            {:else}
+              {dep?.notes || ACCOUNT_META[account].label}
+            {/if}
+          </p>
         </div>
 
-        <span class="type-title type-num text-right" style="color: var(--color-success)">
+        <span class="type-title type-num text-right max-md:col-start-2 max-md:row-start-1" style="color: var(--color-success)">
           +{formatUSD(entry.amount)}
         </span>
 
-        <div class="flex min-w-0 flex-wrap items-center gap-1.5 max-md:col-span-2">
-          <LedgerCategory {entry} onclick={isViewer ? undefined : () => editEntry(entry)} />
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5 max-md:col-span-2 max-md:justify-end max-md:[&:has(>*)]:mt-1">
+          {#if !phone.current || entry.category === 'uncategorized'}
+            <LedgerCategory {entry} onclick={isViewer ? undefined : () => editEntry(entry)} />
+          {/if}
           {#if dep?.status === 'pending'}
             <StatusPill
               tone="warning"
@@ -390,7 +429,7 @@
           {/if}
         </div>
 
-        <span class="type-body-sm type-num whitespace-nowrap max-md:col-span-2 max-md:row-start-1 md:text-right" style="color: var(--color-on-surface-variant)">
+        <span class="type-body-sm type-num hidden whitespace-nowrap text-right md:block" style="color: var(--color-on-surface-variant)">
           {formatDay(entry.date)}
         </span>
       </div>

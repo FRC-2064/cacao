@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { toneToStatusTone, type Expense, type PaymentMethod, type Tone } from '$lib/types';
   import { buildLedger, nonSpendExpenseEntry, type LedgerEntry } from '$lib/finance/ledger';
@@ -18,6 +19,8 @@
     withinDateRange,
     type DateRangePreset
   } from '$lib/finance/dates';
+  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
+  import { phone } from '$lib/components/shared/viewport';
   import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
   import LedgerCategory from '$lib/components/finance/LedgerCategory.svelte';
   import ExpenseModal from './ExpenseModal.svelte';
@@ -27,7 +30,6 @@
   import AddExpenseModal from './AddExpenseModal.svelte';
   import MarkPurchasedModal from './MarkPurchasedModal.svelte';
   import {
-    PageHeader,
     FilterBar,
     FilterPopover,
     DataGrid,
@@ -374,17 +376,19 @@
   }
 </script>
 
-<PageHeader title="Expenses">
+<ViewHeader title="Expenses">
   {#snippet actions()}
-    <button
-      type="button"
-      class="btn btn-tonal max-sm:!px-3"
-      disabled={isViewer}
-      onclick={() => (isAddExpenseModalOpen = true)}
-    >
-      <HandCoins size={17} class="hidden sm:block" />
-      <span>Reimbursement</span>
-    </button>
+    {#if !phone.current}
+      <button
+        type="button"
+        class="btn btn-tonal max-sm:!px-3"
+        disabled={isViewer}
+        onclick={() => (isAddExpenseModalOpen = true)}
+      >
+        <HandCoins size={17} class="hidden sm:block" />
+        <span>Reimbursement</span>
+      </button>
+    {/if}
     <button
       type="button"
       class="btn btn-filled max-sm:!px-3"
@@ -392,145 +396,215 @@
       title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
       onclick={() => (requesting = true)}
     >
-      <Plus size={18} class="hidden sm:block" />
+      <Plus size={18} />
       <span>New request</span>
     </button>
-    <MoneyActions receipts onexport={exportExpensesCSV} disabled={!exportRows.length} />
+    <MoneyActions
+      receipts
+      onreimburse={phone.current ? () => isAddExpenseModalOpen = true : undefined}
+      onexport={exportExpensesCSV}
+      disabled={!exportRows.length}
+    />
   {/snippet}
-</PageHeader>
+</ViewHeader>
 {#if focusedExpense}<a href="/money" class="btn btn-tonal mb-3">All expenses</a>{/if}
 {#if requesting && !isViewer}
   <RequestModal onclose={() => requesting = false} onsaved={() => { requesting = false; void goto('/money?view=purchasing'); }} />
 {/if}
 
-<div class="expense-list space-y-5">
+{#snippet category(entry: LedgerEntry, exp: Expense | undefined)}
+  <LedgerCategory
+    {entry}
+    onclick={isViewer || exp?.purchaseOrderId ? undefined : () => {
+      if (exp) selectedExpenseForEdit = exp;
+      else entryToCategorize = entry;
+    }}
+  />
+{/snippet}
+
+{#snippet delivery(entry: LedgerEntry, exp: Expense | undefined, tracksDelivery: boolean)}
+  {#if entry.hcbTransactionId || (exp?.status === 'purchased' && tracksDelivery)}
+    <div class="type-label-sm flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      {#if entry.source === 'logged' && entry.hcbTransactionId}
+        <span style="color: var(--color-success)" title="Confirmed against the bank">Cleared</span>
+      {/if}
+      {#if exp?.status === 'purchased' && tracksDelivery}
+        {#if exp.deliveryStatus === 'delivered'}
+          <span class="inline-flex items-center gap-1" style="color: var(--color-success)">
+            <PackageCheck size={12} aria-hidden="true" /> In shop
+          </span>
+        {:else if exp.deliveryStatus === 'shipped'}
+          <span class="inline-flex items-center gap-1" style="color: var(--color-on-surface-variant)">
+            <Truck size={12} aria-hidden="true" /> In transit
+          </span>
+        {:else}
+          <span style="color: var(--color-on-surface-subtle)">Processing</span>
+        {/if}
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet needsCategory()}
+  {#if uncategorizedCount > 0 || categoryFilter === 'uncategorized'}
+    {@const activeUncat = categoryFilter === 'uncategorized'}
+    <button
+      type="button"
+      aria-pressed={activeUncat}
+      onclick={() => (categoryFilter = activeUncat ? 'all' : 'uncategorized')}
+      class="filter-chip"
+      style={activeUncat
+        ? 'background: var(--color-warning-container); color: var(--color-on-warning-container);'
+        : undefined}
+      title="Bank charges with no category yet"
+    >
+      <CircleAlert size={15} aria-hidden="true" />
+      <span>Needs category</span>
+      <span
+        class="type-num inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] leading-[18px] font-semibold"
+        style={activeUncat
+          ? 'background: color-mix(in srgb, var(--color-on-warning-container) 14%, transparent); color: inherit;'
+          : 'background: var(--color-warning-container); color: var(--color-on-warning-container);'}
+      >
+        {uncategorizedCount}
+      </span>
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet filterFields()}
+  <div>
+    <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Category</p>
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        aria-pressed={categoryFilter === 'all'}
+        onclick={() => (categoryFilter = 'all')}
+        class="filter-chip"
+      >
+        All
+      </button>
+      {#if phone.current}
+        {@render needsCategory()}
+      {/if}
+      {#each expenseCategories as cat (cat.id)}
+        {@const count = visibleBaseEntries.filter((e) => e.category === cat.id).length}
+        {#if count > 0}
+          <button
+            type="button"
+            aria-pressed={categoryFilter === cat.id}
+            onclick={() => (categoryFilter = cat.id)}
+            class="filter-chip"
+          >
+            <span>{cat.label}</span>
+            <span class="type-num opacity-70">{count}</span>
+          </button>
+        {/if}
+      {/each}
+    </div>
+  </div>
+
+  <div>
+    <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Source</p>
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        aria-pressed={sourceFilter === 'all'}
+        onclick={() => (sourceFilter = 'all')}
+        class="filter-chip"
+      >
+        All
+      </button>
+      <button
+        type="button"
+        aria-pressed={sourceFilter === 'logged'}
+        onclick={() => (sourceFilter = 'logged')}
+        class="filter-chip"
+      >
+        <span>Logged</span>
+        <span class="type-num opacity-70">
+          {visibleBaseEntries.filter((e) => e.source === 'logged').length}
+        </span>
+      </button>
+      <button
+        type="button"
+        aria-pressed={sourceFilter === 'hcb'}
+        onclick={() => (sourceFilter = 'hcb')}
+        class="filter-chip"
+      >
+        <span>Bank only</span>
+        <span class="type-num opacity-70">
+          {visibleBaseEntries.filter((e) => e.source === 'hcb').length}
+        </span>
+      </button>
+    </div>
+  </div>
+
+  {#if hcbFeeCount > 0}
+    <div>
+      <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Bank fees</p>
+      <Switch
+        bind:checked={showHcbFees}
+        size="sm"
+        class="w-full type-num"
+        label="Show HCB fiscal sponsorship fees"
+        description={`${hcbFeeCount} ${hcbFeeCount === 1 ? 'fee' : 'fees'} · still counted in totals`}
+      />
+    </div>
+  {/if}
+
+  <div>
+    <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Date</p>
+    <DateRangeFilter
+      bind:preset={datePreset}
+      bind:customStart
+      bind:customEnd
+      matchCount={rows.length}
+      ariaLabel="Filter expenses by date"
+    />
+  </div>
+{/snippet}
+
+<div class="expense-list space-y-3 md:space-y-5">
   <FilterBar
-    options={statusFilterOptions}
+    class="money-search"
+    options={phone.current ? [] : statusFilterOptions}
     bind:value={statusFilter}
     showSearch
     bind:search={searchQuery}
-    searchPlaceholder="Find expense or vendor"
+    searchPlaceholder={phone.current ? 'Find expenses' : 'Find expense or vendor'}
   >
     {#snippet trailing()}
-      {#if uncategorizedCount > 0 || categoryFilter === 'uncategorized'}
-        {@const activeUncat = categoryFilter === 'uncategorized'}
-        <button
-          type="button"
-          aria-pressed={activeUncat}
-          onclick={() => (categoryFilter = activeUncat ? 'all' : 'uncategorized')}
-          class="filter-chip"
-          style={activeUncat
-            ? 'background: var(--color-warning-container); color: var(--color-on-warning-container);'
-            : undefined}
-          title="Bank charges with no category yet"
+      {#if phone.current}
+        <MobileFilters
+          defaultSort="date"
+          {columns}
+          bind:sortBy
+          bind:sortDir
+          count={rows.length}
+          activeCount={secondaryFilterCount + Number(statusFilter !== 'all')}
+          onclear={() => {
+            statusFilter = 'all';
+            clearSecondaryFilters();
+          }}
         >
-          <CircleAlert size={15} aria-hidden="true" />
-          <span>Needs category</span>
-          <span
-            class="type-num inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] leading-[18px] font-semibold"
-            style={activeUncat
-              ? 'background: color-mix(in srgb, var(--color-on-warning-container) 14%, transparent); color: inherit;'
-              : 'background: var(--color-warning-container); color: var(--color-on-warning-container);'}
-          >
-            {uncategorizedCount}
-          </span>
-        </button>
-      {/if}
-
-      <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
-        <div>
-          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Category</p>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              aria-pressed={categoryFilter === 'all'}
-              onclick={() => (categoryFilter = 'all')}
-              class="filter-chip"
-            >
-              All
-            </button>
-            {#each expenseCategories as cat (cat.id)}
-              {@const count = visibleBaseEntries.filter((e) => e.category === cat.id).length}
-              {#if count > 0}
-                <button
-                  type="button"
-                  aria-pressed={categoryFilter === cat.id}
-                  onclick={() => (categoryFilter = cat.id)}
-                  class="filter-chip"
-                >
-                  <span>{cat.label}</span>
-                  <span class="type-num opacity-70">{count}</span>
-                </button>
-              {/if}
-            {/each}
-          </div>
-        </div>
-
-        <div>
-          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Source</p>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              aria-pressed={sourceFilter === 'all'}
-              onclick={() => (sourceFilter = 'all')}
-              class="filter-chip"
-            >
-              All
-            </button>
-            <button
-              type="button"
-              aria-pressed={sourceFilter === 'logged'}
-              onclick={() => (sourceFilter = 'logged')}
-              class="filter-chip"
-            >
-              <span>Logged</span>
-              <span class="type-num opacity-70">
-                {visibleBaseEntries.filter((e) => e.source === 'logged').length}
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={sourceFilter === 'hcb'}
-              onclick={() => (sourceFilter = 'hcb')}
-              class="filter-chip"
-            >
-              <span>Bank only</span>
-              <span class="type-num opacity-70">
-                {visibleBaseEntries.filter((e) => e.source === 'hcb').length}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {#if hcbFeeCount > 0}
           <div>
-            <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Bank fees</p>
-            <Switch
-              bind:checked={showHcbFees}
-              size="sm"
-              class="w-full type-num"
-              label="Show HCB fiscal sponsorship fees"
-              description={`${hcbFeeCount} ${hcbFeeCount === 1 ? 'fee' : 'fees'} · still counted in totals`}
-            />
+            <p class="type-label mb-2">Status</p>
+            <FilterBar options={statusFilterOptions} bind:value={statusFilter} />
           </div>
-        {/if}
-
-        <div>
-          <p class="type-label-sm mb-1.5" style="color: var(--color-on-surface-variant)">Date</p>
-          <DateRangeFilter
-            bind:preset={datePreset}
-            bind:customStart
-            bind:customEnd
-            matchCount={rows.length}
-            ariaLabel="Filter expenses by date"
-          />
-        </div>
-      </FilterPopover>
+          {@render filterFields()}
+        </MobileFilters>
+      {:else}
+        {@render needsCategory()}
+        <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
+          {@render filterFields()}
+        </FilterPopover>
+      {/if}
     {/snippet}
   </FilterBar>
 
   <DataGrid
-    {columns}
+    columns={phone.current ? [] : columns}
     rows={sortedRows}
     rowKey={(r) => r.id}
     gridTemplate="var(--expense-columns)"
@@ -546,93 +620,58 @@
       {@const displayAmount = displayAmountFor(entry)}
       {@const hasDiscount = exp ? exp.finalPaidAmount != null && exp.finalPaidAmount < exp.amount : false}
 
-      <div class="type-num grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-2 md:contents">
-        <span class="type-body-sm type-num whitespace-nowrap max-md:col-start-1 max-md:row-start-1" style="color: var(--color-on-surface-variant)">
+      <div class="expense-record type-num md:contents">
+        <span class="type-body-sm hidden md:block" style="color: var(--color-on-surface-variant)">
           {formatDay(entry.date)}
         </span>
-
-        <div class="min-w-0 max-md:col-start-1 max-md:row-start-2">
-          <p class="type-title truncate">{entry.title}</p>
-          <p
-            class="type-body-sm mt-0.5 flex items-center gap-1.5 truncate"
-            style="color: var(--color-on-surface-variant)"
-          >
+        <div class="min-w-0 max-md:contents">
+          <p class={['type-title min-w-0 break-words md:truncate', { 'line-clamp-2': phone.current && !expanded }]}>{entry.title}</p>
+          <p class="expense-meta type-body-sm mt-0.5 flex items-center gap-1 truncate"
+            style="color: var(--color-on-surface-variant)">
+            <span class="shrink-0 md:hidden">{formatDay(entry.date)}{!exp || exp.vendor ? ' ·' : ''}</span>
             {#if exp}
               {#if pay}
-                <span class="flex shrink-0" title={`Paid by ${pay.label}`}>
+                <span class="hidden shrink-0 md:flex" title={`Paid by ${pay.label}`}>
                   <pay.icon size={13} aria-hidden="true" />
                 </span>
               {/if}
-              <span class="truncate">
-                {exp.vendor}
-              </span>
+              <span class="truncate">{exp.vendor}</span>
             {:else}
-              <span class="flex shrink-0" title="Bank charge">
-                <Landmark size={13} aria-hidden="true" />
-              </span>
+              <Landmark size={13} class="hidden shrink-0 md:block" aria-hidden="true" />
               <span class="truncate">Hack Club Bank</span>
             {/if}
           </p>
         </div>
-
-        <div class="text-right max-md:col-start-2 max-md:row-start-2">
+        <div class="text-right">
           <span class="type-title type-num">{formatUSD(displayAmount)}</span>
           {#if hasDiscount && exp}
-            <span class="type-body-sm type-num block line-through opacity-60">
-              {formatUSD(exp.amount)}
-            </span>
+            <span class="type-body-sm type-num block line-through opacity-60">{formatUSD(exp.amount)}</span>
             <span class="type-label-sm type-num block" style="color: var(--color-success)">
               Saved {formatUSD(exp.amount - displayAmount)}
             </span>
           {/if}
         </div>
 
-        <div class="min-w-0 max-md:col-start-1 max-md:row-start-3">
-          <LedgerCategory
-            {entry}
-            onclick={isViewer || exp?.purchaseOrderId ? undefined : () => {
-              if (exp) selectedExpenseForEdit = exp;
-              else entryToCategorize = entry;
-            }}
-          />
-        </div>
+        {#if !phone.current}
+          <div class="min-w-0">{@render category(entry, exp)}</div>
+        {/if}
 
-        <div class="space-y-1 max-md:col-start-2 max-md:row-start-1 max-md:justify-self-end">
-          <div class="flex flex-wrap items-center gap-1.5">
-            {#if entry.source === 'hcb'}
-              <StatusPill tone="neutral" size="sm" icon={Landmark} title="On the bank feed, never logged here">
-                Bank only
-              </StatusPill>
-            {:else if meta}
-              <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
-                {meta.label}
-              </StatusPill>
-            {/if}
-          </div>
-
-          {#if entry.hcbTransactionId || (exp?.status === 'purchased' && tracksDelivery)}
-            <div class="type-label-sm flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              {#if entry.source === 'logged' && entry.hcbTransactionId}
-                <span style="color: var(--color-success)" title="Confirmed against the bank">Cleared</span>
-              {/if}
-              {#if exp?.status === 'purchased' && tracksDelivery}
-                {#if exp.deliveryStatus === 'delivered'}
-                  <span class="inline-flex items-center gap-1" style="color: var(--color-success)">
-                    <PackageCheck size={12} aria-hidden="true" /> In shop
-                  </span>
-                {:else if exp.deliveryStatus === 'shipped'}
-                  <span class="inline-flex items-center gap-1" style="color: var(--color-on-surface-variant)">
-                    <Truck size={12} aria-hidden="true" /> In transit
-                  </span>
-                {:else}
-                  <span style="color: var(--color-on-surface-subtle)">Processing</span>
-                {/if}
-              {/if}
-            </div>
+        <div class="expense-status space-y-1">
+          {#if phone.current && entry.category === 'uncategorized'}
+            {@render category(entry, exp)}
+          {:else if entry.source === 'hcb'}
+            <StatusPill tone="neutral" size="sm" icon={Landmark} class="max-md:hidden">
+              Bank only
+            </StatusPill>
+          {:else if meta}
+            <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">{meta.label}</StatusPill>
+          {/if}
+          {#if !phone.current}
+            {@render delivery(entry, exp, tracksDelivery)}
           {/if}
         </div>
 
-        <div class="flex flex-wrap items-center justify-end gap-1.5 max-md:col-start-2 max-md:row-start-3">
+        <div class="expense-actions flex flex-wrap items-center justify-end gap-1.5">
           {#if exp}
             {#if exp.purchaseOrderId}
               <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&order=' + exp.purchaseOrderId}>
@@ -682,7 +721,7 @@
           <ChevronDown
             size={16}
             aria-hidden="true"
-            class={expanded ? 'rotate-180' : ''}
+            class={`expense-chevron ${expanded ? 'rotate-180' : ''}`}
             style="color: var(--color-on-surface-variant)"
           />
         </div>
@@ -692,7 +731,13 @@
     {#snippet detail(entry)}
       {@const exp = findExpense(entry)}
       <div class="space-y-2 type-num break-words">
-        <p class="type-title">{entry.title}</p>
+        <p class="type-title hidden md:block">{entry.title}</p>
+        {#if phone.current}
+          <div class="flex flex-wrap items-center gap-2">
+            {#if entry.category !== 'uncategorized'}{@render category(entry, exp)}{/if}
+            {@render delivery(entry, exp, !!exp && expenseCategoryTracksDelivery(exp.category))}
+          </div>
+        {/if}
         {#if exp}
           {@const trackingUrl = getTrackingUrl(exp.carrier, exp.trackingNumber)}
           <div class="type-body-sm flex flex-wrap gap-x-4 gap-y-1" style="color: var(--color-on-surface-variant)">
@@ -793,6 +838,39 @@
 />
 
 <style>
+  @media (width < 768px) {
+    .expense-record {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content 16px;
+      align-items: center;
+      gap: 2px 8px;
+    }
+    .expense-meta {
+      grid-area: 2 / 1;
+    }
+    .expense-status {
+      grid-area: 2 / 2;
+      justify-self: end;
+    }
+    /* Actionable expenses get a footer. Routine expenses stay on two lines. */
+    .expense-record:has(.expense-actions > :is(button, a)) .expense-meta {
+      grid-column: 1 / 3;
+    }
+    .expense-record:has(.expense-actions > :is(button, a)) .expense-status {
+      grid-area: 3 / 1;
+      justify-self: start;
+      margin-top: 4px;
+    }
+    .expense-actions { display: contents; }
+    .expense-actions :global(.expense-chevron) {
+      grid-area: 1 / 3 / 3 / 4;
+    }
+    .expense-actions > :is(button, a) {
+      grid-area: 3 / 2 / 4 / 4;
+      justify-self: end;
+      margin-top: 4px;
+    }
+  }
   .expense-list {
     --expense-columns: 96px minmax(0, 2fr) 112px minmax(0, 1fr) 136px 152px;
   }

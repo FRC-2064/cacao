@@ -19,8 +19,9 @@
   );
 </script>
 
-<div class="money-tabs mb-4">
+<div class="mb-3 md:mt-0 md:mb-4">
   <SegmentedToggle
+    class="view-tabs"
     options={viewOptions}
     value={view}
     onchange={(v) => goto(v === 'expenses' ? '/money' : '/money?view=' + v, { noScroll: true })}
@@ -39,17 +40,23 @@
 {/if}
 
 <style>
-  @media (max-width: 34rem) {
-    .money-tabs :global(.segmented) {
-      display: flex;
+  @media (width < 768px) {
+    :global(.money-search > div:has(input[type="search"])) {
+      flex: 1 0 100%;
     }
-    .money-tabs :global(.segmented-item) {
+    :global(.money-search .relative:has(input[type="search"])) {
+      min-width: 0;
+      max-width: none;
+    }
+    :global(.purchasing-tabs > [role="group"]) {
+      width: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+    }
+    :global(.purchasing-tabs > [role="group"] .filter-chip) {
       flex: 1 0 auto;
-      padding-inline: 0.25rem;
       justify-content: center;
-    }
-    .money-tabs :global(svg) {
-      display: none;
+      padding-inline: 0.5rem;
     }
   }
 </style>

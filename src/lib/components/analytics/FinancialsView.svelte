@@ -1,6 +1,8 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { LandscapeBand } from '@frc2064/ui';
+  import { phone } from '$lib/components/shared/viewport';
+  import SeasonSummary from './SeasonSummary.svelte';
   import SankeyFlow from './SankeyFlow.svelte';
   import CategoryBreakdown from './CategoryBreakdown.svelte';
   import AccountBalances from './AccountBalances.svelte';
@@ -59,40 +61,45 @@
   const outgoing = $derived(toCategories(fin.expensesByCategory, EXPENSE_CATEGORY_META));
 </script>
 
-<div class="space-y-6">
-  <LandscapeBand
-    variant="cacao"
-    title="Dashboard"
-    description={dashboardDescription}
-  />
+{#snippet seasonPicker()}
+  <div class="relative flex items-center">
+    <Calendar
+      size={16}
+      class="pointer-events-none absolute left-3.5"
+      style="color: var(--color-primary)"
+      aria-hidden="true"
+    />
+    <select
+      bind:value={selectedYearSeason}
+      class="select-input select-inline type-label cursor-pointer pl-10 pr-10"
+      aria-label="Filter finances by season"
+    >
+      {#each availableSeasons as opt (opt.value)}
+        <option value={opt.value}>{opt.label}</option>
+      {/each}
+    </select>
+  </div>
+{/snippet}
 
-  <!-- Present tense, and deliberately outside the season filter. -->
+<div class="space-y-4 md:space-y-6">
+  {#if phone.current}
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h1 class="type-headline">Overview</h1>
+      {@render seasonPicker()}
+    </div>
+    <SeasonSummary income={fin.totalIn} spending={fin.totalOut} />
+  {:else}
+    <LandscapeBand variant="cacao" title="Dashboard" description={dashboardDescription} />
+  {/if}
+
   <AccountBalances balances={cacao.accountBalances} />
 
-  <!-- Centred here, directly above the things it actually controls (the
-       chart and the breakdown), rather than in the page header where it
-       would read as though it also governs the balance strip above. -->
-  <div class="flex items-center justify-center">
-    <div class="relative flex items-center">
-      <Calendar
-        size={16}
-        class="pointer-events-none absolute left-3.5"
-        style="color: var(--color-primary)"
-        aria-hidden="true"
-      />
-      <select
-        bind:value={selectedYearSeason}
-        class="select-input select-inline type-label cursor-pointer pl-10 pr-10"
-        aria-label="Filter finances by season"
-      >
-        {#each availableSeasons as opt (opt.value)}
-          <option value={opt.value}>{opt.label}</option>
-        {/each}
-      </select>
-    </div>
-  </div>
-
-  <SankeyFlow {incoming} {outgoing} {seasonLabel} />
+  {#if !phone.current}
+    <div class="flex justify-center">{@render seasonPicker()}</div>
+    <SankeyFlow {incoming} {outgoing} {seasonLabel} />
+  {:else}
+    <h2 class="type-headline type-num">Breakdown · {seasonLabel}</h2>
+  {/if}
 
   <CategoryBreakdown
     entries={fin.entries}

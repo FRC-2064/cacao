@@ -272,16 +272,16 @@
     {/snippet}
 
     {#snippet footer()}
-      <button type="button" onclick={handleDelete} class="btn btn-text mr-auto" style="color: var(--color-error)">
-        Delete
+      <button type="button" onclick={handleDelete} class="btn btn-text mr-auto max-md:!px-3" title="Delete grant" aria-label="Delete grant" style="color: var(--color-error)">
+        <Trash2 size={18} class="md:hidden" /><span class="hidden md:inline">Delete</span>
       </button>
-      <button type="button" class="btn btn-text" onclick={onclose}>Cancel</button>
-      <button type="button" class="btn btn-tonal" onclick={() => onfinish?.(grant)}>
+      <button type="button" class="btn btn-text max-md:!hidden" onclick={onclose}>Cancel</button>
+      <button type="button" class="btn btn-tonal max-md:!px-3" onclick={() => onfinish?.(grant)}>
         <Flag size={18} />
         <span>Finish grant</span>
       </button>
 
-      <button type="button" class="btn btn-filled" onclick={handleSave}>
+      <button type="button" class="btn btn-filled max-md:!px-3" onclick={handleSave}>
         <Save size={18} />
         <span>Save</span>
       </button>

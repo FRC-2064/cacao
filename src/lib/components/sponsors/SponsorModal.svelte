@@ -3,6 +3,7 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea, Card } from '@frc2064/ui';
   import { roundCents } from '$lib/finance/currency';
+  import { phone } from '$lib/components/shared/viewport';
   import { Save } from 'lucide-svelte';
 
   interface Props {
@@ -178,7 +179,7 @@
   bind:open
   {onclose}
   title={sponsor ? sponsor.name : 'Add sponsor'}
-  description="Partnership tier, outreach status, and contact liaison"
+  description={phone.current ? undefined : 'Partnership tier, outreach status, and contact liaison'}
 >
   <form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }} class="space-y-4">
     <M3Input
@@ -223,7 +224,7 @@
           Follow-up ownership
         </span>
         {#if followUpAssigneeId || nextFollowUpDate}
-          <div class="flex items-center gap-1">
+          <div class="flex flex-wrap items-center gap-1">
             {#if nextFollowUpDate}
               <button
                 type="button"
@@ -303,7 +304,7 @@
       <p class="field-error" role="alert">{formError}</p>
     {/if}
 
-    <div class="flex items-center justify-between gap-2 pt-2">
+    <div class="form-actions flex items-center justify-between gap-2 pt-2">
       {#if sponsor}
         <button
           type="button"

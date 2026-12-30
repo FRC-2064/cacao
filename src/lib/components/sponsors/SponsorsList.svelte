@@ -1,15 +1,14 @@
 <script lang="ts">
+  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { toneToStatusTone, type Sponsor, type SponsorTier, type Tone } from '$lib/types';
   import SponsorModal from './SponsorModal.svelte';
   import LogOutreachModal from './LogOutreachModal.svelte';
   import { formatUSD } from '$lib/finance/currency';
   import { formatDay } from '$lib/finance/dates';
-  import { PageHeader, Banner, Card, StatusPill, EmptyState } from '@frc2064/ui';
+  import { Banner, Card, StatusPill, EmptyState } from '@frc2064/ui';
   import { Plus, Send, Mail, Clock, Handshake, Calendar } from 'lucide-svelte';
-  import { fly, scale } from 'svelte/transition';
-  import { flip } from 'svelte/animate';
-  import { listItem } from '@frc2064/ui/motion';
+  import Directory from '$lib/components/shared/Directory.svelte';
 
   let activeTierFilter = $state<string>('all');
   let selectedSponsorForEdit = $state<Sponsor | null>(null);
@@ -72,7 +71,7 @@
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 </script>
 
-<PageHeader title="Sponsors">
+<ViewHeader title="Sponsors">
   {#snippet actions()}
     <button
       type="button"
@@ -85,7 +84,7 @@
       <span>Add sponsor</span>
     </button>
   {/snippet}
-</PageHeader>
+</ViewHeader>
 
 <div class="space-y-4">
   {#if cacao.metrics.staleSponsorsCount > 0}
@@ -103,122 +102,122 @@
       description="Add corporate partners, local businesses, or foundations to track annual renewals."
     />
   {:else}
-    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {#each filteredSponsors as sponsor (sponsor._id)}
+      <Directory items={filteredSponsors} label="Sponsors">
+      {#snippet summary(sponsor)}
         {@const stale = isStale(sponsor)}
+        <div class="flex flex-wrap items-start justify-between gap-2 max-md:mb-1">
+          <StatusPill tone={toneToStatusTone(tierTone(sponsor.tier))} size="sm">
+            {titleCase(sponsor.tier)}
+          </StatusPill>
+
+          {#if stale}
+            <StatusPill tone="warning" size="sm" icon={Clock}>
+              Renewal due
+            </StatusPill>
+          {/if}
+        </div>
+
+        <div>
+          <h2 class="type-title-lg leading-snug max-md:!text-[15px]">{sponsor.name}</h2>
+          <p class="type-body-sm type-num mt-0.5" style="color: var(--color-on-surface-variant)">
+            {titleCase(sponsor.category)}
+            {#if sponsor.currentYearPledge}
+              <span class="md:hidden"> · {formatUSD(sponsor.currentYearPledge)} pledged</span>
+            {/if}
+          </p>
+        </div>
+      {/snippet}
+      {#snippet details(sponsor)}
         {@const primaryContact = contactFor(sponsor.primaryContactId)}
         {@const followUpAssignee = assigneeFor(sponsor.followUpAssigneeId)}
-        <div animate:flip={listItem.flip} in:fly={listItem.in} out:scale={listItem.out}>
-          <Card tag="article" padding="md" class="flex h-full flex-col gap-3">
-            <div class="flex items-start justify-between gap-2">
-              <StatusPill tone={toneToStatusTone(tierTone(sponsor.tier))} size="sm">
-                {titleCase(sponsor.tier)}
-              </StatusPill>
+        <Card variant="recessed" padding="sm" class="grid grid-cols-2 gap-3 max-[355px]:grid-cols-1">
+          <div>
+            <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
+              Lifetime
+            </span>
+            <p class="type-title type-num">{formatUSD(sponsor.totalDonated)}</p>
+          </div>
+          <div>
+            <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
+              This year
+            </span>
+            <p class="type-title type-num">
+              {formatUSD(sponsor.currentYearPledge || 0)}
+            </p>
+          </div>
+        </Card>
 
-              {#if stale}
-                <StatusPill tone="warning" size="sm" icon={Clock}>
-                  Renewal due
-                </StatusPill>
+        <!-- Resolved through the gated `contacts` list rather than read off
+             the sponsor. `primaryContactId` reaches signed-in members only and
+             the contacts themselves are gated too, so a stranger sees nothing
+             here -- which is the point: the sponsor row is public and this
+             adult's details are not. -->
+        {#if primaryContact}
+          <p
+            class="type-body-sm flex items-center gap-1.5"
+            style="color: var(--color-on-surface-variant)"
+          >
+            <Mail size={15} class="shrink-0" aria-hidden="true" />
+            <span class="truncate">{primaryContact.name}</span>
+          </p>
+        {/if}
+
+        {#if sponsor.nextFollowUpDate || followUpAssignee}
+          <p
+            class="type-body-sm flex items-center gap-1.5"
+            style="color: var(--color-on-surface-variant)"
+          >
+            <Calendar size={15} class="shrink-0" aria-hidden="true" />
+            <span class="truncate">
+              Follow-up
+              {#if sponsor.nextFollowUpDate}
+                <span class="type-num">{formatDay(sponsor.nextFollowUpDate)}</span>
               {/if}
-            </div>
+              {#if followUpAssignee}
+                {#if sponsor.nextFollowUpDate} · {/if}{followUpAssignee.displayName}
+              {/if}
+            </span>
+          </p>
+        {/if}
 
-            <div>
-              <h2 class="type-title-lg leading-snug">{sponsor.name}</h2>
-              <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
-                {titleCase(sponsor.category)}
-              </p>
-            </div>
-
-            <Card variant="recessed" padding="sm" class="grid grid-cols-2 gap-3">
-              <div>
-                <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
-                  Lifetime
-                </span>
-                <p class="type-title type-num">{formatUSD(sponsor.totalDonated)}</p>
-              </div>
-              <div>
-                <span class="type-label-sm" style="color: var(--color-on-surface-variant)">
-                  This year
-                </span>
-                <p class="type-title type-num">
-                  {formatUSD(sponsor.currentYearPledge || 0)}
-                </p>
-              </div>
-            </Card>
-
-            <!-- Resolved through the gated `contacts` list rather than read off
-                 the sponsor. `primaryContactId` reaches signed-in members only and
-                 the contacts themselves are gated too, so a stranger sees nothing
-                 here -- which is the point: the sponsor row is public and this
-                 adult's details are not. -->
-            {#if primaryContact}
-              <p
-                class="type-body-sm flex items-center gap-1.5"
-                style="color: var(--color-on-surface-variant)"
-              >
-                <Mail size={15} class="shrink-0" aria-hidden="true" />
-                <span class="truncate">{primaryContact.name}</span>
-              </p>
-            {/if}
-
-            {#if sponsor.nextFollowUpDate || followUpAssignee}
-              <p
-                class="type-body-sm flex items-center gap-1.5"
-                style="color: var(--color-on-surface-variant)"
-              >
-                <Calendar size={15} class="shrink-0" aria-hidden="true" />
-                <span class="truncate">
-                  Follow-up
-                  {#if sponsor.nextFollowUpDate}
-                    <span class="type-num">{formatDay(sponsor.nextFollowUpDate)}</span>
-                  {/if}
-                  {#if followUpAssignee}
-                    {#if sponsor.nextFollowUpDate} · {/if}{followUpAssignee.displayName}
-                  {/if}
-                </span>
-              </p>
-            {/if}
-
-            <div class="flex items-center gap-1.5">
-              {#each [2024, 2025, 2026] as yr (yr)}
-                {@const record = sponsor.annualHistory.find((h) => h.year === yr)}
-                <StatusPill
-                  tone={toneToStatusTone(yearTone(record?.status))}
-                  size="sm"
-                  class="type-num flex-1 justify-center"
-                  title={`${yr}: ${record?.status ? titleCase(record.status) : 'No record'}`}
-                >
-                  {yr}
-                </StatusPill>
-              {/each}
-            </div>
-
-            <div class="mt-auto flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                class="btn btn-tonal btn-sm flex-1"
-                disabled={isViewer}
-                title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
-                onclick={() => (selectedSponsorForOutreach = sponsor)}
-              >
-                <Send size={15} />
-                <span>Log touchpoint</span>
-              </button>
-
-              <button
-                type="button"
-                class="btn btn-text btn-sm"
-                disabled={isViewer}
-                title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
-                onclick={() => (selectedSponsorForEdit = sponsor)}
-              >
-                Edit
-              </button>
-            </div>
-          </Card>
+        <div class="flex items-center gap-1.5">
+          {#each [2024, 2025, 2026] as yr (yr)}
+            {@const record = sponsor.annualHistory.find((h) => h.year === yr)}
+            <StatusPill
+              tone={toneToStatusTone(yearTone(record?.status))}
+              size="sm"
+              class="type-num flex-1 justify-center"
+              title={`${yr}: ${record?.status ? titleCase(record.status) : 'No record'}`}
+            >
+              {yr}
+            </StatusPill>
+          {/each}
         </div>
-      {/each}
-    </div>
+
+        <div class="mt-auto flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            class="btn btn-tonal btn-sm flex-1"
+            disabled={isViewer}
+            title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
+            onclick={() => (selectedSponsorForOutreach = sponsor)}
+          >
+            <Send size={15} />
+            <span>Log touchpoint</span>
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-text btn-sm"
+            disabled={isViewer}
+            title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
+            onclick={() => (selectedSponsorForEdit = sponsor)}
+          >
+            Edit
+          </button>
+        </div>
+      {/snippet}
+    </Directory>
   {/if}
 </div>
 

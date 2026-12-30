@@ -193,7 +193,7 @@
 
     {#if error}<Banner tone="error">{error}</Banner>{/if}
 
-    <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="form-actions flex flex-wrap items-center justify-between gap-2">
       <div>
         {#if initial}
           <button
