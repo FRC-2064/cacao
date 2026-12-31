@@ -2,8 +2,7 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { goto } from '$app/navigation';
   import { signIn, isAuthEnabled } from '$lib/auth/google.svelte';
-  import { Card, StatusPill, Avatar } from '@frc2064/ui';
-  import wordmark from '@frc2064/ui/assets/wordmark.png';
+  import { Card, StatusPill, Avatar, LandscapeBand } from '@frc2064/ui';
   import { ArrowRight, LogOut, LogIn, Eye } from 'lucide-svelte';
 
   const signedIn = $derived(cacao.isSignedIn);
@@ -21,17 +20,12 @@
 
 <div class="mx-auto flex min-h-[65dvh] md:min-h-[75vh] max-w-md flex-col justify-center py-6">
   <Card padding="lg" class="overflow-hidden max-md:!p-5 sm:p-8">
-    <div class="mb-6 flex flex-col items-center text-center">
-      <img
-        src={wordmark}
-        alt="2064 Panther Project"
-        class="mb-3 hidden md:block h-10 w-auto object-contain"
-      />
-      <h1 class="type-headline mb-2 md:hidden">Cacao</h1>
-      <p class="type-body" style="color: var(--color-on-surface-variant)">
-        Robotics financials &amp; grants portal
-      </p>
-    </div>
+    <LandscapeBand
+      variant="cacao"
+      title="Cacao"
+      description="Team finances and grants"
+      class="-mx-5 -mt-5 mb-5 rounded-b-none md:-mx-8 md:-mt-8"
+    />
 
     {#if !cacao.authReady}
       <p class="type-body py-8 text-center" style="color: var(--color-on-surface-variant)">
