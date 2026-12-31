@@ -3,11 +3,11 @@
   import { INCOME_CATEGORY_META, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
   import {
     Card,
+    ProportionBar,
     SectionHeader,
     SegmentedList,
     SegmentedRow,
-    StatusText,
-    inView
+    StatusText
   } from '@frc2064/ui';
 
   interface Props {
@@ -21,7 +21,6 @@
   let { entries, incomeByCategory, expensesByCategory, totalIn, totalOut }: Props = $props();
 
   let expanded = $state<string | null>(null);
-  let revealed = $state(false);
 
   const money = (n: number) =>
     n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
@@ -62,7 +61,7 @@
 </script>
 
 {#snippet column(title: string, rows: Row[], direction: 'in' | 'out', total: number)}
-  <Card variant="well" tag="section" padding="md" class="space-y-3.5 max-md:!p-2.5">
+  <section class="min-w-0 space-y-3">
     <SectionHeader {title}>
       {#snippet action()}
         <span class="type-title type-num" style="color: var(--color-on-surface)">
@@ -78,8 +77,9 @@
         </p>
       </Card>
     {:else}
+      <ProportionBar segments={rows} />
       <SegmentedList ariaLabel={title}>
-        {#each rows as row, idx (row.id)}
+        {#each rows as row (row.id)}
           {@const key = `${direction}:${row.id}`}
           <SegmentedRow
             expandable
@@ -91,24 +91,18 @@
               }
             }
           >
-            <div class="space-y-2">
-              <div class="flex items-center gap-2">
-                <span class="type-label flex-1 max-md:break-words md:truncate">{row.label}</span>
-                <span class="type-num type-label-sm" style="color: var(--color-on-surface-variant)">
-                  {row.pct}%
-                </span>
-                <span class="type-label type-num text-right md:min-w-[5.5rem]">
-                  {money(row.value)}
-                </span>
+            {#snippet leading()}
+              <span class="block size-2.5 rounded-full" style:background={row.color} aria-hidden="true"></span>
+            {/snippet}
+            <span class="type-title wrap-anywhere">{row.label}</span>
+            {#snippet trailing()}
+              <div class="text-right">
+                <p class="type-title type-num">{money(row.value)}</p>
+                <p class="type-body-sm type-num" style="color: var(--color-on-surface-variant)">
+                  {row.pct === 0 && total > 0 ? '<1%' : `${row.pct}%`}
+                </p>
               </div>
-              <div class="progress-track">
-                <span
-                  class="progress-bar breakdown-bar"
-                  class:is-shown={revealed}
-                  style={`width: ${row.pct}%; background: ${row.color}; transition-delay: ${Math.min(idx * 45, 270)}ms;`}
-                ></span>
-              </div>
-            </div>
+            {/snippet}
 
             {#snippet detail()}
               {@const items = entriesFor(direction, row.id)}
@@ -153,32 +147,10 @@
         {/each}
       </SegmentedList>
     {/if}
-  </Card>
+  </section>
 {/snippet}
 
-<div
-  class="grid gap-4 lg:grid-cols-2"
-  use:inView={{ onEnter: () => (revealed = true) }}
->
+<div class="grid gap-6 lg:grid-cols-2 lg:gap-3">
   {@render column('Money in', incomeRows, 'in', totalIn)}
   {@render column('Money out', expenseRows, 'out', totalOut)}
 </div>
-
-<style>
-  .breakdown-bar {
-    transform-origin: left center;
-    transform: scaleX(0);
-    transition:
-      transform var(--dur-viz-bar) var(--ease-viz-enter),
-      width var(--dur-default-spatial) var(--ease-default-spatial);
-  }
-  .breakdown-bar.is-shown {
-    transform: scaleX(1);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .breakdown-bar {
-      transition: none;
-      transform: none;
-    }
-  }
-</style>
