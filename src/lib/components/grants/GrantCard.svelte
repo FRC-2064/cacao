@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { phone } from '$lib/components/shared/viewport';
+  import { phone } from '@frc2064/ui/viewport';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { type Grant } from '$lib/types';
   import { formatUSD } from '$lib/finance/currency';
-  import { Avatar, StatusPill } from '@frc2064/ui';
+  import { Avatar, StatusText } from '@frc2064/ui';
   import { Calendar, FileText, ExternalLink, Check } from 'lucide-svelte';
 
   interface Props {
@@ -91,14 +91,12 @@
   {/if}
 
   <div class="flex flex-wrap items-center justify-between gap-2">
-    <StatusPill
+    <StatusText
       tone={deadlineInfo.urgent ? 'error' : allDone ? 'success' : 'neutral'}
-      size="sm"
-      icon={allDone && !deadlineInfo.urgent ? Check : Calendar}
+      label={deadlineInfo.label}
+      icon={deadlineInfo.urgent ? undefined : allDone ? Check : Calendar}
       class="type-num"
-    >
-      {deadlineInfo.label}
-    </StatusPill>
+    />
 
     <div class="flex shrink-0 items-center gap-0.5">
       {#if grant.docUrl}

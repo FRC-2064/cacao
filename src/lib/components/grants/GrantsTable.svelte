@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { phone } from '$lib/components/shared/viewport';
-  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
+  import { phone } from '@frc2064/ui/viewport';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { GRANT_STATUS_META, toneToStatusTone, type Grant } from '$lib/types';
   import {
     DataGrid,
-    StatusPill,
+    FilterDrawer,
+    PageHeader,
+    StatusText,
     Avatar,
     EmptyState,
     type DataGridColumn
@@ -100,7 +100,7 @@
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 </script>
 
-<ViewHeader title="Grants list">
+<PageHeader title="Grants list" compactMobile>
   {#snippet actions()}
     <button type="button" class="btn btn-tonal max-md:!px-3" aria-label="Export CSV" title="Export CSV" onclick={exportCSV}>
       <Download size={18} />
@@ -117,12 +117,12 @@
       <span>New grant</span>
     </button>
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 {#if phone.current}
   <div class="mb-3 flex items-center justify-between gap-2">
     <span class="type-label type-num">{sortedGrants.length} active</span>
-    <MobileFilters
+    <FilterDrawer
       {columns}
       defaultSort="amount"
       bind:sortBy
@@ -140,12 +140,13 @@
           {/each}
         </select>
       </label>
-    </MobileFilters>
+    </FilterDrawer>
   </div>
 {/if}
 
 <DataGrid
-  columns={phone.current ? [] : columns}
+  {columns}
+  hideMobileSort={phone.current}
   rows={sortedGrants}
   rowKey={(g) => g._id}
   gridTemplate="minmax(0, 1.8fr) minmax(0, 1.2fr) 105px 115px 110px minmax(0, 1fr) 64px 76px"
@@ -177,9 +178,7 @@
       <span class="type-title type-num text-right max-md:col-start-2 max-md:row-start-1">{formatUSD(grant.amount)}</span>
 
       <div>
-        <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
-          {meta.label}
-        </StatusPill>
+        <StatusText label={meta.label} tone={toneToStatusTone(meta.tone)} />
       </div>
 
       <div class="flex flex-wrap justify-end gap-x-1 md:block">

@@ -12,7 +12,7 @@
   ];
 </script>
 
-<SegmentedToggle options={viewOptions} bind:value={view} class="view-tabs mb-3 md:mb-4" ariaLabel="Team view" />
+<SegmentedToggle options={viewOptions} bind:value={view} responsive class="mb-3 md:mb-4" ariaLabel="Team view" />
 
 {#if view === 'info'}
   <TeamInfoView />
