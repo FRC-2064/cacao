@@ -5,7 +5,7 @@
     Banner,
     EmptyState,
     FilterBar,
-    LandscapeBand,
+    PageHeader,
     SectionHeader,
     SegmentedList,
     StatusPill,
@@ -124,9 +124,7 @@
       {@render urgency()}
     </div>
   {:else}
-    <LandscapeBand variant="cacao" title="My tasks" description={headerDescription}>
-      {@render urgency()}
-    </LandscapeBand>
+    <PageHeader title="My tasks" stat={headerDescription} actions={urgency} />
   {/if}
 
   {#if totalCount === 0}
