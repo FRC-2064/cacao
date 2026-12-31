@@ -3,7 +3,6 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea, Card } from '@frc2064/ui';
   import { roundCents } from '$lib/finance/currency';
-  import { phone } from '$lib/components/shared/viewport';
   import { Save } from 'lucide-svelte';
 
   interface Props {
@@ -179,7 +178,8 @@
   bind:open
   {onclose}
   title={sponsor ? sponsor.name : 'Add sponsor'}
-  description={phone.current ? undefined : 'Partnership tier, outreach status, and contact liaison'}
+  description="Partnership tier, outreach status, and contact liaison"
+  hideDescriptionOnMobile
 >
   <form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }} class="space-y-4">
     <M3Input
@@ -304,7 +304,7 @@
       <p class="field-error" role="alert">{formError}</p>
     {/if}
 
-    <div class="form-actions flex items-center justify-between gap-2 pt-2">
+    <div class="form-actions pt-2">
       {#if sponsor}
         <button
           type="button"
@@ -318,8 +318,8 @@
         <span></span>
       {/if}
 
-      <div class="flex items-center gap-2">
-        <button type="button" class="btn btn-text" onclick={onclose}>Cancel</button>
+      <div class="form-actions-end">
+        <button type="button" class="btn btn-text form-actions-cancel" onclick={onclose}>Cancel</button>
         <button type="submit" class="btn btn-filled">
           <Save size={18} />
           <span>{sponsor ? 'Save changes' : 'Add sponsor'}</span>

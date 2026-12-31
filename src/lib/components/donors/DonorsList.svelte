@@ -1,5 +1,4 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
     donorsToCsv,
@@ -12,10 +11,12 @@
   } from '$lib/finance/donors';
   import {
     FilterBar,
+    FilterDrawer,
     Banner,
     Card,
     DataGrid,
-    StatusPill,
+    PageHeader,
+    StatusText,
     Avatar,
     EmptyState,
     type DataGridColumn,
@@ -30,8 +31,7 @@
     Users,
     X
   } from 'lucide-svelte';
-  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
-  import { phone } from '$lib/components/shared/viewport';
+  import { phone } from '@frc2064/ui/viewport';
   import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
   import LinkDonorsModal from './LinkDonorsModal.svelte';
 
@@ -93,12 +93,6 @@
     hcb: 'Hack Club Bank',
     check: 'Check',
     in_kind: 'In-kind'
-  };
-
-  const SOURCE_TONES: Record<GiftSource, StatusTone> = {
-    hcb: 'info',
-    check: 'teal',
-    in_kind: 'violet'
   };
 
   const REASON_TONES: Record<MatchReason, StatusTone> = {
@@ -166,9 +160,10 @@
   }
 </script>
 
-<ViewHeader
+<PageHeader
   title="Donors"
   stat={`${donors.length} ${donors.length === 1 ? 'donor' : 'donors'} · ${money(grandTotal)} for ${periodLabel}`}
+  compactMobile
 >
   {#snippet actions()}
     {#if canEdit}
@@ -179,7 +174,7 @@
     {/if}
     <MoneyActions onexport={exportAll} disabled={donors.length === 0} />
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 <div class="space-y-3 md:space-y-5">
   <FilterBar
@@ -192,7 +187,7 @@
   >
     {#snippet trailing()}
       {#if phone.current}
-        <MobileFilters
+        <FilterDrawer
           defaultSort="total"
           {columns}
           bind:sortBy
@@ -211,7 +206,7 @@
               onchange={(v) => (selectedYear = v === ALL ? ALL : Number(v))}
             />
           </div>
-        </MobileFilters>
+        </FilterDrawer>
       {/if}
     {/snippet}
   </FilterBar>
@@ -242,9 +237,11 @@
           {#each suggestions as suggestion (suggestion.id)}
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <StatusPill tone={REASON_TONES[suggestion.reason]} size="sm">
-                  {suggestion.reasonLabel}
-                </StatusPill>
+                <StatusText
+                  mode="inline"
+                  tone={REASON_TONES[suggestion.reason]}
+                  label={suggestion.reasonLabel}
+                />
                 <span class="type-body-sm">
                   {suggestion.candidates.map((c) => `“${c.displayName}”`).join(' · ')}
                 </span>
@@ -294,7 +291,8 @@
   {/snippet}
 
   <DataGrid
-    columns={phone.current ? [] : columns}
+    {columns}
+    hideMobileSort={phone.current}
     rows={donors}
     rowKey={(d) => d.key}
     gridTemplate="minmax(0, 2fr) 68px 110px 110px 120px 104px"
@@ -319,20 +317,16 @@
             tone={donor.isAnonymous ? 'neutral' : 'teal'}
           />
           <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span class="type-title truncate">{donor.displayName}</span>
               {#if donor.isAnonymous}
-                <StatusPill size="sm" title="Every anonymous gift, added together">
-                  Anonymous
-                </StatusPill>
+                <StatusText label="Anonymous" tone="neutral" title="Every anonymous gift, added together" />
               {:else if donor.groupId && (donor.linkedMembers?.length ?? 0) > 0}
-                <StatusPill
+                <StatusText
                   tone="teal"
-                  size="sm"
+                  label={`${donor.linkedMembers!.length} linked`}
                   title="Combined family or linked donor names"
-                >
-                  {donor.linkedMembers!.length} linked
-                </StatusPill>
+                />
               {/if}
             </div>
             <span class="type-body-sm type-num md:hidden" style="color: var(--color-on-surface-variant)">
@@ -432,9 +426,9 @@
                 <span class="type-body-sm type-num shrink-0" style="color: var(--color-on-surface-variant)">
                   {gift.date}
                 </span>
-                <StatusPill tone={SOURCE_TONES[gift.source]} size="sm">
+                <span class="type-body-sm shrink-0" style="color: var(--color-on-surface-variant)">
                   {SOURCE_LABELS[gift.source]}
-                </StatusPill>
+                </span>
                 {#if showGiver}
                   <span class="type-label-sm min-w-0 break-words max-md:order-1 max-md:basis-full" style="color: var(--color-on-surface)">
                     {gift.donorName}

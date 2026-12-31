@@ -1,5 +1,4 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { toneToStatusTone, type Expense, type PaymentMethod, type Tone } from '$lib/types';
   import { buildLedger, nonSpendExpenseEntry, type LedgerEntry } from '$lib/finance/ledger';
@@ -19,8 +18,7 @@
     withinDateRange,
     type DateRangePreset
   } from '$lib/finance/dates';
-  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
-  import { phone } from '$lib/components/shared/viewport';
+  import { phone } from '@frc2064/ui/viewport';
   import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
   import LedgerCategory from '$lib/components/finance/LedgerCategory.svelte';
   import ExpenseModal from './ExpenseModal.svelte';
@@ -31,9 +29,12 @@
   import MarkPurchasedModal from './MarkPurchasedModal.svelte';
   import {
     FilterBar,
+    FilterDrawer,
     FilterPopover,
     DataGrid,
+    PageHeader,
     StatusPill,
+    StatusText,
     EmptyState,
     Switch,
     type DataGridColumn,
@@ -277,6 +278,25 @@
     }
   }
 
+  function rowStatusFallback(
+    entry: LedgerEntry,
+    exp: Expense,
+    tracksDelivery: boolean
+  ): string | undefined {
+    if (exp.status === 'approved') {
+      return exp.paymentMethod === 'personal_reimbursement' ? 'To repay' : 'Approved';
+    }
+    if (exp.status === 'purchased') {
+      if (tracksDelivery) {
+        if (exp.deliveryStatus === 'delivered') return 'In shop';
+        if (exp.deliveryStatus === 'shipped') return 'In transit';
+        return 'Processing';
+      }
+      return entry.hcbTransactionId ? 'Cleared' : 'Purchased';
+    }
+    return undefined;
+  }
+
   function paymentMeta(method?: PaymentMethod) {
     switch (method) {
       case 'hcb_card':
@@ -376,7 +396,7 @@
   }
 </script>
 
-<ViewHeader title="Expenses">
+<PageHeader title="Expenses" compactMobile>
   {#snippet actions()}
     {#if !phone.current}
       <button
@@ -406,7 +426,7 @@
       disabled={!exportRows.length}
     />
   {/snippet}
-</ViewHeader>
+</PageHeader>
 {#if focusedExpense}<a href="/money" class="btn btn-tonal mb-3">All expenses</a>{/if}
 {#if requesting && !isViewer}
   <RequestModal onclose={() => requesting = false} onsaved={() => { requesting = false; void goto('/money?view=purchasing'); }} />
@@ -422,27 +442,35 @@
   />
 {/snippet}
 
-{#snippet delivery(entry: LedgerEntry, exp: Expense | undefined, tracksDelivery: boolean)}
-  {#if entry.hcbTransactionId || (exp?.status === 'purchased' && tracksDelivery)}
-    <div class="type-label-sm flex flex-wrap items-center gap-x-2 gap-y-0.5">
+{#snippet statusFacts(entry: LedgerEntry, exp: Expense | undefined, tracksDelivery: boolean)}
+  <div class="flex flex-wrap items-center gap-1.5">
+    {#if exp}
+      {@const meta = statusMeta(exp)}
+      <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">{meta.label}</StatusPill>
       {#if entry.source === 'logged' && entry.hcbTransactionId}
-        <span style="color: var(--color-success)" title="Confirmed against the bank">Cleared</span>
+        <StatusPill tone="success" size="sm" title="Confirmed against Hack Club Bank">
+          Bank cleared
+        </StatusPill>
       {/if}
-      {#if exp?.status === 'purchased' && tracksDelivery}
+      {#if exp.status === 'purchased' && tracksDelivery}
         {#if exp.deliveryStatus === 'delivered'}
-          <span class="inline-flex items-center gap-1" style="color: var(--color-success)">
-            <PackageCheck size={12} aria-hidden="true" /> In shop
-          </span>
+          <StatusPill tone="success" size="sm" icon={PackageCheck}>In shop</StatusPill>
         {:else if exp.deliveryStatus === 'shipped'}
-          <span class="inline-flex items-center gap-1" style="color: var(--color-on-surface-variant)">
-            <Truck size={12} aria-hidden="true" /> In transit
-          </span>
+          <StatusPill tone="info" size="sm" icon={Truck}>In transit</StatusPill>
         {:else}
-          <span style="color: var(--color-on-surface-subtle)">Processing</span>
+          <StatusPill tone="neutral" size="sm">Processing</StatusPill>
         {/if}
       {/if}
-    </div>
-  {/if}
+    {:else if entry.hcbTransaction}
+      <StatusPill
+        tone={entry.hcbTransaction.pending ? 'warning' : 'neutral'}
+        size="sm"
+        icon={Landmark}
+      >
+        {entry.hcbTransaction.pending ? 'Pending on Hack Club Bank' : 'Settled on Hack Club Bank'}
+      </StatusPill>
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet needsCategory()}
@@ -576,7 +604,7 @@
   >
     {#snippet trailing()}
       {#if phone.current}
-        <MobileFilters
+        <FilterDrawer
           defaultSort="date"
           {columns}
           bind:sortBy
@@ -593,7 +621,7 @@
             <FilterBar options={statusFilterOptions} bind:value={statusFilter} />
           </div>
           {@render filterFields()}
-        </MobileFilters>
+        </FilterDrawer>
       {:else}
         {@render needsCategory()}
         <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
@@ -604,7 +632,8 @@
   </FilterBar>
 
   <DataGrid
-    columns={phone.current ? [] : columns}
+    {columns}
+    hideMobileSort={phone.current}
     rows={sortedRows}
     rowKey={(r) => r.id}
     gridTemplate="var(--expense-columns)"
@@ -656,18 +685,21 @@
           <div class="min-w-0">{@render category(entry, exp)}</div>
         {/if}
 
-        <div class="expense-status space-y-1">
+        <div class="expense-status">
           {#if phone.current && entry.category === 'uncategorized'}
             {@render category(entry, exp)}
           {:else if entry.source === 'hcb'}
-            <StatusPill tone="neutral" size="sm" icon={Landmark} class="max-md:hidden">
-              Bank only
-            </StatusPill>
-          {:else if meta}
-            <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">{meta.label}</StatusPill>
-          {/if}
-          {#if !phone.current}
-            {@render delivery(entry, exp, tracksDelivery)}
+            {#if entry.hcbTransaction?.pending}
+              <StatusText label="Pending bank" tone="warning" />
+            {:else}
+              <StatusText label="Bank charge" tone="neutral" fallback="Bank sync" class="max-md:hidden" />
+            {/if}
+          {:else if exp && meta}
+            <StatusText
+              label={meta.label}
+              tone={toneToStatusTone(meta.tone)}
+              fallback={rowStatusFallback(entry, exp, tracksDelivery)}
+            />
           {/if}
         </div>
 
@@ -730,14 +762,15 @@
 
     {#snippet detail(entry)}
       {@const exp = findExpense(entry)}
+      {@const tracksDelivery = !!exp && expenseCategoryTracksDelivery(exp.category)}
       <div class="space-y-2 type-num break-words">
         <p class="type-title hidden md:block">{entry.title}</p>
-        {#if phone.current}
-          <div class="flex flex-wrap items-center gap-2">
-            {#if entry.category !== 'uncategorized'}{@render category(entry, exp)}{/if}
-            {@render delivery(entry, exp, !!exp && expenseCategoryTracksDelivery(exp.category))}
-          </div>
-        {/if}
+        <div class="flex flex-wrap items-center gap-2">
+          {@render statusFacts(entry, exp, tracksDelivery)}
+          {#if phone.current && entry.category !== 'uncategorized'}
+            {@render category(entry, exp)}
+          {/if}
+        </div>
         {#if exp}
           {@const trackingUrl = getTrackingUrl(exp.carrier, exp.trackingNumber)}
           <div class="type-body-sm flex flex-wrap gap-x-4 gap-y-1" style="color: var(--color-on-surface-variant)">

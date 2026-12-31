@@ -1,7 +1,7 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { LandscapeBand } from '@frc2064/ui';
-  import { phone } from '$lib/components/shared/viewport';
+  import { phone } from '@frc2064/ui/viewport';
   import SeasonSummary from './SeasonSummary.svelte';
   import SankeyFlow from './SankeyFlow.svelte';
   import CategoryBreakdown from './CategoryBreakdown.svelte';

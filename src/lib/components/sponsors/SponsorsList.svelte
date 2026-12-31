@@ -1,14 +1,12 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { toneToStatusTone, type Sponsor, type SponsorTier, type Tone } from '$lib/types';
+  import { toneToStatusTone, type Sponsor, type Tone } from '$lib/types';
   import SponsorModal from './SponsorModal.svelte';
   import LogOutreachModal from './LogOutreachModal.svelte';
   import { formatUSD } from '$lib/finance/currency';
   import { formatDay } from '$lib/finance/dates';
-  import { Banner, Card, StatusPill, EmptyState } from '@frc2064/ui';
+  import { Banner, Card, Directory, PageHeader, StatusText, EmptyState } from '@frc2064/ui';
   import { Plus, Send, Mail, Clock, Handshake, Calendar } from 'lucide-svelte';
-  import Directory from '$lib/components/shared/Directory.svelte';
 
   let activeTierFilter = $state<string>('all');
   let selectedSponsorForEdit = $state<Sponsor | null>(null);
@@ -21,14 +19,6 @@
       return true;
     });
   });
-
-  /** Top tiers get the primary role; the rest stay neutral so the board reads calmly. */
-  function tierTone(tier: SponsorTier): Tone {
-    if (tier === 'platinum' || tier === 'gold') return 'primary';
-    if (tier === 'panther_partner') return 'violet';
-    if (tier === 'in_kind') return 'teal';
-    return 'neutral';
-  }
 
   /** A year cell reflects how far that year's outreach got. */
   function yearTone(status?: string): Tone {
@@ -71,7 +61,7 @@
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 </script>
 
-<ViewHeader title="Sponsors">
+<PageHeader title="Sponsors" compactMobile>
   {#snippet actions()}
     <button
       type="button"
@@ -84,7 +74,7 @@
       <span>Add sponsor</span>
     </button>
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 <div class="space-y-4">
   {#if cacao.metrics.staleSponsorsCount > 0}
@@ -102,29 +92,23 @@
       description="Add corporate partners, local businesses, or foundations to track annual renewals."
     />
   {:else}
-      <Directory items={filteredSponsors} label="Sponsors">
+      <Directory items={filteredSponsors} itemKey={(s) => s._id} ariaLabel="Sponsors">
       {#snippet summary(sponsor)}
         {@const stale = isStale(sponsor)}
-        <div class="flex flex-wrap items-start justify-between gap-2 max-md:mb-1">
-          <StatusPill tone={toneToStatusTone(tierTone(sponsor.tier))} size="sm">
-            {titleCase(sponsor.tier)}
-          </StatusPill>
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <h2 class="type-title-lg leading-snug max-md:!text-[15px]">{sponsor.name}</h2>
+            <p class="type-body-sm type-num mt-0.5" style="color: var(--color-on-surface-variant)">
+              {titleCase(sponsor.tier)} · {titleCase(sponsor.category)}
+              {#if sponsor.currentYearPledge}
+                <span class="md:hidden"> · {formatUSD(sponsor.currentYearPledge)} pledged</span>
+              {/if}
+            </p>
+          </div>
 
           {#if stale}
-            <StatusPill tone="warning" size="sm" icon={Clock}>
-              Renewal due
-            </StatusPill>
+            <StatusText label="Renewal due" tone="warning" icon={Clock} class="shrink-0" />
           {/if}
-        </div>
-
-        <div>
-          <h2 class="type-title-lg leading-snug max-md:!text-[15px]">{sponsor.name}</h2>
-          <p class="type-body-sm type-num mt-0.5" style="color: var(--color-on-surface-variant)">
-            {titleCase(sponsor.category)}
-            {#if sponsor.currentYearPledge}
-              <span class="md:hidden"> · {formatUSD(sponsor.currentYearPledge)} pledged</span>
-            {/if}
-          </p>
         </div>
       {/snippet}
       {#snippet details(sponsor)}
@@ -180,17 +164,24 @@
           </p>
         {/if}
 
-        <div class="flex items-center gap-1.5">
+        <div class="grid grid-cols-3 gap-2">
           {#each [2024, 2025, 2026] as yr (yr)}
             {@const record = sponsor.annualHistory.find((h) => h.year === yr)}
-            <StatusPill
-              tone={toneToStatusTone(yearTone(record?.status))}
-              size="sm"
-              class="type-num flex-1 justify-center"
-              title={`${yr}: ${record?.status ? titleCase(record.status) : 'No record'}`}
+            {@const statusText = record?.status ? titleCase(record.status) : 'No record'}
+            <div
+              class="min-w-0 rounded-xl px-2.5 py-1.5"
+              style="background: var(--color-surface)"
+              title={`${yr}: ${statusText}`}
             >
-              {yr}
-            </StatusPill>
+              <span class="type-label-sm type-num block" style="color: var(--color-on-surface-subtle)">
+                {yr}
+              </span>
+              <StatusText
+                mode="inline"
+                tone={toneToStatusTone(yearTone(record?.status))}
+                label={record?.status ? titleCase(record.status) : '—'}
+              />
+            </div>
           {/each}
         </div>
 

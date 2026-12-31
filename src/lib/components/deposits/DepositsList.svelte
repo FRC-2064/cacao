@@ -1,5 +1,4 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { IncomeDeposit } from '$lib/types';
   import { buildLedger, type LedgerEntry } from '$lib/finance/ledger';
@@ -20,16 +19,17 @@
     withinDateRange,
     type DateRangePreset
   } from '$lib/finance/dates';
-  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
-  import { phone } from '$lib/components/shared/viewport';
+  import { phone } from '@frc2064/ui/viewport';
   import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
   import LedgerCategory from '$lib/components/finance/LedgerCategory.svelte';
   import LogDepositModal from './LogDepositModal.svelte';
   import {
     FilterBar,
+    FilterDrawer,
     FilterPopover,
     DataGrid,
-    StatusPill,
+    PageHeader,
+    StatusText,
     EmptyState,
     type DataGridColumn,
     type FilterOption
@@ -201,7 +201,7 @@
   }
 </script>
 
-<ViewHeader title="Deposits">
+<PageHeader title="Deposits" compactMobile>
   {#snippet actions()}
     <button
       type="button"
@@ -215,7 +215,7 @@
     </button>
     <MoneyActions onexport={exportDepositsCSV} disabled={!exportRows.length} />
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 {#snippet filterFields()}
   <div>
@@ -308,7 +308,7 @@
   >
     {#snippet trailing()}
       {#if phone.current}
-        <MobileFilters
+        <FilterDrawer
           defaultSort="date"
           {columns}
           bind:sortBy
@@ -321,7 +321,7 @@
           }}
         >
           {@render filterFields()}
-        </MobileFilters>
+        </FilterDrawer>
       {:else}
         <FilterPopover activeCount={secondaryFilterCount} onclear={clearSecondaryFilters}>
           {@render filterFields()}
@@ -331,7 +331,8 @@
   </FilterBar>
 
   <DataGrid
-    columns={phone.current ? [] : columns}
+    {columns}
+    hideMobileSort={phone.current}
     rows={sortedRows}
     rowKey={(r) => r.id}
     gridTemplate="minmax(0, 2fr) 120px minmax(0, 1.5fr) 104px"
@@ -371,21 +372,17 @@
             <LedgerCategory {entry} onclick={isViewer ? undefined : () => editEntry(entry)} />
           {/if}
           {#if dep?.status === 'pending'}
-            <StatusPill
+            <StatusText
               tone="warning"
-              size="sm"
+              label="Pending"
               title="Still processing — counted in projected total, not settled balance yet"
-            >
-              Pending
-            </StatusPill>
+            />
           {:else if entry.source === 'logged' && entry.hcbTransactionId}
-            <StatusPill
+            <StatusText
               tone="success"
-              size="sm"
+              label="Cleared"
               title="Logged here and confirmed against the bank"
-            >
-              Cleared
-            </StatusPill>
+            />
           {/if}
           {#if dep}
             {#if dep.status === 'pending' && !isViewer}

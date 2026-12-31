@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { phone } from '$lib/components/shared/viewport';
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
-  import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
+  import { phone } from '@frc2064/ui/viewport';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { UserRole } from '$lib/types';
   import { ACCOUNT_META, type Account } from '$lib/finance/categories';
   import { formatUSD, roundCents } from '$lib/finance/currency';
   import { computeBalances, EPOCH_DATE, type AccountBalance } from '$lib/finance/balances';
   import {
+    ActionMenu,
+    PageHeader,
     SectionHeader,
     SegmentedToggle,
     SegmentedList,
@@ -16,7 +16,7 @@
     Card,
     Banner,
     Avatar,
-    StatusPill,
+    StatusText,
     EmptyState,
     M3Input,
     M3Select,
@@ -271,19 +271,20 @@
   }
 </script>
 
-<ViewHeader title="Admin">
+<PageHeader title="Admin" compactMobile>
   {#snippet actions()}
     <ActionMenu
       label="More admin actions"
-      actions={[{ label: 'Backup JSON', icon: Download, onclick: exportFullBackup }]}
+      items={[{ label: 'Backup JSON', icon: Download, onclick: exportFullBackup }]}
     />
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 <SegmentedToggle
   options={viewOptions}
   bind:value={view}
-  class="view-tabs mb-3 md:mb-6"
+  responsive
+  class="mb-3 md:mb-6"
   ariaLabel="Admin view"
 />
 
@@ -320,13 +321,13 @@
                 <span class="type-title">{meta.label}</span>
               </div>
               <span class="type-title text-right">{money(bal.balance)}</span>
-              <div class="flex flex-wrap gap-1.5 max-md:col-span-2 md:justify-end">
-                <StatusPill tone={fresh.tone} size="sm">{fresh.label}</StatusPill>
+              <div class="flex flex-wrap gap-x-3 gap-y-1 max-md:col-span-2 md:justify-end">
+                <StatusText mode="inline" tone={fresh.tone} label={fresh.label} />
                 {#if expiry}
-                  <StatusPill tone={expiry.tone} size="sm">{expiry.label}</StatusPill>
+                  <StatusText mode="inline" tone={expiry.tone} label={expiry.label} />
                 {/if}
                 {#if drafts[bal.account] && verifying !== bal.account}
-                  <StatusPill tone="info" size="sm">Unsaved</StatusPill>
+                  <StatusText mode="inline" tone="info" label="Unsaved" />
                 {/if}
               </div>
             </div>
@@ -561,9 +562,7 @@
       >
         {#snippet action()}
           {#if cacao.editRequests.length > 0}
-            <StatusPill tone="warning" size="sm" class="type-num">
-              {cacao.editRequests.length} waiting
-            </StatusPill>
+            <StatusText tone="warning" label={`${cacao.editRequests.length} waiting`} class="type-num" />
           {/if}
         {/snippet}
       </SectionHeader>
@@ -617,15 +616,12 @@
         subtitle={phone.current ? undefined : "Change a member’s role or delete them from the roster."}
       />
 
-      {#if phone.current}
-        <select class="select-input type-num" aria-label="Filter members" bind:value={rosterFilter}>
-          {#each rosterFilterOptions as opt (opt.value)}
-            <option value={opt.value}>{opt.label} ({opt.count})</option>
-          {/each}
-        </select>
-      {:else}
-        <FilterBar options={rosterFilterOptions} bind:value={rosterFilter} />
-      {/if}
+      <FilterBar
+        options={rosterFilterOptions}
+        bind:value={rosterFilter}
+        mobileOptions="select"
+        optionsLabel="Filter members"
+      />
 
       {#if filteredUsers.length === 0}
         <EmptyState
@@ -675,24 +671,28 @@
                 {/snippet}
 
                 <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-1.5">
+                  <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                     <span class="type-title break-words">{user.displayName}</span>
-                    {#if user.role === 'admin'}
-                      <StatusPill tone="primary" size="sm">Mentor</StatusPill>
-                    {:else if phone.current}
-                      <StatusPill size="sm">{user.role === 'student' ? 'Student' : 'Viewer'}</StatusPill>
-                    {/if}
                     {#if user.requested}
-                      <StatusPill tone="warning" size="sm">Asked for edit access</StatusPill>
+                      <StatusText tone="warning" label="Asked for edit access" />
                     {/if}
                   </div>
+                  {#if phone.current || !editable}
+                    <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+                      {user.role === 'admin' ? 'Mentor' : user.role === 'student' ? 'Student' : 'Viewer'}
+                    </p>
+                  {/if}
                 </div>
 
                 {#snippet trailing()}
                   {#if !editable}
-                    <StatusPill size="sm" title="You can't change your own role">
+                    <span
+                      class="type-body-sm"
+                      style="color: var(--color-on-surface-variant)"
+                      title="You can't change your own role"
+                    >
                       You
-                    </StatusPill>
+                    </span>
                   {:else if !phone.current}
                     {@render controls()}
                   {/if}

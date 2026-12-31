@@ -34,9 +34,6 @@
 
   const items = $derived(navItems());
   const activePath = $derived(page.url.pathname.startsWith('/money/') ? '/money' : page.url.pathname);
-  const mobileItems = $derived(items
-    .filter(item => item.href !== '/admin')
-    .map(item => item.href === '/dashboard' ? { ...item, label: 'Home' } : item));
 
   /**
    * The route gate.
@@ -128,7 +125,7 @@
     </main>
 
     {#if page.url.pathname !== '/'}
-      <BottomNav items={mobileItems} pathname={activePath} />
+      <BottomNav {items} pathname={activePath} />
       <ScrollToTop />
     {/if}
 

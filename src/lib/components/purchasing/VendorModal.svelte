@@ -104,6 +104,7 @@
   {onclose}
   title={initial ? `Edit ${initial.name}` : 'Set up vendor'}
   description="Track team accounts, tax exemption, and Quick-Buy export format. Account emails and notes are hidden from public view."
+  hideDescriptionOnMobile
   maxWidth="lg"
 >
   <form class="space-y-4 type-num" onsubmit={submit}>
@@ -193,7 +194,7 @@
 
     {#if error}<Banner tone="error">{error}</Banner>{/if}
 
-    <div class="form-actions flex flex-wrap items-center justify-between gap-2">
+    <div class="form-actions">
       <div>
         {#if initial}
           <button
@@ -208,8 +209,8 @@
           </button>
         {/if}
       </div>
-      <div class="flex flex-wrap justify-end gap-2">
-        <button type="button" class="btn btn-text" onclick={onclose}>Cancel</button>
+      <div class="form-actions-end">
+        <button type="button" class="btn btn-text form-actions-cancel" onclick={onclose}>Cancel</button>
         <button class="btn btn-filled" disabled={busy || !name.trim()}>
           {initial ? 'Save vendor' : 'Add vendor'}
         </button>

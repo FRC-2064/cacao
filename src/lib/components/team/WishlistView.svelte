@@ -1,5 +1,4 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
     WISHLIST_SOURCE_META,
@@ -13,12 +12,13 @@
     M3Select,
     M3Textarea,
     Card,
-    StatusPill,
+    Directory,
+    PageHeader,
+    StatusText,
     EmptyState
   } from '@frc2064/ui';
   import { formatUSD, roundCents } from '$lib/finance/currency';
   import { Plus, Pencil, Trash2, ExternalLink, Sparkles } from 'lucide-svelte';
-  import Directory from '$lib/components/shared/Directory.svelte';
 
   const items = $derived(cacao.orderedWishlist);
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
@@ -94,9 +94,10 @@
   }
 </script>
 
-<ViewHeader
+<PageHeader
   title="Wishlist"
   stat={`${items.length} ${items.length === 1 ? 'item' : 'items'} · ${usd(cacao.wishlistTotal)} total`}
+  compactMobile
 >
   {#snippet actions()}
     <button
@@ -110,7 +111,7 @@
       <span>Add item</span>
     </button>
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 {#if items.length === 0}
   <EmptyState
@@ -119,7 +120,7 @@
     description="Add the tools and equipment the team wants next."
   />
 {:else}
-  <Directory items={items} label="Wishlist">
+  <Directory items={items} itemKey={(item) => item._id} ariaLabel="Wishlist">
     {#snippet summary(item)}
       <div class="flex flex-wrap items-start gap-2 md:gap-3">
         <!-- The list is sorted by priority, but in a grid that ordering reads
@@ -150,11 +151,7 @@
     {/snippet}
     {#snippet details(item)}
       {@const meta = WISHLIST_SOURCE_META[item.source]}
-      <div class="flex flex-wrap items-center gap-2">
-        <StatusPill tone={toneToStatusTone(meta.tone)} size="sm">
-          {meta.label}
-        </StatusPill>
-      </div>
+      <StatusText label={meta.label} tone={toneToStatusTone(meta.tone)} />
 
       {#if item.description}
         <Card variant="recessed" padding="sm">

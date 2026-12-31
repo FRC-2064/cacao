@@ -186,6 +186,7 @@
     {onclose}
     title={deposit ? 'Edit Bank Deposit' : 'Log Bank Deposit / Fundraiser'}
     description="Record money gained from fundraisers, merchandise, can drives, camps, and direct donations"
+    hideDescriptionOnMobile
   >
     <form onsubmit={(e) => { e.preventDefault(); void handleSubmit(); }} class="space-y-4">
       <!-- Title & Amount -->
@@ -290,7 +291,7 @@
         <p class="field-error" role="alert">{formError}</p>
       {/if}
 
-      <div class="form-actions flex items-center justify-between gap-2 pt-2">
+      <div class="form-actions pt-2">
         {#if deposit}
           <button
             type="button"
@@ -305,8 +306,8 @@
           <div></div>
         {/if}
 
-        <div class="flex items-center gap-2">
-          <button type="button" class="btn btn-text" disabled={saving} onclick={onclose}>
+        <div class="form-actions-end">
+          <button type="button" class="btn btn-text form-actions-cancel" disabled={saving} onclick={onclose}>
             Cancel
           </button>
           <button type="submit" class="btn btn-filled" disabled={saving || parsingReceipt}>
