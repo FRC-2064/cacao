@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { slide } from 'svelte/transition';
+  import { dur, emphasizedAccel, emphasizedDecel } from '@frc2064/ui/motion';
   import { phone } from '@frc2064/ui/viewport';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -24,6 +26,7 @@
     History,
     Building2,
     CheckCheck,
+    ChevronRight,
     Copy,
     Download,
     ExternalLink,
@@ -99,6 +102,12 @@
   let history = $state(false);
   let missingReceipts = $state(false);
 
+  // Project cards on Requests start folded by default; user toggles are kept
+  // in expandedGroups, while search/project filter/deep-link auto-expand
+  // matching groups (still collapsible via collapsedInFilter).
+  let expandedGroups = $state<Record<string, boolean>>({});
+  let collapsedInFilter = $state<Record<string, boolean>>({});
+
   // Per-vendor-group unchecked project keys (checked by default so everything
   // ready to buy is included until a mentor unchecks a project for this checkout).
   let uncheckedProjects = $state<Record<string, boolean>>({});
@@ -114,6 +123,26 @@
   let busy = $state(false);
 
   const query = $derived(search.toLowerCase().trim());
+  const autoExpandGroups = $derived(Boolean(focusedRequest || query || projectFilter !== 'all'));
+
+  $effect(() => {
+    void focusedRequest;
+    void query;
+    void projectFilter;
+    collapsedInFilter = {};
+  });
+
+  function isGroupExpanded(key: string) {
+    return autoExpandGroups ? !collapsedInFilter[key] : Boolean(expandedGroups[key]);
+  }
+
+  function toggleGroup(key: string) {
+    if (autoExpandGroups) {
+      collapsedInFilter = { ...collapsedInFilter, [key]: !collapsedInFilter[key] };
+    } else {
+      expandedGroups = { ...expandedGroups, [key]: !expandedGroups[key] };
+    }
+  }
   const selectedSeasonId = $derived(cacao.seasons.find((s) => s.label === cacao.selectedSeason)?._id);
   const seasonRequests = $derived(
     data.requests.filter((r) => !selectedSeasonId || selectedSeasonId === r.seasonId)
@@ -319,6 +348,43 @@
     return { tone: 'info', label: 'Ordered' };
   }
 
+  function requestGroupStatus(
+    items: PurchaseRequest[],
+    pendingCount: number,
+    overdueCount: number
+  ): { tone: 'warning' | 'error' | 'primary' | 'info' | 'success' | 'neutral'; label: string } | null {
+    if (pendingCount > 0) {
+      return {
+        tone: 'warning',
+        label: pendingCount === items.length ? 'Needs review' : `${pendingCount} need review`
+      };
+    }
+    if (overdueCount > 0) {
+      return {
+        tone: 'error',
+        label: overdueCount === items.length ? 'Overdue' : `${overdueCount} overdue`
+      };
+    }
+    const toBuyCount = items.filter((r) => toBuy(r) > 0).length;
+    if (toBuyCount > 0) {
+      return {
+        tone: 'primary',
+        label: toBuyCount === items.length ? 'Ready to buy' : `${toBuyCount} to buy`
+      };
+    }
+    const orderedCount = items.filter((r) => r.status === 'approved' && r.received < r.quantity).length;
+    if (orderedCount > 0) {
+      return {
+        tone: 'info',
+        label: orderedCount === items.length ? 'Ordered' : `${orderedCount} ordered`
+      };
+    }
+    if (items.every((r) => r.status === 'approved' && r.received === r.quantity)) {
+      return { tone: 'success', label: 'Received' };
+    }
+    return null;
+  }
+
   function triggerDownload(filename: string, content: string, mime = 'text/csv;charset=utf-8') {
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -519,158 +585,204 @@
   {/if}
 
   {#if tab === 'requests'}
-    {#each requestGroups as group (group.key)}
-      {@const pendingInGroup = group.items.filter((r) => r.status === 'pending')}
-      {@const sharedReview = group.items.length > 1 && pendingInGroup.length === group.items.length}
-      {@const groupTotal = group.items.reduce((sum, r) => sum + r.quantity * r.unitCents, 0)}
-      <section class="space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h2 class={phone.current ? 'type-title-lg' : 'type-headline'}>{group.title}</h2>
-              {#if sharedReview && !phone.current}
-                <StatusText tone="warning" label="Needs review" />
-              {/if}
-              {#if group.project?.archived}
-                <StatusText tone="neutral" label="Archived" />
-              {/if}
-            </div>
-            <div class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
-                {group.items.length} {group.items.length === 1 ? 'item' : 'items'} · {formatUSD(groupTotal / 100)}
-                {#if group.project?.neededBy} · Target {formatDay(group.project.neededBy)}{/if}
-              </p>
-              {#if sharedReview && phone.current}
-                <StatusText tone="warning" label="Needs review" />
-              {/if}
-            </div>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            {#if admin && pendingInGroup.length > 1}
+    {#if requestGroups.length > 0}
+      <div class="space-y-3">
+        {#each requestGroups as group (group.key)}
+          {@const pendingInGroup = group.items.filter((r) => r.status === 'pending')}
+          {@const overdueInGroup = group.items.filter((r) => open(r) && r.neededBy < todayISO())}
+          {@const sharedReview = group.items.length > 1 && pendingInGroup.length === group.items.length}
+          {@const groupTotal = group.items.reduce((sum, r) => sum + r.quantity * r.unitCents, 0)}
+          {@const groupStatus = requestGroupStatus(group.items, pendingInGroup.length, overdueInGroup.length)}
+          {@const expanded = isGroupExpanded(group.key)}
+          {@const hasHeaderActions = (admin && pendingInGroup.length > 1) || (!viewer && Boolean(group.project))}
+          {@const panelId = `purchasing-group-${group.key}`}
+          <section class="project-card" class:is-expanded={expanded}>
+            <div class="project-card-header">
               <button
                 type="button"
-                class="btn btn-tonal btn-sm"
-                onclick={() => (review = { batch: { title: group.title, requests: pendingInGroup } })}
+                class="project-card-toggle"
+                class:has-actions={hasHeaderActions}
+                aria-expanded={expanded}
+                aria-controls={panelId}
+                onclick={() => toggleGroup(group.key)}
               >
-                <CheckCheck size={15} class="max-[360px]:hidden" />
-                <span>Approve all ({pendingInGroup.length})</span>
-              </button>
-            {/if}
-            {#if !viewer && group.project}
-              <button
-                type="button"
-                class="btn btn-text btn-sm max-md:!px-2"
-                onclick={() => (edit = { initialProjectId: group.project?._id })}
-              >
-                <Plus size={15} />
-                <span>Add item</span>
-              </button>
-              <ActionMenu
-                label={`More actions for ${group.title}`}
-                items={[{ label: 'Edit project', icon: Pencil, onclick: () => projectEdit = group.project }]}
-              />
-            {/if}
-          </div>
-        </div>
-
-        <SegmentedList ariaLabel={group.title}>
-          {#each group.items as r (r._id)}
-            {@const pill = requestStatusPill(r)}
-            {@const overdue = open(r) && r.neededBy < todayISO()}
-            {@const canonVendor = canonicalVendorName(r.vendor, data.vendors)}
-            <SegmentedRow
-              class="purchase-item"
-              expandable
-              expanded={focusedRequest === r._id}
-              title={`${r.quantity} × ${r.title}`}
-              subtitle={[
-                canonVendor,
-                overdue || r.neededBy !== group.project?.neededBy
-                  ? `Due ${formatDay(r.neededBy)}${overdue ? ' (overdue)' : ''}`
-                  : ''
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            >
-              {#snippet trailing()}
-                <div class="text-right">
-                  <p class="type-title">{formatUSD((r.quantity * r.unitCents) / 100)}</p>
-                  {#if !sharedReview}
-                    <StatusText tone={pill.tone} label={pill.label} />
-                  {/if}
-                </div>
-              {/snippet}
-
-              {#snippet detail()}
-                <div class="space-y-3">
-                  <p class="type-title break-words md:hidden">{r.title}</p>
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
-                    {#if overdue}
-                      <StatusPill tone="error" size="sm">Overdue</StatusPill>
+                <ChevronRight
+                  size={18}
+                  aria-hidden="true"
+                  class={`project-card-chevron mt-0.5 shrink-0 ${expanded ? 'is-rotated' : ''}`}
+                />
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <h2 class="type-title-lg break-words">{group.title}</h2>
+                    {#if group.project?.archived}
+                      <StatusText tone="neutral" label="Archived" />
                     {/if}
                   </div>
-                  <div class="flex flex-wrap items-center gap-x-4 gap-y-1 type-body-sm" style="color: var(--color-on-surface-variant)">
-                    {#if r.partNumber}<span>Part # {r.partNumber}</span>{/if}
-                    <span>{EXPENSE_CATEGORY_META[r.category].label}</span>
-                    {#if r.subsystem}<span>{r.subsystem}</span>{/if}
-                    {#if r.requesterName}<span>Requested by {r.requesterName}</span>{/if}
-                    {#if r.ordered}
-                      <span>{r.received} of {r.ordered} ordered units received</span>
-                    {/if}
-                  </div>
-                  {#if r.purpose}
-                    <p class="type-body">{r.purpose}</p>
-                  {/if}
-                  {#if r.reason}
-                    <p class="type-body-sm" style="color: var(--color-on-surface-variant)">Note: {r.reason}</p>
-                  {/if}
-                  <div class="flex flex-wrap items-center gap-2">
-                    {#if admin && r.status === 'pending'}
-                      <button type="button" class="btn btn-tonal btn-sm" onclick={() => (review = { request: r })}>
-                        Review
-                      </button>
-                    {:else if admin && toBuy(r)}
-                      <button type="button" class="btn btn-text btn-sm" onclick={() => (review = { request: r })}>
-                        Cancel remaining
-                      </button>
-                    {/if}
-                    {#if r.mine && r.status === 'pending' && !viewer}
-                      <button type="button" class="btn btn-secondary btn-sm" onclick={() => (edit = { request: r })}>
-                        Edit item
-                      </button>
-                      {#if !admin}
-                        <button type="button" class="btn btn-text btn-sm" onclick={() => (review = { request: r })}>
-                          Withdraw
-                        </button>
+                  <p class="type-body-sm mt-0.5" style="color: var(--color-on-surface-variant)">
+                    {group.items.length} {group.items.length === 1 ? 'item' : 'items'}
+                    {#if group.project?.neededBy} · Target {formatDay(group.project.neededBy)}{/if}
+                  </p>
+                  {#if phone.current && groupStatus}
+                    <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <StatusText tone={groupStatus.tone} label={groupStatus.label} />
+                      {#if overdueInGroup.length > 0 && groupStatus.tone !== 'error'}
+                        <StatusText tone="error" label={`${overdueInGroup.length} overdue`} />
                       {/if}
-                    {/if}
-                    {#if focusedRequest && toBuy(r)}
-                      <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&buy=' + r._id}>To buy</a>
-                    {/if}
-                    {#each requestOrders.get(r._id) ?? [] as order, i (order._id)}
-                      <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&order=' + order._id}>
-                        {order.reference || 'View order' + (i ? ' ' + (i + 1) : '')}
-                      </a>
-                    {/each}
-                    {#if r.itemLink}
-                      <a
-                        class="btn btn-text btn-sm"
-                        href={r.itemLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <ExternalLink size={14} />
-                        <span>Product</span>
-                      </a>
-                    {/if}
-                  </div>
+                    </div>
+                  {/if}
                 </div>
-              {/snippet}
-            </SegmentedRow>
-          {/each}
-        </SegmentedList>
-      </section>
+                <div class="shrink-0 text-right">
+                  <p class="type-title-lg type-num">{formatUSD(groupTotal / 100)}</p>
+                  {#if !phone.current && groupStatus}
+                    <div class="mt-0.5 flex flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5">
+                      <StatusText tone={groupStatus.tone} label={groupStatus.label} />
+                      {#if overdueInGroup.length > 0 && groupStatus.tone !== 'error'}
+                        <StatusText tone="error" label={`${overdueInGroup.length} overdue`} />
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+              </button>
+
+              {#if hasHeaderActions}
+                <div class="project-card-actions">
+                  {#if admin && pendingInGroup.length > 1}
+                    <button
+                      type="button"
+                      class="btn btn-tonal btn-sm"
+                      onclick={() => (review = { batch: { title: group.title, requests: pendingInGroup } })}
+                    >
+                      <CheckCheck size={15} class="max-[360px]:hidden" />
+                      <span>Approve all ({pendingInGroup.length})</span>
+                    </button>
+                  {/if}
+                  {#if !viewer && group.project}
+                    <button
+                      type="button"
+                      class="btn btn-text btn-sm max-md:!px-2"
+                      onclick={() => (edit = { initialProjectId: group.project?._id })}
+                    >
+                      <Plus size={15} />
+                      <span>Add item</span>
+                    </button>
+                    <ActionMenu
+                      label={`More actions for ${group.title}`}
+                      items={[{ label: 'Edit project', icon: Pencil, onclick: () => projectEdit = group.project }]}
+                    />
+                  {/if}
+                </div>
+              {/if}
+            </div>
+
+            {#if expanded}
+              <div
+                id={panelId}
+                class="project-card-body"
+                in:slide={{ duration: dur.fastSpatial, easing: emphasizedDecel }}
+                out:slide={{ duration: dur.fastEffects, easing: emphasizedAccel }}
+              >
+                <SegmentedList ariaLabel={group.title}>
+                  {#each group.items as r (r._id)}
+                    {@const pill = requestStatusPill(r)}
+                    {@const overdue = open(r) && r.neededBy < todayISO()}
+                    {@const canonVendor = canonicalVendorName(r.vendor, data.vendors)}
+                    <SegmentedRow
+                      class="purchase-item"
+                      expandable
+                      expanded={focusedRequest === r._id}
+                      title={`${r.quantity} × ${r.title}`}
+                      subtitle={[
+                        canonVendor,
+                        overdue || r.neededBy !== group.project?.neededBy
+                          ? `Due ${formatDay(r.neededBy)}${overdue ? ' (overdue)' : ''}`
+                          : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    >
+                      {#snippet trailing()}
+                        <div class="text-right">
+                          <p class="type-title">{formatUSD((r.quantity * r.unitCents) / 100)}</p>
+                          {#if !sharedReview}
+                            <StatusText tone={pill.tone} label={pill.label} />
+                          {/if}
+                        </div>
+                      {/snippet}
+
+                      {#snippet detail()}
+                        <div class="space-y-3">
+                          <p class="type-title break-words md:hidden">{r.title}</p>
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
+                            {#if overdue}
+                              <StatusPill tone="error" size="sm">Overdue</StatusPill>
+                            {/if}
+                          </div>
+                          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 type-body-sm" style="color: var(--color-on-surface-variant)">
+                            {#if r.partNumber}<span>Part # {r.partNumber}</span>{/if}
+                            <span>{EXPENSE_CATEGORY_META[r.category].label}</span>
+                            {#if r.subsystem}<span>{r.subsystem}</span>{/if}
+                            {#if r.requesterName}<span>Requested by {r.requesterName}</span>{/if}
+                            {#if r.ordered}
+                              <span>{r.received} of {r.ordered} ordered units received</span>
+                            {/if}
+                          </div>
+                          {#if r.purpose}
+                            <p class="type-body">{r.purpose}</p>
+                          {/if}
+                          {#if r.reason}
+                            <p class="type-body-sm" style="color: var(--color-on-surface-variant)">Note: {r.reason}</p>
+                          {/if}
+                          <div class="flex flex-wrap items-center gap-2">
+                            {#if admin && r.status === 'pending'}
+                              <button type="button" class="btn btn-tonal btn-sm" onclick={() => (review = { request: r })}>
+                                Review
+                              </button>
+                            {:else if admin && toBuy(r)}
+                              <button type="button" class="btn btn-text btn-sm" onclick={() => (review = { request: r })}>
+                                Cancel remaining
+                              </button>
+                            {/if}
+                            {#if r.mine && r.status === 'pending' && !viewer}
+                              <button type="button" class="btn btn-secondary btn-sm" onclick={() => (edit = { request: r })}>
+                                Edit item
+                              </button>
+                              {#if !admin}
+                                <button type="button" class="btn btn-text btn-sm" onclick={() => (review = { request: r })}>
+                                  Withdraw
+                                </button>
+                              {/if}
+                            {/if}
+                            {#if focusedRequest && toBuy(r)}
+                              <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&buy=' + r._id}>To buy</a>
+                            {/if}
+                            {#each requestOrders.get(r._id) ?? [] as order, i (order._id)}
+                              <a class="btn btn-tonal btn-sm" href={'/money?view=purchasing&order=' + order._id}>
+                                {order.reference || 'View order' + (i ? ' ' + (i + 1) : '')}
+                              </a>
+                            {/each}
+                            {#if r.itemLink}
+                              <a
+                                class="btn btn-text btn-sm"
+                                href={r.itemLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                <ExternalLink size={14} />
+                                <span>Product</span>
+                              </a>
+                            {/if}
+                          </div>
+                        </div>
+                      {/snippet}
+                    </SegmentedRow>
+                  {/each}
+                </SegmentedList>
+              </div>
+            {/if}
+          </section>
+        {/each}
+      </div>
     {:else}
       <EmptyState
         icon={ShoppingCart}
@@ -679,7 +791,7 @@
           ? 'This purchase request may have been removed or is no longer available.'
           : 'Submit a single part or batch a whole project together.'}
       />
-    {/each}
+    {/if}
   {:else if tab === 'buy'}
     {#each groups as group (group[0]._id)}
       {@const first = group[0]}
@@ -1168,6 +1280,10 @@
     initialProjectId={edit.initialProjectId}
     onclose={() => (edit = undefined)}
     onsaved={() => {
+      const targetKey = edit?.initialProjectId ?? edit?.request?.projectId;
+      if (targetKey) {
+        expandedGroups = { ...expandedGroups, [targetKey]: true };
+      }
       edit = undefined;
       tab = 'requests';
       search = '';
@@ -1221,6 +1337,116 @@
 {/if}
 
 <style>
+  .project-card-header {
+    border-radius: var(--shape-card);
+    background: var(--color-surface-container);
+    color: var(--color-on-surface);
+    transition:
+      background-color var(--dur-fast-effects) var(--ease-fast-effects),
+      border-radius var(--dur-fast-spatial) var(--ease-fast-spatial);
+  }
+
+  .project-card.is-expanded .project-card-header {
+    background: var(--color-surface-container-high);
+    border-bottom-left-radius: var(--seg-inner);
+    border-bottom-right-radius: var(--seg-inner);
+  }
+
+  .project-card-toggle {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 0;
+    border-radius: var(--shape-card);
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    touch-action: manipulation;
+    cursor: pointer;
+    transition: border-radius var(--dur-fast-spatial) var(--ease-fast-spatial);
+  }
+
+  .project-card-toggle.has-actions {
+    padding-bottom: 10px;
+    border-bottom-left-radius: var(--shape-s);
+    border-bottom-right-radius: var(--shape-s);
+  }
+
+  .project-card.is-expanded .project-card-toggle:not(.has-actions) {
+    border-bottom-left-radius: var(--seg-inner);
+    border-bottom-right-radius: var(--seg-inner);
+  }
+
+  .project-card-toggle::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: currentColor;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-fast-effects) var(--ease-fast-effects);
+  }
+
+  .project-card-toggle:hover::after {
+    opacity: 0.06;
+  }
+
+  .project-card-toggle:active::after {
+    opacity: 0.1;
+  }
+
+  .project-card-toggle:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+
+  :global(.project-card-chevron) {
+    color: var(--color-on-surface-variant);
+    transition: transform var(--dur-fast-spatial) var(--ease-fast-spatial);
+  }
+
+  :global(.project-card-chevron.is-rotated) {
+    transform: rotate(90deg);
+  }
+
+  .project-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 0 16px 12px;
+  }
+
+  .project-card-body {
+    margin-top: var(--seg-gap);
+  }
+
+  .project-card-body :global(.seg-list > .seg-row:first-child:not(.is-expanded):not(:active)),
+  .project-card-body :global(.seg-list > :first-child > .seg-row:not(.is-expanded):not(:active)) {
+    border-top-left-radius: var(--seg-inner);
+    border-top-right-radius: var(--seg-inner);
+  }
+
+  @media (width >= 640px) {
+    .project-card-toggle {
+      gap: 12px;
+      padding: 16px 20px;
+    }
+
+    .project-card-toggle.has-actions {
+      padding-bottom: 12px;
+    }
+
+    .project-card-actions {
+      padding: 0 20px 14px;
+    }
+  }
+
   @media (width < 768px) {
     :global(.purchase-item p.type-title.truncate) {
       display: -webkit-box;
