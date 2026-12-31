@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SegmentedRow, StatusPill } from '@frc2064/ui';
+  import { SegmentedRow, StatusText } from '@frc2064/ui';
   import {
     AlertCircle,
     Award,
@@ -73,19 +73,13 @@
       </p>
     </div>
 
-    <div class="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
-      <StatusPill tone={task.statusTone} size="sm">
-        {task.statusLabel}
-      </StatusPill>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 sm:shrink-0 sm:justify-end">
+      <StatusText label={task.statusLabel} tone={task.statusTone} />
       {#if task.secondaryBadge}
-        <StatusPill tone={task.secondaryBadge.tone} size="sm">
-          {task.secondaryBadge.label}
-        </StatusPill>
+        <StatusText label={task.secondaryBadge.label} tone={task.secondaryBadge.tone} />
       {/if}
       {#if task.dueLabel}
-        <StatusPill tone={task.dueTone} size="sm" icon={DueIcon} class="type-num">
-          {task.dueLabel}
-        </StatusPill>
+        <StatusText label={task.dueLabel} tone={task.dueTone} icon={DueIcon} class="type-num" />
       {/if}
     </div>
   </div>

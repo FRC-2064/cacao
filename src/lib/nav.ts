@@ -15,6 +15,8 @@ import { cacao } from '$lib/stores/cacaoStore.svelte';
 interface NavSource {
   href: string;
   label: string;
+  mobileLabel?: string;
+  hideOnMobile?: boolean;
   icon: ComponentType;
   /** Which pending count, if any, rides as a badge on this item. */
   badge?: 'expenses';
@@ -22,12 +24,12 @@ interface NavSource {
 }
 
 export const NAV_ITEMS: NavSource[] = [
-  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/dashboard', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard },
   { href: '/grants', label: 'Grants', icon: LayoutGrid },
   { href: '/money', label: 'Money', icon: Wallet, badge: 'expenses' },
   { href: '/sponsors', label: 'Sponsors', icon: Handshake },
   { href: '/team', label: 'Team', icon: Users },
-  { href: '/admin', label: 'Admin', icon: ShieldCheck, adminOnly: true }
+  { href: '/admin', label: 'Admin', hideOnMobile: true, icon: ShieldCheck, adminOnly: true }
 ];
 
 export function visibleNavItems(isAdmin: boolean): NavSource[] {
@@ -43,9 +45,11 @@ export function visibleNavItems(isAdmin: boolean): NavSource[] {
  */
 export function navItems(): NavItem[] {
   return NAV_ITEMS.filter((item) => !item.adminOnly || cacao.currentUser.role === 'admin').map(
-    ({ href, label, icon, badge }) => ({
+    ({ href, label, mobileLabel, hideOnMobile, icon, badge }) => ({
       href,
       label,
+      mobileLabel,
+      hideOnMobile,
       icon,
       badge: badge === 'expenses' ? cacao.metrics.pendingExpensesCount : undefined
     })

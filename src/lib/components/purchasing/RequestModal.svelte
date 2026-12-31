@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { phone } from '$lib/components/shared/viewport';
   import { untrack } from 'svelte';
   import { Banner, Card, Checkbox, M3Input, M3Modal, M3Select, M3Textarea } from '@frc2064/ui';
   import { ClipboardPaste, Plus, Search, Sparkles, Trash2 } from 'lucide-svelte';
@@ -350,7 +349,8 @@
   {onclose}
   title={initial ? 'Edit item' : 'New purchase request'}
   maxWidth={initial ? 'lg' : 'xl'}
-  description={initial || phone.current ? undefined : 'Group items under a project so mentors can review the batch together while ordering by vendor.'}
+  description={initial ? undefined : 'Group items under a project so mentors can review the batch together while ordering by vendor.'}
+  hideDescriptionOnMobile
 >
   <form class="space-y-4 type-num" onsubmit={submit}>
     {#snippet requestFields()}

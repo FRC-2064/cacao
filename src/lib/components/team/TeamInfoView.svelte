@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { phone } from '$lib/components/shared/viewport';
-  import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { TeamInfoField } from '$lib/types';
   import {
+    ActionMenu,
     M3Modal,
     M3Input,
+    PageHeader,
     SegmentedList,
     SegmentedRow,
     EmptyState
   } from '@frc2064/ui';
+  import { phone } from '@frc2064/ui/viewport';
   import { Plus, Copy, Check, Pencil, Trash2, ChevronUp, ChevronDown, Info } from 'lucide-svelte';
   import { flip } from 'svelte/animate';
   import { listRow } from '@frc2064/ui/motion';
@@ -80,9 +80,10 @@
 
 <!-- PageHeader shows `stat` in preference to `description`, so only one is
      given: the count is on screen anyway, the explanation is not. -->
-<ViewHeader
+<PageHeader
   title="Team info"
   description="The details grant applications keep asking for. Copy them straight into a form."
+  compactMobile
 >
   {#snippet actions()}
     <button
@@ -96,7 +97,7 @@
       <span>Add field</span>
     </button>
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 {#if fields.length === 0}
   <EmptyState
@@ -144,11 +145,11 @@
               {#if isAdmin && phone.current}
                 <ActionMenu
                   label={`Actions for ${field.label}`}
-                  actions={[
+                  items={[
                     { label: 'Edit', icon: Pencil, onclick: () => openEdit(field) },
                     { label: 'Move up', icon: ChevronUp, disabled: i === 0, onclick: () => cacao.moveTeamInfoField(field._id, -1) },
                     { label: 'Move down', icon: ChevronDown, disabled: i === fields.length - 1, onclick: () => cacao.moveTeamInfoField(field._id, 1) },
-                    { label: 'Remove', icon: Trash2, onclick: () => remove(field) }
+                    { label: 'Remove', icon: Trash2, tone: 'danger', onclick: () => remove(field) }
                   ]}
                 />
               {:else if isAdmin}

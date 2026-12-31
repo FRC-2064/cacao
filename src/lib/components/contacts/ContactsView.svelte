@@ -1,11 +1,9 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import type { Contact } from '$lib/types';
   import ContactModal from './ContactModal.svelte';
-  import { Card, Avatar, EmptyState } from '@frc2064/ui';
+  import { Card, Avatar, EmptyState, PageHeader, Directory } from '@frc2064/ui';
   import { Plus, Mail, Phone, Pencil, Contact as ContactIcon } from 'lucide-svelte';
-  import Directory from '$lib/components/shared/Directory.svelte';
 
   let selectedContactForEdit = $state<Contact | null>(null);
   let isAddModalOpen = $state(false);
@@ -17,9 +15,10 @@
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 </script>
 
-<ViewHeader
+<PageHeader
   title="Contacts"
   stat={`${filteredContacts.length} ${filteredContacts.length === 1 ? 'contact' : 'contacts'} in the directory`}
+  compactMobile
 >
   {#snippet actions()}
     <button
@@ -33,7 +32,7 @@
       <span>Add contact</span>
     </button>
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 {#if filteredContacts.length === 0}
   <EmptyState
@@ -42,7 +41,7 @@
     description="Add sponsor liaisons, community partners, and grant officers."
   />
 {:else}
-  <Directory items={filteredContacts} label="Contacts">
+  <Directory items={filteredContacts} itemKey={(c) => c._id} ariaLabel="Contacts">
     {#snippet summary(contact)}
       <div class="flex items-center gap-3">
         <Avatar name={contact.name} tone="primary" />

@@ -204,7 +204,7 @@
 
     <div>
       <span class="field-label mb-2 block">Appearance</span>
-      <ThemePicker {theme} class="view-tabs segmented-full !bg-[var(--color-surface)]" />
+      <ThemePicker {theme} class="segmented-tabs segmented-full !bg-[var(--color-surface)]" />
     </div>
 
     <DeviceSettings />

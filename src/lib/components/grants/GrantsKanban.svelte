@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { phone } from '$lib/components/shared/viewport';
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
+  import { phone } from '@frc2064/ui/viewport';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
     GRANT_COLUMNS,
@@ -10,7 +9,7 @@
   } from '$lib/types';
   import GrantCard from './GrantCard.svelte';
   import { formatUSD } from '$lib/finance/currency';
-  import { StatusPill } from '@frc2064/ui';
+  import { PageHeader, StatusPill } from '@frc2064/ui';
   import { Plus } from 'lucide-svelte';
   import { fly, scale } from 'svelte/transition';
   import { flip } from 'svelte/animate';
@@ -81,7 +80,7 @@
   </select>
 {/snippet}
 
-<ViewHeader title="Grants">
+<PageHeader title="Grants" compactMobile>
   {#snippet actions()}
     {#if !phone.current}{@render assignees()}{/if}
     <button
@@ -95,7 +94,7 @@
       <span>New grant</span>
     </button>
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 {#if phone.current}
   <div class="mb-3 grid grid-cols-2 gap-2">
