@@ -1,22 +1,23 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
-  import MobileFilters from '$lib/components/shared/MobileFilters.svelte';
-  import { phone } from '$lib/components/shared/viewport';
-  import ActionMenu from '$lib/components/shared/ActionMenu.svelte';
+  import { phone } from '@frc2064/ui/viewport';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
+    ActionMenu,
     Banner,
     Card,
     Checkbox,
     EmptyState,
     FilterBar,
+    FilterDrawer,
     FilterPopover,
     M3Select,
+    PageHeader,
     SectionHeader,
     SegmentedList,
     SegmentedRow,
     StatusPill,
+    StatusText,
     Switch
   } from '@frc2064/ui';
   import {
@@ -392,9 +393,10 @@
   }
 </script>
 
-<ViewHeader
+<PageHeader
   title="Purchasing"
   stat={formatUSD(reserved / 100) + ' reserved · ' + (selectedSeasonId ? cacao.selectedSeason : 'All seasons')}
+  compactMobile
 >
   {#snippet actions()}
     {#if hasOlderRequests && !phone.current}
@@ -421,21 +423,22 @@
     {#if phone.current && (hasOlderRequests || !viewer)}
       <ActionMenu
         label="More purchasing actions"
-        actions={[
+        items={[
           ...(!viewer ? [{ label: 'New project', icon: FolderPlus, onclick: () => projectEdit = 'new' }] : []),
           ...(hasOlderRequests ? [{ label: 'Older requests', icon: History, href: '/money' }] : [])
         ]}
       />
     {/if}
   {/snippet}
-</ViewHeader>
+</PageHeader>
 
 <div class="space-y-3 type-num md:space-y-5">
   {#if focus}
     <a class="btn btn-tonal" href="/money?view=purchasing">All purchases</a>
   {:else}
     <FilterBar
-      class="money-search purchasing-tabs"
+      class="money-search"
+      mobileOptions="scroll"
       options={phone.current ? filters.map(({ value, label }) => ({ value, label })) : filters}
       bind:value={tab}
       showSearch
@@ -493,13 +496,13 @@
           {/snippet}
 
           {#if phone.current}
-            <MobileFilters
+            <FilterDrawer
               activeCount={activeFilterCount}
               count={tab === 'requests' ? shownRequests.length : tab === 'buy' ? groups.reduce((n, g) => n + g.length, 0) : orders.length}
               onclear={clearFilters}
             >
               {@render filterControls()}
-            </MobileFilters>
+            </FilterDrawer>
           {:else}
             <FilterPopover activeCount={activeFilterCount} onclear={clearFilters}>
               {@render filterControls()}
@@ -523,22 +526,22 @@
       <section class="space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h2 class={phone.current ? 'type-title-lg' : 'type-headline'}>{group.title}</h2>
               {#if sharedReview && !phone.current}
-                <StatusPill tone="warning" size="sm">Needs review</StatusPill>
+                <StatusText tone="warning" label="Needs review" />
               {/if}
               {#if group.project?.archived}
-                <StatusPill tone="neutral" size="sm">Archived</StatusPill>
+                <StatusText tone="neutral" label="Archived" />
               {/if}
             </div>
-            <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
                 {group.items.length} {group.items.length === 1 ? 'item' : 'items'} · {formatUSD(groupTotal / 100)}
                 {#if group.project?.neededBy} · Target {formatDay(group.project.neededBy)}{/if}
               </p>
               {#if sharedReview && phone.current}
-                <StatusPill tone="warning" size="sm">Needs review</StatusPill>
+                <StatusText tone="warning" label="Needs review" />
               {/if}
             </div>
           </div>
@@ -564,7 +567,7 @@
               </button>
               <ActionMenu
                 label={`More actions for ${group.title}`}
-                actions={[{ label: 'Edit project', icon: Pencil, onclick: () => projectEdit = group.project }]}
+                items={[{ label: 'Edit project', icon: Pencil, onclick: () => projectEdit = group.project }]}
               />
             {/if}
           </div>
@@ -590,12 +593,10 @@
                 .join(' · ')}
             >
               {#snippet trailing()}
-                <div class="flex items-center gap-2.5">
-                  <span class={sharedReview ? 'type-title' : 'type-title hidden sm:inline'}>
-                    {formatUSD((r.quantity * r.unitCents) / 100)}
-                  </span>
+                <div class="text-right">
+                  <p class="type-title">{formatUSD((r.quantity * r.unitCents) / 100)}</p>
                   {#if !sharedReview}
-                    <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
+                    <StatusText tone={pill.tone} label={pill.label} />
                   {/if}
                 </div>
               {/snippet}
@@ -603,10 +604,13 @@
               {#snippet detail()}
                 <div class="space-y-3">
                   <p class="type-title break-words md:hidden">{r.title}</p>
-                  <div class="flex flex-wrap items-center gap-x-4 gap-y-1 type-body-sm" style="color: var(--color-on-surface-variant)">
-                    {#if !sharedReview}
-                      <span class="sm:hidden">Estimate {formatUSD((r.quantity * r.unitCents) / 100)}</span>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
+                    {#if overdue}
+                      <StatusPill tone="error" size="sm">Overdue</StatusPill>
                     {/if}
+                  </div>
+                  <div class="flex flex-wrap items-center gap-x-4 gap-y-1 type-body-sm" style="color: var(--color-on-surface-variant)">
                     {#if r.partNumber}<span>Part # {r.partNumber}</span>{/if}
                     <span>{EXPENSE_CATEGORY_META[r.category].label}</span>
                     {#if r.subsystem}<span>{r.subsystem}</span>{/if}
@@ -705,15 +709,16 @@
                 .join(' · ')}
             </p>
           </div>
-          <div class="flex flex-wrap items-center gap-1.5">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             {#if profile}
               {@const taxMeta = VENDOR_TAX_EXEMPT_META[profile.taxExemptStatus]}
-              <StatusPill tone={taxMeta.tone} size="sm">{taxMeta.label}</StatusPill>
-              {#if profile.accountStatus === 'active'}
-                <StatusPill tone="success" size="sm">
-                  {profile.accountEmail ? profile.accountEmail : 'Team account'}
-                </StatusPill>
-              {/if}
+              <StatusText
+                tone={taxMeta.tone}
+                label={taxMeta.label}
+                fallback={profile.accountStatus === 'active'
+                  ? `${taxMeta.label} · ${profile.accountEmail || 'Team account'}`
+                  : taxMeta.label}
+              />
               {#if profile.quickOrderUrl}
                 <a
                   class="btn btn-text btn-sm"
@@ -735,7 +740,7 @@
                 </button>
               {/if}
             {:else}
-              <StatusPill tone="warning" size="sm">Tax setup needed</StatusPill>
+              <StatusText tone="warning" label="Tax setup needed" />
               {#if admin}
                 <button
                   type="button"
@@ -891,31 +896,31 @@
                 .join(' · ')}
             </p>
           </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <StatusPill tone={outstanding(o) ? 'info' : 'success'} size="sm">
-              {outstanding(o)
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <StatusText
+              tone={outstanding(o) ? 'info' : 'success'}
+              label={outstanding(o)
                 ? `${outstanding(o)} outstanding`
                 : o.cancelledCents
                   ? 'Closed with cancellations'
                   : 'Received'}
-            </StatusPill>
-            {#if admin && o.documentation === 'reconciled'}
-              <StatusPill tone="success" size="sm">Reconciled</StatusPill>
-            {:else}
-              <StatusPill tone={o.payment === 'paid' ? 'success' : o.payment === 'void' ? 'neutral' : 'warning'} size="sm">
-                {o.payment === 'paid'
-                  ? 'Paid'
-                  : o.payment === 'personal'
-                    ? 'Reimbursement due'
-                    : o.payment === 'void'
-                      ? 'Voided'
-                      : 'Unpaid'}
-              </StatusPill>
-              {#if admin && o.documentation === 'missing'}
-                <StatusPill tone="warning" size="sm">Missing receipt</StatusPill>
-              {:else if admin && o.documentation === 'linked'}
-                <StatusPill tone="info" size="sm">Receipt linked</StatusPill>
-              {/if}
+            />
+            <StatusText
+              tone={o.payment === 'paid' ? 'success' : o.payment === 'void' ? 'neutral' : 'warning'}
+              label={o.payment === 'paid'
+                ? 'Paid'
+                : o.payment === 'personal'
+                  ? 'Reimbursement due'
+                  : o.payment === 'void'
+                    ? 'Voided'
+                    : 'Unpaid'}
+            />
+            {#if admin && o.documentation === 'missing'}
+              <StatusText tone="warning" label="Missing receipt" />
+            {:else if admin && o.documentation === 'reconciled'}
+              <StatusText tone="success" label="Reconciled" />
+            {:else if admin && o.documentation === 'linked'}
+              <StatusText tone="info" label="Receipt linked" />
             {/if}
           </div>
         </div>
@@ -1026,14 +1031,19 @@
                 .join(' · ')}
             >
               {#snippet trailing()}
-                <div class="flex flex-wrap items-center justify-end gap-1.5">
-                  <StatusPill tone={taxMeta.tone} size="sm">{taxMeta.label}</StatusPill>
-                  <StatusPill tone={acctMeta.tone} size="sm">{acctMeta.label}</StatusPill>
-                </div>
+                <StatusText
+                  tone={taxMeta.tone}
+                  label={taxMeta.label}
+                  fallback={v.taxExemptExpires ? `Renews ${v.taxExemptExpires}` : `${taxMeta.label} · ${acctMeta.label}`}
+                />
               {/snippet}
 
               {#snippet detail()}
                 <div class="space-y-3">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <StatusPill tone={taxMeta.tone} size="sm">{taxMeta.label}</StatusPill>
+                    <StatusPill tone={acctMeta.tone} size="sm">{acctMeta.label}</StatusPill>
+                  </div>
                   <div class="grid gap-3 sm:grid-cols-2">
                     <div class="space-y-1">
                       <p class="type-label" style="color: var(--color-on-surface-variant)">Account</p>
@@ -1131,8 +1141,8 @@
               subtitle={`${uv.count} ${uv.count === 1 ? 'request or order' : 'requests & orders'}`}
             >
               {#snippet trailing()}
-                <div class="flex items-center gap-2">
-                  <StatusPill tone="warning" size="sm">Not set up</StatusPill>
+                <div class="flex items-center gap-2.5">
+                  <StatusText tone="warning" label="Not set up" />
                   {#if admin}
                     <button
                       type="button"

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { phone } from '$lib/components/shared/viewport';
+  import { phone } from '@frc2064/ui/viewport';
   import { goto } from '$app/navigation';
   import {
     Banner,

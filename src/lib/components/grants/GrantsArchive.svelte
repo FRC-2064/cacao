@@ -1,5 +1,4 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
     GRANT_OUTCOMES,
@@ -7,7 +6,7 @@
     toneToStatusTone,
     type Grant
   } from '$lib/types';
-  import { Card, StatusPill, EmptyState } from '@frc2064/ui';
+  import { Card, PageHeader, StatusPill, EmptyState } from '@frc2064/ui';
   import { formatDay } from '$lib/finance/dates';
   import { formatUSD } from '$lib/finance/currency';
   import { Undo2, ExternalLink, Archive } from 'lucide-svelte';
@@ -49,9 +48,10 @@
   }
 </script>
 
-<ViewHeader
+<PageHeader
   title="Archive"
   stat={`${archived.length} finished · ${usd(cacao.totalAwarded)} awarded`}
+  compactMobile
 />
 
 {#if archived.length === 0}

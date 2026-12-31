@@ -1,5 +1,4 @@
 <script lang="ts">
-  import ViewHeader from '$lib/components/shared/ViewHeader.svelte';
   import { page } from '$app/state';
   import { ConvexError } from 'convex/values';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
@@ -17,11 +16,13 @@
   } from '$lib/receipts/client';
   import { rankReceiptsForOrder, type OrderReceiptMatch } from '$lib/receipts/orderMatch';
   import {
+    PageHeader,
     SectionHeader,
     SegmentedList,
     SegmentedRow,
     SegmentedToggle,
     StatusPill,
+    StatusText,
     Banner,
     Card,
     type StatusTone
@@ -264,7 +265,7 @@
     onchange={(e) => void handleUploadFile(e.currentTarget.files?.[0])}
   />
 
-  <ViewHeader title={pageTitle}>
+  <PageHeader title={pageTitle} compactMobile>
     {#snippet actions()}
       <a class="btn btn-text max-md:!px-2" href={backHref} aria-label={backLabel} title={backLabel}>
         <ArrowLeft size={18} class="md:hidden" /><span class="hidden md:inline">{backLabel}</span>
@@ -300,7 +301,7 @@
         </button>
       {/if}
     {/snippet}
-  </ViewHeader>
+  </PageHeader>
 
   <div class="space-y-4">
     {#if isFiltered}
@@ -519,7 +520,8 @@
         />
       {:else}
         <SegmentedToggle
-          class="view-tabs" ariaLabel="Receipt status"
+          responsive
+          ariaLabel="Receipt status"
           options={[
             { value: 'pending', label: 'Needs review' },
             { value: 'linked', label: 'Linked' },
@@ -556,19 +558,17 @@
                   <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
                     {[
                       r.vendor || r.originalName || 'Uploaded receipt',
-                      r.orderNumber ? 'Order ' + r.orderNumber : ''
+                      r.orderNumber ? 'Order ' + r.orderNumber : '',
+                      r.source === 'upload' ? 'Uploaded' : 'Gmail'
                     ]
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
                 </div>
-                <div class="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 sm:shrink-0 sm:justify-end">
                   {#if match && match.score > 0 && match.label}
-                    <StatusPill tone={matchTone(match)} size="sm">{match.label}</StatusPill>
+                    <StatusText mode="inline" tone={matchTone(match)} label={match.label} />
                   {/if}
-                  <StatusPill tone={r.source === 'upload' ? 'teal' : 'neutral'} size="sm">
-                    {r.source === 'upload' ? 'Uploaded' : 'Gmail'}
-                  </StatusPill>
                   <span class="type-label type-num">
                     {r.date}{r.total !== undefined ? ' · ' + formatUSD(r.total) : ''}
                   </span>

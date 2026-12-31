@@ -6,10 +6,9 @@
     SectionHeader,
     SegmentedList,
     SegmentedRow,
-    StatusPill,
+    StatusText,
     inView
   } from '@frc2064/ui';
-  import { Landmark } from 'lucide-svelte';
 
   interface Props {
     entries: LedgerEntry[];
@@ -123,22 +122,18 @@
                       {entry.title}
                     </span>
                     {#if entry.source === 'hcb'}
-                      <StatusPill
-                        tone="neutral-canvas"
-                        size="sm"
-                        icon={Landmark}
+                      <StatusText
+                        tone="neutral"
+                        label="From Hack Club Bank"
+                        fallback="HCB"
                         title="From Hack Club Bank, never logged here"
-                      >
-                        HCB
-                      </StatusPill>
+                      />
                     {:else if entry.hcbTransactionId}
-                      <StatusPill
+                      <StatusText
                         tone="success"
-                        size="sm"
+                        label="Cleared"
                         title="Logged here and confirmed against the bank"
-                      >
-                        Cleared
-                      </StatusPill>
+                      />
                     {/if}
                     <span
                       class="type-label-sm type-num shrink-0"

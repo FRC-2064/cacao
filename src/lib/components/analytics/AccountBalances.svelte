@@ -2,8 +2,8 @@
   import { EPOCH_DATE, type AccountBalance } from '$lib/finance/balances';
   import { ACCOUNT_META } from '$lib/finance/categories';
   import { formatDay, localDay, todayISO } from '$lib/finance/dates';
-  import { phone } from '$lib/components/shared/viewport';
-  import { SegmentedList, SegmentedRow, StatusPill, MetricTile, SectionHeader, type MetricStatusTone } from '@frc2064/ui';
+  import { phone } from '@frc2064/ui/viewport';
+  import { SegmentedList, SegmentedRow, StatusPill, StatusText, MetricTile, SectionHeader, type MetricStatusTone } from '@frc2064/ui';
 
   interface Props {
     balances: AccountBalance[];
@@ -136,12 +136,12 @@
             <span class="type-title">{meta.label}</span>
             <span class="type-title">{value ?? '—'}</span>
           </div>
-          {#if pill.tone === 'warning' || pill.tone === 'error'}
-            <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
-          {/if}
+          <StatusText label={pill.label} tone={pill.tone} class="mt-0.5" />
           {#snippet detail()}
-            <p class="type-label">{pill.label}</p>
-            <p class="type-body-sm mt-1">{noteFor(bal)}</p>
+            <div class="space-y-1.5">
+              <StatusPill tone={pill.tone} size="sm">{pill.label}</StatusPill>
+              <p class="type-body-sm" style="color: var(--color-on-surface-variant)">{noteFor(bal)}</p>
+            </div>
           {/snippet}
         </SegmentedRow>
       {:else}

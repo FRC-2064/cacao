@@ -133,6 +133,7 @@
   <M3Drawer
     bind:open
     {onclose}
+    mobileBottom
     title={draft.title || 'Grant details'}
     description={`${draft.funder} · Season ${draft.season}`}
   >

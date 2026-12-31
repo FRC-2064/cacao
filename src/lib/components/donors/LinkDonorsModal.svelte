@@ -6,7 +6,7 @@
     type DonorMatchSuggestion,
     type DonorTotals
   } from '$lib/finance/donors';
-  import { M3Modal, M3Input, Checkbox, Card, StatusPill } from '@frc2064/ui';
+  import { M3Modal, M3Input, Checkbox, Card, StatusText } from '@frc2064/ui';
   import { Link2, Search, X } from 'lucide-svelte';
 
   interface Props {
@@ -381,7 +381,7 @@
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
                   {#if option.groupId}
-                    <StatusPill tone="teal" size="sm">Family</StatusPill>
+                    <StatusText label="Family" tone="teal" />
                   {/if}
                   <span class="type-label type-num" style="color: var(--color-on-surface-variant)">
                     {money(option.total)}
@@ -397,7 +397,7 @@
         <p class="field-error" role="alert">{formError}</p>
       {/if}
 
-      <div class="form-actions flex items-center justify-between gap-2 pt-2">
+      <div class="form-actions pt-2">
         {#if editingGroupId}
           <button
             type="button"
@@ -412,8 +412,8 @@
           <div></div>
         {/if}
 
-        <div class="flex items-center gap-2">
-          <button type="button" class="btn btn-text" onclick={onclose} disabled={saving}>
+        <div class="form-actions-end">
+          <button type="button" class="btn btn-text form-actions-cancel" onclick={onclose} disabled={saving}>
             Cancel
           </button>
           <button type="submit" class="btn btn-filled" disabled={!canSubmit}>

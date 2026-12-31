@@ -39,7 +39,7 @@
 {#if isApproved}
   <div class="mb-3 md:mb-4">
     <SegmentedToggle
-      class="view-tabs"
+      responsive
       options={viewOptions}
       value={view}
       onchange={(v) =>
