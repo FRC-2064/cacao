@@ -310,6 +310,7 @@ test('a reimbursement filed under a vendor alias can be linked and then repaid',
 
 test.each([
   ['reimbursed', 'personal_reimbursement', 54, 'R-9', 'already has an expense'],
+  ['reimbursed', 'personal_reimbursement', 54, ' r-9', 'already has an expense'],
   ['approved', 'personal_reimbursement', 53.5, 'r-9', 'same order or receipt number'],
   ['pending_approval', 'other', 53.5, 'R-9', 'same order or receipt number']
 ] as const)(
@@ -339,6 +340,43 @@ test.each([
     ).rejects.toThrow(message);
   }
 );
+
+test('a matching claim on another grant says to correct the grant, which then lets it be linked', async () => {
+  const { t, mentor, studentId, claimed, base } = await setup();
+  const linkedGrantId = await t.run((ctx) =>
+    ctx.db.insert('grants', {
+      title: 'Innovation in FIRST',
+      funder: 'Region 15',
+      amount: 5000,
+      currency: 'USD',
+      status: 'submitted',
+      deadlineType: 'fixed',
+      priority: 'high',
+      seasonId: base.seasonId,
+      requirements: [],
+      order: 0,
+      updatedAt: Date.now()
+    })
+  );
+  const fields = {
+    vendor: base.vendor,
+    seasonId: base.seasonId,
+    title: base.title,
+    category: base.category,
+    status: 'pending_approval',
+    amount: 54,
+    currency: 'USD',
+    paymentMethod: 'personal_reimbursement'
+  } as const;
+  const reimbursementId = await mentor.mutation(api.expenses.add, { ...fields, linkedGrantId });
+  const args = { items: [await claimed(12)], reference: 'G-1', cents: 5400 };
+  await expect(
+    mentor.mutation(p.place, { ...args, personal: { payerId: studentId, date } })
+  ).rejects.toThrow('uses a different grant');
+  await mentor.mutation(api.expenses.update, { id: reimbursementId, ...fields, linkedGrantId: null });
+  await mentor.mutation(p.place, { ...args, reimbursementId });
+  expect(await mentor.query(api.expenses.list, {})).toHaveLength(1);
+});
 
 test('a team purchase recorded under a vendor alias is linked instead of duplicated', async () => {
   const { t, mentor, claimed, base, balance } = await setup();

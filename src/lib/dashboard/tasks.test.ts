@@ -598,6 +598,33 @@ describe('derivePersonalDashboard', () => {
     expect(derive(studentUser, false).actionable).toHaveLength(0);
   });
 
+  it('shows the buyer who proposed a payer change that repayment is waiting, keeping receipt work', () => {
+    const derive = (documentation: PurchaseOrder['documentation']) =>
+      derivePersonalDashboard({
+        user: mentorUser,
+        grants: [],
+        sponsors: [],
+        purchasing: {
+          requests: [],
+          orders: [
+            makeOrder({
+              boughtByMe: true,
+              payment: 'personal',
+              documentation,
+              payerChange: { requestedAt: 1, payerName: 'Sam T', requestedByName: 'Mentor A', mine: true }
+            })
+          ]
+        },
+        today: TODAY
+      });
+    const waiting = derive('linked');
+    expect(waiting.actionable).toHaveLength(0);
+    expect(waiting.waiting).toMatchObject([{ statusLabel: 'Payer change waiting', statusTone: 'warning' }]);
+    const receipt = derive('missing');
+    expect(receipt.actionable).toMatchObject([{ statusLabel: 'Missing receipt', statusTone: 'error' }]);
+    expect(receipt.waiting).toHaveLength(0);
+  });
+
   it('tracks outstanding deliveries of items requested by me and separates due check-ins from in-transit shipments', () => {
     const reqArrived = makeRequest({
       _id: 'req_arrived',
