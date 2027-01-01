@@ -113,7 +113,7 @@
                   <div class="flex shrink-0 items-center gap-1">
                     {#if grant.linkedDepositId}
                       <a
-                        href="/money"
+                        href="/money?view=deposits"
                         class="btn btn-text btn-sm"
                         title="This award is recorded as a deposit"
                         onclick={(e) => e.stopPropagation()}
