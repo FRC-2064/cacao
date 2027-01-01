@@ -160,3 +160,29 @@ describe('sponsor follow-up serialization in cacaoStore', () => {
     expect(harness.calls).toHaveLength(0);
   });
 });
+
+describe('adding a contact from the sponsor form', () => {
+  const person = {
+    name: 'Ann Example',
+    title: 'Owner',
+    email: 'ann@example.org',
+    isPrimary: true,
+    preferredMethod: 'email' as const
+  };
+
+  it("returns the server's id, so the sponsor never points at the optimistic one", async () => {
+    cacao.currentUser = EDITOR;
+    const mutation = vi.spyOn(harness.client, 'mutation').mockResolvedValueOnce('contact_1' as never);
+    expect(await cacao.addContact(person)).toBe('contact_1');
+    mutation.mockRestore();
+  });
+
+  it('returns nothing when the contact was not saved', async () => {
+    cacao.currentUser = EDITOR;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mutation = vi.spyOn(harness.client, 'mutation').mockRejectedValueOnce(new Error('offline'));
+    expect(await cacao.addContact(person)).toBeUndefined();
+    mutation.mockRestore();
+    logged.mockRestore();
+  });
+});

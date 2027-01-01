@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { phone } from '@frc2064/ui/viewport';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { GRANT_STATUS_META, toneToStatusTone, type Grant } from '$lib/types';
@@ -15,11 +16,12 @@
   import { formatUSD } from '$lib/finance/currency';
 
   interface Props {
+    layoutSwitch: Snippet;
     onselectgrant: (grant: Grant) => void;
     onaddgrant: () => void;
   }
 
-  let { onselectgrant, onaddgrant }: Props = $props();
+  let { layoutSwitch, onselectgrant, onaddgrant }: Props = $props();
 
   let sortBy = $state<string | undefined>('amount');
   let sortDir = $state<'asc' | 'desc'>('desc');
@@ -100,8 +102,9 @@
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 </script>
 
-<PageHeader title="Grants list" compactMobile>
+<PageHeader title="Grants" compactMobile>
   {#snippet actions()}
+    {@render layoutSwitch()}
     <button type="button" class="btn btn-tonal max-md:!px-3" aria-label="Export CSV" title="Export CSV" onclick={exportCSV}>
       <Download size={18} />
       <span class="hidden md:inline">Export CSV</span>

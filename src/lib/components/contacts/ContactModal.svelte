@@ -8,9 +8,13 @@
     contact: Contact | null;
     open: boolean;
     onclose: () => void;
+    /** The organization a new contact starts linked to. */
+    initialSponsorId?: string;
+    /** Called with a new contact's id once the server has it. The dialog waits for that. */
+    onsaved?: (contactId: string) => void;
   }
 
-  let { contact, open = $bindable(false), onclose }: Props = $props();
+  let { contact, open = $bindable(false), onclose, initialSponsorId = '', onsaved }: Props = $props();
 
   let name = $state('');
   let title = $state('');
@@ -23,6 +27,7 @@
   let preferredMethod = $state<'email' | 'phone' | 'in_person'>('email');
   let notes = $state('');
   let formError = $state('');
+  let saving = $state(false);
 
   $effect(() => {
     if (contact) {
@@ -39,7 +44,7 @@
       title = '';
       email = '';
       phone = '';
-      sponsorId = '';
+      sponsorId = initialSponsorId;
       isPrimary = true;
       preferredMethod = 'email';
       notes = '';
@@ -52,7 +57,8 @@
     { value: 'in_person', label: 'In-Person Visit / Meeting' }
   ];
 
-  function handleSubmit() {
+  async function handleSubmit() {
+    if (saving) return;
     if (!name.trim() || !email.trim()) {
       formError = 'Please provide a name and email.';
       return;
@@ -72,7 +78,7 @@
         notes: notes.trim() || undefined
       });
     } else {
-      cacao.addContact({
+      const added = cacao.addContact({
         name: name.trim(),
         title: title.trim(),
         email: email.trim(),
@@ -82,6 +88,13 @@
         preferredMethod,
         notes: notes.trim() || undefined
       });
+      if (onsaved) {
+        saving = true;
+        const id = await added;
+        saving = false;
+        if (!id) return;
+        onsaved(id);
+      }
     }
 
     onclose();
@@ -153,9 +166,9 @@
 
       <div class="form-actions-end">
         <button type="button" class="btn btn-text form-actions-cancel" onclick={onclose}>Cancel</button>
-        <button type="submit" class="btn btn-filled">
+        <button type="submit" class="btn btn-filled" disabled={saving}>
           <Save size={18} />
-          <span>{contact ? 'Save changes' : 'Add contact'}</span>
+          <span>{contact ? 'Save changes' : saving ? 'Adding…' : 'Add contact'}</span>
         </button>
       </div>
     </div>
