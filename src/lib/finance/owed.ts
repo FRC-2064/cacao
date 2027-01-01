@@ -32,6 +32,20 @@ export function paidBackOn(e: Expense): string | undefined {
   return e.reimbursedAt ? isoOf(new Date(e.reimbursedAt)) : e.date;
 }
 
+/**
+ * Whether saving this edit records a repayment, and so needs an account and the
+ * day it paid. Claims repaid before the app asked for an account may stay without one.
+ */
+export function recordsRepayment(
+  before: Pick<Expense, 'status' | 'account'> | null | undefined,
+  next: Pick<Expense, 'status' | 'account'>
+): boolean {
+  if (next.status !== 'reimbursed') return false;
+  if (before?.status !== 'reimbursed') return true;
+  const named = (account: Expense['account']) => !!account && account !== 'none';
+  return !named(before.account) && named(next.account);
+}
+
 export interface OwedGroup {
   name?: string;
   /** Approved debt only. */

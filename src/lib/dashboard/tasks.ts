@@ -649,7 +649,7 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
 }
 
 export interface MentorQueueRow {
-  id: 'requests' | 'claims' | 'older' | 'grants' | 'access';
+  id: 'requests' | 'claims' | 'older' | 'receipts' | 'grants' | 'access';
   title: string;
   subtitle: string;
   count: number;
@@ -662,7 +662,11 @@ export interface MentorQueueInput {
   purchasing: { requests: readonly PurchaseRequest[] };
   expenses: readonly Expense[];
   accessRequests: readonly unknown[];
+  /** Receipts waiting in the inbox. The server stops counting just past `MAX_RECEIPTS_SHOWN`. */
+  pendingReceipts: number;
 }
+
+const MAX_RECEIPTS_SHOWN = 50;
 
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -683,6 +687,8 @@ export function deriveMentorQueue(input: MentorQueueInput): MentorQueueRow[] {
   const grants = input.grants.filter(
     (g) => g.status === 'awaiting_approval' && g.assigneeId !== input.user._id
   );
+
+  const receipts = Math.min(input.pendingReceipts, MAX_RECEIPTS_SHOWN);
 
   const soonest = earliestDate(requests.map((r) => r.neededBy));
   const total = (rows: readonly Expense[]) =>
@@ -714,6 +720,16 @@ export function deriveMentorQueue(input: MentorQueueInput): MentorQueueRow[] {
       subtitle: `${total(older)} · Filed in Expenses`,
       count: older.length,
       href: '/money?status=pending_approval'
+    },
+    {
+      id: 'receipts',
+      title:
+        input.pendingReceipts > MAX_RECEIPTS_SHOWN
+          ? `${MAX_RECEIPTS_SHOWN}+ receipts to review`
+          : `${counted(receipts, 'receipt')} to review`,
+      subtitle: 'In the receipt inbox',
+      count: receipts,
+      href: '/money/receipts'
     },
     {
       id: 'grants',

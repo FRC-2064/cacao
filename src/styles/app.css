@@ -29,3 +29,10 @@
     max-width: none;
   }
 }
+
+/* Four Money tabs need 302px at the library's padding, and a 320px phone has 288px. */
+@media (width < 360px) {
+  .segmented.segmented-tabs.money-tabs .segmented-item {
+    padding-inline: 0.25rem;
+  }
+}

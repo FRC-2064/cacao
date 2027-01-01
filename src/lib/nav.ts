@@ -44,7 +44,8 @@ function moneyToReview(): number | undefined {
     grants: [],
     purchasing: cacao.purchasing,
     expenses: cacao.expenses,
-    accessRequests: []
+    accessRequests: [],
+    pendingReceipts: cacao.pendingReceipts
   }).reduce((n, row) => n + row.count, payerChanges);
 }
 

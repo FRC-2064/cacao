@@ -37,7 +37,7 @@ const EXTENSION_FOR_MIME: Record<string, string> = {
 
 export type ReceiptUploadInput = Infer<typeof receiptUploadValidator>;
 
-function isValidIsoDay(day: string | undefined): day is string {
+export function isValidIsoDay(day: string | undefined): day is string {
   if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
   const ms = Date.parse(day + "T12:00:00Z");
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day;
@@ -423,6 +423,22 @@ export const list = query({
       ...result,
       page: result.page.map(summarizeReceipt),
     };
+  },
+});
+
+/** One past the most the dashboard shows, so it can tell "50" from "50+". */
+const PENDING_COUNT_LIMIT = 51;
+
+/** How many receipts wait for review, read up to a bound: each row carries its email text. */
+export const pendingCount = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const rows = await ctx.db
+      .query("receipts")
+      .withIndex("by_status", (q) => q.eq("status", "pending"))
+      .take(PENDING_COUNT_LIMIT);
+    return rows.length;
   },
 });
 
