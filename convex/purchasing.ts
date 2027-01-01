@@ -693,6 +693,20 @@ const paymentFields = {
   existingId: v.optional(v.id("expenses")),
 };
 
+async function assertNotSpent(ctx: MutationCtx, vendor: string, reference: string) {
+  const existing = await ctx.db
+    .query("expenses")
+    .withIndex("by_order_number", (q) => q.eq("orderNumber", reference))
+    .collect();
+  check(
+    !existing.some((e) => key(e.vendor) === key(vendor) && ["purchased", "reimbursed"].includes(e.status)),
+    "This vendor order already has an expense. Link it in Purchasing instead.",
+  );
+}
+
+const orderTitle = (vendor: string, count: number, first: Doc<"purchaseRequests"> | null) =>
+  count === 1 && first ? first.title : `${vendor} order · ${count} requests`;
+
 // Called by both the order form and receipt inbox, in the same transaction as
 // any allocations and receipt link. Only a settled order contributes to spend.
 export async function settleOrder(
@@ -762,22 +776,13 @@ export async function settleOrder(
     }
   } else {
     check(!personal, "Link a reimbursement first.");
-    const existing = await ctx.db
-      .query("expenses")
-      .withIndex("by_order_number", (q) => q.eq("orderNumber", o.reference))
-      .collect();
-    check(
-      !existing.some(
-        (e) => key(e.vendor) === key(o.vendor) && ["purchased", "reimbursed"].includes(e.status),
-      ),
-      "This vendor order already has an expense. Link it in Purchasing instead.",
-    );
+    await assertNotSpent(ctx, o.vendor, o.reference);
     const account = await ctx.db.get("accounts", o.accountId);
     const first = await ctx.db.get("purchaseRequests", lines[0].requestId);
     expenseId = await ctx.db.insert("expenses", {
       ...fields,
       vendor: o.vendor,
-      title: lines.length === 1 && first ? first.title : `${o.vendor} order · ${lines.length} requests`,
+      title: orderTitle(o.vendor, lines.length, first),
       amount: o.estimateCents / 100,
       currency: "USD",
       seasonId: o.seasonId,
@@ -819,6 +824,7 @@ export const place = mutation({
     paidOn: v.optional(v.string()),
     existingId: v.optional(v.id("expenses")),
     reimbursementId: v.optional(v.id("expenses")),
+    personal: v.optional(v.object({ payerId: v.id("users"), date: v.string() })),
   },
   handler: async (ctx, a) => {
     const actor = await requireAdmin(ctx);
@@ -827,7 +833,16 @@ export const place = mutation({
       "Select distinct requests.",
     );
     check(positive(a.cents), "Enter a valid total.");
-    check(!(a.existingId && !a.paidOn) && !(a.reimbursementId && a.paidOn), "Choose one payment method.");
+    check(
+      [a.personal, a.paidOn, a.reimbursementId].filter((m) => m !== undefined).length <= 1 &&
+        !(a.existingId && !a.paidOn),
+      "Choose one payment method.",
+    );
+    if (a.personal) {
+      const payer = await ctx.db.get("users", a.personal.payerId);
+      check(payer && payer.role !== "viewer", "Choose an approved team member who paid.");
+      day(a.personal.date);
+    }
     const requests = await Promise.all(a.items.map((i) => current(ctx, i)));
     const first = requests[0];
     check(first.accountId, "Approve these requests first.");
@@ -858,6 +873,26 @@ export const place = mutation({
       .withIndex("by_reference", (q) => q.eq("referenceKey", referenceKey))
       .first();
     check(!prior, "This vendor order is already recorded.");
+    if (a.personal) {
+      await assertNotSpent(ctx, firstVendor, reference);
+      const filed = await ctx.db
+        .query("expenses")
+        .withIndex("by_season_id", (q) => q.eq("seasonId", first.seasonId))
+        .collect();
+      check(
+        !filed.some(
+          (e) =>
+            !e.purchaseOrderId &&
+            e.paymentMethod === "personal_reimbursement" &&
+            ["pending_approval", "approved"].includes(e.status) &&
+            e.currency === "USD" &&
+            e.category === first.category &&
+            key(byAlias.get(key(e.vendor)) ?? e.vendor) === key(firstVendor) &&
+            (e.finalPaidAmount ?? e.amount) === a.cents / 100,
+        ),
+        "A matching reimbursement already exists. Link it instead.",
+      );
+    }
     const id = await ctx.db.insert("purchaseOrders", {
       reference,
       referenceKey,
@@ -870,7 +905,7 @@ export const place = mutation({
       estimateCents,
       expected: a.expected ? day(a.expected) : undefined,
       totalCents: a.cents,
-      payment: a.reimbursementId ? "personal" : "unpaid",
+      payment: a.reimbursementId || a.personal ? "personal" : "unpaid",
       expenseId: a.reimbursementId,
     });
     for (const [i, r] of requests.entries()) {
@@ -910,6 +945,31 @@ export const place = mutation({
       for await (const receipt of expenseDocs) {
         if (receipt.purchaseOrderId !== id) await ctx.db.patch("receipts", receipt._id, { purchaseOrderId: id });
       }
+    }
+    if (a.personal) {
+      const now = Date.now();
+      // No account until repayment, for the same reason as a linked reimbursement.
+      const expenseId = await ctx.db.insert("expenses", {
+        purchaseOrderId: id,
+        vendor: firstVendor,
+        title: orderTitle(firstVendor, requests.length, first),
+        amount: a.cents / 100,
+        finalPaidAmount: a.cents / 100,
+        currency: "USD",
+        seasonId: first.seasonId,
+        category: first.category,
+        linkedGrantId: first.grantId,
+        requesterId: a.personal.payerId,
+        purchaserId: a.personal.payerId,
+        status: "pending_approval",
+        paymentMethod: "personal_reimbursement",
+        orderNumber: reference,
+        date: a.personal.date,
+        approvedById: actor._id,
+        approvedAt: now,
+        updatedAt: now,
+      });
+      await ctx.db.patch("purchaseOrders", id, { expenseId });
     }
     if (a.paidOn !== undefined) await settleOrder(ctx, actor, id, { ...a, date: a.paidOn });
     await audit(ctx, actor._id, id, "order in cents", String(estimateCents), String(a.cents));

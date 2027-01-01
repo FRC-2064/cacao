@@ -196,6 +196,89 @@ test('a verified personal purchase reserves the actual cost and settles the orig
   ]);
 });
 
+test('a personal card order creates one reimbursement and settles it on repayment', async () => {
+  const { mentor, student, studentId, viewer, claimed, balance } = await setup();
+  const item = await claimed(12);
+  const args = { items: [item], reference: 'R-1', cents: 5400, personal: { payerId: studentId, date } };
+  await expect(student.mutation(p.place, args)).rejects.toThrow('admin');
+  await expect(mentor.mutation(p.place, { ...args, paidOn: date })).rejects.toThrow('Choose one payment method');
+  const viewerId = (await viewer.query(api.users.me, {}))!._id;
+  await expect(
+    mentor.mutation(p.place, { ...args, personal: { payerId: viewerId, date } })
+  ).rejects.toThrow('approved team member');
+  await expect(
+    mentor.mutation(p.place, { ...args, personal: { payerId: studentId, date: '2026-02-30' } })
+  ).rejects.toThrow('valid date');
+  const id = await mentor.mutation(p.place, args);
+  expect(await balance()).toMatchObject({ balance: 1000, pendingOut: 54 });
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([
+    {
+      title: 'Bearing',
+      requesterName: expect.stringContaining('Sam'),
+      purchaserName: expect.stringContaining('Sam'),
+      paymentMethod: 'personal_reimbursement',
+      status: 'pending_approval',
+      amount: 54,
+      finalPaidAmount: 54,
+      date,
+      orderNumber: 'R-1',
+      purchaseOrderId: id
+    }
+  ]);
+  await mentor.mutation(p.pay, { id, date, cents: 5400 });
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0 });
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([{ status: 'reimbursed', account }]);
+});
+
+test.each(['pending_approval', 'approved'] as const)(
+  'a personal card order refuses to duplicate a filed reimbursement that is %s',
+  async (status) => {
+    const { mentor, studentId, claimed, base } = await setup();
+    const item = await claimed(12);
+    const reimbursementId = await mentor.mutation(api.expenses.add, {
+      vendor: ' wcp ',
+      seasonId: base.seasonId,
+      title: base.title,
+      category: base.category,
+      status,
+      amount: 54,
+      currency: 'USD',
+      paymentMethod: 'personal_reimbursement'
+    });
+    const args = { items: [item], reference: 'R-2', cents: 5400 };
+    await expect(
+      mentor.mutation(p.place, { ...args, personal: { payerId: studentId, date } })
+    ).rejects.toThrow('A matching reimbursement already exists. Link it instead.');
+    await mentor.mutation(p.place, { ...args, reimbursementId });
+    expect(await mentor.query(api.expenses.list, {})).toHaveLength(1);
+  }
+);
+
+test('a personal card order refuses a receipt number already recorded as spent', async () => {
+  const { mentor, studentId, claimed, base } = await setup();
+  const item = await claimed(12);
+  await mentor.mutation(api.expenses.add, {
+    vendor: base.vendor,
+    seasonId: base.seasonId,
+    title: base.title,
+    category: base.category,
+    status: 'reimbursed',
+    amount: 54,
+    currency: 'USD',
+    orderNumber: 'R-3',
+    paymentMethod: 'personal_reimbursement'
+  });
+  await expect(
+    mentor.mutation(p.place, {
+      items: [item],
+      reference: 'R-3',
+      cents: 5400,
+      personal: { payerId: studentId, date }
+    })
+  ).rejects.toThrow('already has an expense');
+  expect((await mentor.query(p.list, {})).orders).toHaveLength(0);
+});
+
 test('a receipt settles an unpaid checkout only once and the HCB charge matches the single expense', async () => {
   const { t, mentor, mentorId, claimed, base } = await setup();
   await t.run((ctx) =>
