@@ -5,7 +5,7 @@
   import { formatUSD } from '$lib/finance/currency';
   import { ACCOUNT_META } from '$lib/finance/categories';
   import { todayISO } from '$lib/finance/dates';
-  import { canonicalVendorName, toBuy, vendorKey } from '$lib/finance/purchasing';
+  import { checkoutMatches, toBuy, vendorKey } from '$lib/finance/purchasing';
   import type { PurchaseOrder, PurchaseRequest } from '$lib/types';
   import { api, ref, save, type Id } from './actions';
 
@@ -60,31 +60,12 @@
       .join(' · ');
   });
   const card = $derived(mode === 'card');
-  const personal = $derived(card || mode === 'personal');
-  // The server resolves vendor aliases when it links or blocks a reimbursement.
-  function sameVendor(vendor: string) {
-    if (!personal) return vendorKey(vendor) === vendorKey(first.vendor);
-    const canonical = (name: string) => vendorKey(canonicalVendorName(name, cacao.purchasing.vendors));
-    return canonical(vendor) === canonical(first.vendor);
-  }
-  const matches = $derived(
-    cacao.expenses.filter(
-      (e) =>
-        !e.purchaseOrderId &&
-        sameVendor(e.vendor) &&
-        e.seasonId === first.seasonId &&
-        e.currency === 'USD' &&
-        e.category === first.category &&
-        (!e.linkedGrantId || e.linkedGrantId === first.grantId) &&
-        (e.finalPaidAmount ?? e.amount) === cents / 100 &&
-        (personal
-          ? e.paymentMethod === 'personal_reimbursement' &&
-            ['pending_approval', 'approved'].includes(e.status)
-          : e.status === 'purchased' &&
-            e.account === first.account &&
-            e.paymentMethod !== 'personal_reimbursement')
-    )
+  // A placed order can sit on a different account from the request it came from.
+  const account = placed?.account ?? first.account!;
+  const found = $derived(
+    checkoutMatches(cacao.expenses, { request: first, account, cents, vendors: cacao.purchasing.vendors })
   );
+  const matches = $derived(card || mode === 'personal' ? found.claims : found.payments);
   const match = $derived(matches.find((e) => e._id === selected));
   const paid = $derived(mode === 'paid');
   const payers = $derived(
@@ -156,7 +137,7 @@
       : placed
         ? 'Record payment'
         : 'Record vendor order'}
-  description={first.vendor + ' · ' + ACCOUNT_META[first.account!].label}
+  description={first.vendor + ' · ' + ACCOUNT_META[account].label}
   maxWidth="lg"
 >
   <form onsubmit={submit} class="space-y-4 type-num">
@@ -242,8 +223,17 @@
         </Banner>
       {:else}
         <p class="type-body">
-          This files the reimbursement for them. The total stays reserved until you record the repayment.
+          This files {formatUSD(cents / 100)} to be repaid to
+          <strong>{payers.find((p) => p.value === payerId)?.label ?? 'them'}</strong>. Check the name: it can’t
+          be changed later. The total stays reserved until you record the repayment.
         </p>
+        {#if found.recorded.length}
+          <Banner tone="warning">
+            The same amount from this vendor is already recorded as spent: {found.recorded
+              .map((e) => [e.title, e.date, e.requesterName].filter(Boolean).join(' · '))
+              .join('; ')}. Continue only if this is a separate purchase.
+          </Banner>
+        {/if}
       {/if}
     {/if}
     {#if !correcting && !repaying && (mode === 'personal' || (paid && matches.length))}

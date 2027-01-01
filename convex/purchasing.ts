@@ -66,6 +66,9 @@ function canonicalVendor(raw: string, byAlias: Map<string, string>) {
   return byAlias.get(key(clean)) ?? clean;
 }
 
+// For comparing stored names: never throws on an old or blank one.
+const vendorKey = (raw: string, byAlias: Map<string, string>) => key(byAlias.get(key(raw)) ?? raw);
+
 async function current(ctx: MutationCtx, ref: { id: Id<"purchaseRequests">; version: number }) {
   const r = await ctx.db.get("purchaseRequests", ref.id);
   check(r && r.version === ref.version, "This request has changed. Reopen it and try again.");
@@ -694,13 +697,22 @@ const paymentFields = {
   existingId: v.optional(v.id("expenses")),
 };
 
-async function assertNotSpent(ctx: MutationCtx, vendor: string, reference: string) {
+async function assertNotSpent(
+  ctx: MutationCtx,
+  vendor: string,
+  reference: string,
+  byAlias: Map<string, string>,
+) {
   const existing = await ctx.db
     .query("expenses")
     .withIndex("by_order_number", (q) => q.eq("orderNumber", reference))
     .collect();
   check(
-    !existing.some((e) => key(e.vendor) === key(vendor) && ["purchased", "reimbursed"].includes(e.status)),
+    !existing.some(
+      (e) =>
+        vendorKey(e.vendor, byAlias) === vendorKey(vendor, byAlias) &&
+        ["purchased", "reimbursed"].includes(e.status),
+    ),
     "This vendor order already has an expense. Link it in Purchasing instead.",
   );
 }
@@ -747,6 +759,7 @@ export async function settleOrder(
   };
   await assertRef(ctx, "accounts", o.accountId);
   await assertRef(ctx, "grants", o.grantId);
+  const byAlias = await vendorLookupMap(ctx);
   let expenseId = o.expenseId ?? payment.existingId;
   if (expenseId) {
     const e = await ctx.db.get("expenses", expenseId);
@@ -754,7 +767,8 @@ export async function settleOrder(
       e &&
         e.seasonId === o.seasonId &&
         e.currency === "USD" &&
-        key(e.vendor) === key(o.vendor) &&
+        // An expense already on this order was verified when it was linked.
+        (e.purchaseOrderId === id || vendorKey(e.vendor, byAlias) === vendorKey(o.vendor, byAlias)) &&
         e.category === o.category &&
         (!e.linkedGrantId || e.linkedGrantId === o.grantId) &&
         (e.finalPaidAmount ?? e.amount) === amount,
@@ -777,7 +791,7 @@ export async function settleOrder(
     }
   } else {
     check(!personal, "Link a reimbursement first.");
-    await assertNotSpent(ctx, o.vendor, o.reference);
+    await assertNotSpent(ctx, o.vendor, o.reference, byAlias);
     const account = await ctx.db.get("accounts", o.accountId);
     const first = await ctx.db.get("purchaseRequests", lines[0].requestId);
     expenseId = await ctx.db.insert("expenses", {
@@ -875,23 +889,30 @@ export const place = mutation({
       .first();
     check(!prior, "This vendor order is already recorded.");
     if (a.personal) {
-      await assertNotSpent(ctx, firstVendor, reference);
-      const filed = await ctx.db
+      await assertNotSpent(ctx, firstVendor, reference, byAlias);
+      const season = await ctx.db
         .query("expenses")
         .withIndex("by_season_id", (q) => q.eq("seasonId", first.seasonId))
         .collect();
+      const open = season.filter(
+        (e) =>
+          !e.purchaseOrderId &&
+          ["pending_approval", "approved"].includes(e.status) &&
+          vendorKey(e.vendor, byAlias) === key(firstVendor),
+      );
       check(
-        !filed.some(
+        !open.some(
           (e) =>
-            !e.purchaseOrderId &&
             e.paymentMethod === "personal_reimbursement" &&
-            ["pending_approval", "approved"].includes(e.status) &&
             e.currency === "USD" &&
             e.category === first.category &&
-            key(byAlias.get(key(e.vendor)) ?? e.vendor) === key(firstVendor) &&
             (e.finalPaidAmount ?? e.amount) === a.cents / 100,
         ),
         "A matching reimbursement already exists. Link it instead.",
+      );
+      check(
+        !open.some((e) => e.orderNumber && key(e.orderNumber) === key(reference)),
+        "An open expense already has the same order or receipt number. Correct it in Expenses, then link it.",
       );
     }
     const id = await ctx.db.insert("purchaseOrders", {
