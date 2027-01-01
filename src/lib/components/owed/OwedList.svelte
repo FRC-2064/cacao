@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { HandCoins, Plus } from 'lucide-svelte';
+  import { HandCoins, Plus, Receipt } from 'lucide-svelte';
   import { EmptyState, PageHeader, SectionHeader, SegmentedList, SegmentedRow, StatusText } from '@frc2064/ui';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { formatUSD } from '$lib/finance/currency';
@@ -38,6 +38,25 @@
 
 {#snippet amount(e: Expense)}
   <span class="type-title type-num">{formatUSD(expenseCents(e) / 100)}</span>
+{/snippet}
+
+{#snippet receipts(e: Expense)}
+  {#if admin}
+    {@const order = e.purchaseOrderId ? orders.get(e.purchaseOrderId) : undefined}
+    {#if e.receiptCount || order?.documentation === 'linked' || order?.documentation === 'reconciled'}
+      {@const filter = e.receiptCount ? 'expense=' + encodeURIComponent(e._id) : 'order=' + encodeURIComponent(order!._id)}
+      <a class="btn btn-text btn-sm" href={`/money/receipts?${filter}&from=owed`}>
+        <Receipt size={15} />
+        {e.receiptCount === 1 ? 'View receipt' : e.receiptCount ? `Receipts (${e.receiptCount})` : 'View receipts'}
+        <span class="sr-only"> for {e.title}</span>
+      </a>
+    {/if}
+    {#if e.receiptUrl && /^https:\/\//i.test(e.receiptUrl)}
+      <a class="btn btn-text btn-sm" href={e.receiptUrl} target="_blank" rel="noopener noreferrer">
+        <Receipt size={15} /> External receipt<span class="sr-only"> for {e.title}</span>
+      </a>
+    {/if}
+  {/if}
 {/snippet}
 
 <PageHeader
@@ -80,6 +99,7 @@
               </div>
               <div class="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
                 {@render amount(e)}
+                {@render receipts(e)}
                 {#if e.purchaseOrderId}
                   <a class="btn btn-text btn-sm" href={orderHref(e)}>View order</a>
                 {/if}
@@ -116,7 +136,12 @@
             title={e.title}
             subtitle={[payerName(e), e.vendor, `Paid back ${formatDay(paidBackOn(e))}`].filter(Boolean).join(' · ')}
           >
-            {#snippet trailing()}{@render amount(e)}{/snippet}
+            {#snippet trailing()}
+              <div class="flex flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+                {@render amount(e)}
+                {@render receipts(e)}
+              </div>
+            {/snippet}
           </SegmentedRow>
         {/each}
       </SegmentedList>

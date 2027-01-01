@@ -907,6 +907,14 @@ export interface ReceiptUploadPayload {
 }
 
 /** Summary returned only to mentors. The message body and files are loaded on demand. */
+export interface TeamReceipt {
+  _id: string;
+  date: string;
+  total?: number;
+  expenseId?: string;
+  depositId?: string;
+}
+
 export interface ReceiptSummary {
   purchaseOrderId?: string;
   _id: string;

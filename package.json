@@ -36,8 +36,11 @@
   },
   "dependencies": {
     "@frc2064/ui": "https://github.com/FRC-2064/ui/releases/download/v1.6.0/frc2064-ui-1.6.0.tgz",
+    "@tesseract.js-data/eng": "^1.0.0",
     "convex": "^1.19.4",
     "postal-mime": "^4.2.1",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0",
     "unpdf": "^3.0.0",
     "web-push": "^4.0.0"
   },

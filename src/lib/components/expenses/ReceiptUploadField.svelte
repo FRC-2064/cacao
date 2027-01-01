@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReceiptPrivacy from './ReceiptPrivacy.svelte';
   import { ConvexError } from 'convex/values';
   import type { FunctionReturnType } from 'convex/server';
   import { api } from '../../../../convex/_generated/api';
@@ -11,18 +12,16 @@
     ACCEPTED_RECEIPT_INPUT,
     downloadReceiptOriginal,
     formatFileSize,
-    inspectReceiptFile,
     openReceiptPreview,
     type ParsedReceiptFile
   } from '$lib/receipts/client';
-  import { M3Input, SegmentedList, SegmentedRow, StatusPill } from '@frc2064/ui';
+  import { M3Input, SegmentedList, SegmentedRow } from '@frc2064/ui';
   import {
     Download,
     Eye,
     FileText,
     Image,
     Link2,
-    Mail,
     Sparkles,
     Trash2,
     Upload,
@@ -54,7 +53,7 @@
     expenseId,
     depositId,
     label = 'Receipt or invoice (PDF, photo or email)',
-    helper = 'Stored privately in Cacao — only mentors can open uploaded receipts. PDFs and saved emails auto-fill order details.',
+    helper = 'Review personal details on this device before sharing a copy with mentors.',
     disabled = false,
     hasUnappliedSuggestions = false,
     onparsed,
@@ -68,9 +67,7 @@
   let linkedResult = $state<FunctionReturnType<typeof api.receipts.list>>();
   let busyReceiptId = $state<string | null>(null);
 
-  const readFrom = $derived(
-    parsed?.mimeType === 'application/pdf' ? 'PDF' : parsed?.mimeType === 'message/rfc822' ? 'email' : ''
-  );
+  let pending = $state<File>();
   const isAdmin = $derived(cacao.currentUser.role === 'admin');
   const linkedReceipts = $derived(linkedResult?.page ?? []);
   const shouldShowLinkField = $derived(showLinkInput || Boolean(legacyUrl.trim()));
@@ -99,15 +96,6 @@
     );
   });
 
-  const sizeSummary = $derived.by(() => {
-    if (!file) return '';
-    if (parsed && parsed.compacted && parsed.storedSizeBytes < file.size) {
-      const savedPct = Math.round(((file.size - parsed.storedSizeBytes) / file.size) * 100);
-      return `${formatFileSize(file.size)} → ${formatFileSize(parsed.storedSizeBytes)} (−${savedPct}%)`;
-    }
-    return formatFileSize(file.size);
-  });
-
   const extractedSummary = $derived.by(() => {
     if (!parsed) return '';
     const parts: string[] = [];
@@ -119,23 +107,17 @@
     return parts.join(' · ');
   });
 
-  async function handleFile(chosen: File | null | undefined) {
-    if (!chosen || disabled) return;
+  function handleFile(chosen: File | null | undefined) {
+    if (!chosen || disabled || parsing) return;
     localError = '';
+    pending = chosen;
     parsing = true;
-    try {
-      const inspected = await inspectReceiptFile(chosen);
-      file = chosen;
-      parsed = inspected;
-      onparsed?.(inspected);
-    } catch (e) {
-      file = null;
-      parsed = null;
-      localError = e instanceof Error ? e.message : 'Could not read that file.';
-    } finally {
-      parsing = false;
-      if (inputEl) inputEl.value = '';
-    }
+    if (inputEl) inputEl.value = '';
+  }
+
+  function endReview() {
+    pending = undefined;
+    parsing = false;
   }
 
   function clearFile() {
@@ -220,7 +202,18 @@
     onchange={(e) => void handleFile(e.currentTarget.files?.[0])}
   />
 
-  {#if file}
+  {#if pending}
+    <ReceiptPrivacy
+      source={pending}
+      oncancel={endReview}
+      onready={(copy, details) => {
+        file = copy;
+        parsed = details;
+        endReview();
+        onparsed?.(details);
+      }}
+    />
+  {:else if file}
     <div
       class="rounded-2xl p-3.5 transition-colors"
       style="background: var(--color-surface-container-high)"
@@ -230,10 +223,8 @@
           class="grid h-10 w-10 shrink-0 place-items-center rounded-full"
           style="background: var(--color-primary-container); color: var(--color-on-primary-container)"
         >
-          {#if parsed?.mimeType === 'application/pdf'}
+          {#if file.type === 'application/pdf'}
             <FileText size={18} aria-hidden="true" />
-          {:else if parsed?.mimeType === 'message/rfc822'}
-            <Mail size={18} aria-hidden="true" />
           {:else}
             <Image size={18} aria-hidden="true" />
           {/if}
@@ -243,34 +234,22 @@
           <div class="flex flex-wrap items-center gap-2">
             <p class="type-title truncate">{file.name}</p>
             <span class="type-body-sm type-num" style="color: var(--color-on-surface-variant)">
-              {sizeSummary}
+              {formatFileSize(file.size)}
             </span>
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5">
-            {#if parsing}
-              <StatusPill tone="info" size="sm">Reading file…</StatusPill>
-            {:else if readFrom && extractedSummary}
-              <StatusPill tone="success" size="sm" icon={Sparkles}>Read from {readFrom}</StatusPill>
-            {:else if parsed?.notice}
-              <StatusPill tone="warning" size="sm">Manual entry needed</StatusPill>
-            {:else}
-              <StatusPill tone="info" size="sm">Ready to upload</StatusPill>
-            {/if}
+            <span class="type-label">Reviewed copy</span>
           </div>
 
           {#if extractedSummary}
             <p class="type-body-sm type-num" style="color: var(--color-on-surface-variant)">
               {extractedSummary}
             </p>
-          {:else if parsed?.notice}
-            <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
-              {parsed.notice}
-            </p>
           {/if}
 
           <div class="flex flex-wrap items-center gap-2 pt-0.5">
-            {#if hasUnappliedSuggestions && readFrom && parsed && onapplyall}
+            {#if hasUnappliedSuggestions && parsed && onapplyall}
               <button
                 type="button"
                 class="btn btn-tonal btn-sm"
@@ -278,7 +257,7 @@
                 onclick={() => parsed && onapplyall(parsed)}
               >
                 <Sparkles size={14} aria-hidden="true" />
-                <span>Fill form from {readFrom}</span>
+                <span>Fill form from receipt</span>
               </button>
             {/if}
             <button
@@ -347,7 +326,7 @@
             class="type-body-sm"
             style={dragOver ? 'color: inherit; opacity: 0.85' : 'color: var(--color-on-surface-variant)'}
           >
-            PDF, PNG, JPG, WebP or a saved email (.eml) · PDFs and emails auto-fill details
+            Review and hide personal details before upload
           </p>
         </div>
       </div>
@@ -358,7 +337,7 @@
     </div>
   {/if}
 
-  {#if helper && !localError}
+  {#if helper && !localError && !pending && !file}
     <p class="field-helper">{helper}</p>
   {/if}
 
@@ -438,7 +417,7 @@
       placeholder="https://hcb.hackclub.com/..."
       bind:value={legacyUrl}
       disabled={disabled}
-      helper="Optional external link (e.g. an HCB transaction URL) if you prefer not to upload a file"
+      helper="External links skip redaction. Check who can open the file on the hosting site."
     />
   {/if}
 </div>

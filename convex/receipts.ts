@@ -131,7 +131,7 @@ export async function insertUploadedReceipt(
     .query("receipts")
     .withIndex("by_original", (q) => q.eq("original", upload.storageId))
     .first();
-  if (alreadyUsed) {
+  if (alreadyUsed || await ctx.db.query("receipts").withIndex("by_team_copy", q => q.eq("teamCopy", upload.storageId)).first()) {
     throw new ConvexError("This file is already attached to a receipt.");
   }
 
@@ -186,7 +186,7 @@ export async function insertUploadedReceipt(
     ("fallbackOrderNumber" in target ? target.fallbackOrderNumber?.trim() : "") ||
     ""
   ).slice(0, 120) || undefined;
-  const excerpt = (upload.excerpt ?? "").slice(0, 12000);
+  // Older clients may still send raw receipt text, including addresses. Discard it.
   const notice = upload.notice?.trim().slice(0, 300) || undefined;
 
   const receiptId = await ctx.db.insert("receipts", {
@@ -200,7 +200,7 @@ export async function insertUploadedReceipt(
     subject,
     vendor,
     date,
-    excerpt,
+    excerpt: "",
     total: rawTotal ?? fallbackTotal,
     orderNumber,
     expectedDeliveryDate,
@@ -244,7 +244,9 @@ export async function detachReceipts(
     ? receipts.withIndex("by_expense", (q) => q.eq("expenseId", parent.expenseId))
     : receipts.withIndex("by_deposit", (q) => q.eq("depositId", parent.depositId));
   for (const receipt of await linked.collect()) {
+    if (receipt.teamCopy) await ctx.storage.delete(receipt.teamCopy);
     await ctx.db.patch("receipts", receipt._id, {
+      teamCopy: undefined,
       status: "pending",
       expenseId: undefined,
       depositId: undefined,
@@ -349,6 +351,7 @@ export const remove = mutation({
     if (r.original) {
       await ctx.storage.delete(r.original);
     }
+    if (r.teamCopy) await ctx.storage.delete(r.teamCopy);
     await ctx.db.delete("receipts", id);
     await logAudit(ctx, actorFields(actor), {
       action: "delete",
@@ -487,6 +490,7 @@ export const detail = query({
       excerpt: r.excerpt,
       attachments: r.attachments,
       archived: !!r.original,
+      shared: !!r.teamCopy,
       notice: r.notice,
       source,
       originalName: r.originalName,
@@ -502,15 +506,61 @@ export const detail = query({
   },
 });
 
+// A separate copy is approved explicitly. Never grant team access to an original.
+export const setTeamCopy = mutation({
+  args: { id: v.id("receipts"), copy: v.union(v.id("_storage"), v.null()) },
+  handler: async (ctx, { id, copy }) => {
+    const actor = await requireAdmin(ctx);
+    const r = await ctx.db.get("receipts", id);
+    if (!r || r.status !== "linked" || !r.original || r.source !== "upload")
+      throw new ConvexError("Choose a linked upload.");
+    if (copy) {
+      const meta = await ctx.db.system.get("_storage", copy);
+      if (!meta || !meta.size || meta.size > MAX_RECEIPT_UPLOAD_BYTES ||
+          !["image/jpeg", "application/pdf"].includes(meta.contentType ?? ""))
+        throw new ConvexError("Choose a reviewed JPEG or PDF.");
+      if (await ctx.db.query("receipts").withIndex("by_original", q => q.eq("original", copy)).first() ||
+          await ctx.db.query("receipts").withIndex("by_team_copy", q => q.eq("teamCopy", copy)).first())
+        throw new ConvexError("Use a new, separately reviewed copy.");
+    }
+    if (r.teamCopy) await ctx.storage.delete(r.teamCopy);
+    await ctx.db.patch("receipts", id, { teamCopy: copy ?? undefined });
+    await logAudit(ctx, actorFields(actor), {
+      action: "update", entityType: "system", entityId: id,
+      change: { field: "team receipt", from: r.teamCopy ? "shared" : "private", to: copy ? "shared" : "private" },
+    });
+  },
+});
+
+export const teamCopies = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireWriter(ctx);
+    const copies = await ctx.db.query("receipts")
+      .withIndex("by_team_copy", q => q.gt("teamCopy", undefined)).collect();
+    return copies.filter(r => r.status === "linked" && r.source === "upload" && r.teamCopy)
+      .map(r => ({ _id: r._id, date: r.date, total: r.total, expenseId: r.expenseId, depositId: r.depositId }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+  },
+});
+
 // The HTTP download checks the current role on every request. Never mint a public storage URL.
 export const downloadFile = internalQuery({
-  args: { id: v.string() },
-  handler: async (ctx, { id }) => {
-    if ((await getActor(ctx))?.role !== "admin") return null;
+  args: { id: v.string(), team: v.optional(v.boolean()) },
+  handler: async (ctx, { id, team }) => {
+    const role = (await getActor(ctx))?.role;
+    if (role !== "admin" && !(team && role === "student")) return null;
     const key = ctx.db.normalizeId("receipts", id);
     if (!key) return null;
     const r = await ctx.db.get("receipts", key);
     if (!r?.original) return null;
+    if (team) {
+      if (!r.teamCopy || r.teamCopy === r.original || r.status !== "linked" || r.source !== "upload") return null;
+      const mimeType = (await ctx.db.system.get("_storage", r.teamCopy))?.contentType;
+      if (mimeType !== "application/pdf" && mimeType !== "image/jpeg") return null;
+      return { storageId: r.teamCopy, filename: "receipt" + EXTENSION_FOR_MIME[mimeType],
+        mimeType, encoding: undefined, isUpload: true };
+    }
     const isUpload = (r.source ?? "gmail") === "upload";
     return {
       storageId: r.original,

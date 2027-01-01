@@ -1282,7 +1282,7 @@ class CacaoStore {
     this.expenses = [...this.expenses];
 
     // Convex drops undefined on the wire. Only a present, emptied input
-    // requests removal. Students see blank tracking fields even when populated.
+    // requests removal. Students see blank order and tracking fields even when populated.
     const detail = <K extends keyof Expense>(key: K, visible = true) => {
       if (!visible || !(key in updated)) return updated[key];
       return updated[key] ?? null;
@@ -1292,7 +1292,7 @@ class CacaoStore {
       id: asId<'expenses'>(updated._id),
       ...this.expenseMutationFields(updated),
       notes: detail('notes'),
-      orderNumber: detail('orderNumber'),
+      orderNumber: detail('orderNumber', isAdmin),
       trackingNumber: detail('trackingNumber', isAdmin),
       carrier: detail('carrier', isAdmin),
       expectedDeliveryDate: detail('expectedDeliveryDate'),

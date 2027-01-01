@@ -1,4 +1,6 @@
 <script lang="ts">
+  import TeamReceipts from '$lib/components/expenses/TeamReceipts.svelte';
+  import { cacao } from '$lib/stores/cacaoStore.svelte';
   import Purchasing from '$lib/components/purchasing/Purchasing.svelte';
   import ExpensesList from '$lib/components/expenses/ExpensesList.svelte';
   import DepositsList from '$lib/components/deposits/DepositsList.svelte';
@@ -13,10 +15,10 @@
     { value: 'purchasing', label: 'Purchasing', icon: ShoppingCart },
     { value: 'deposits', label: 'Deposits', icon: Landmark }
   ];
-  const view = $derived(currentTab(['expenses', 'owed', 'purchasing', 'deposits']));
+  const view = $derived(currentTab(['expenses', 'owed', 'purchasing', 'deposits', 'receipts']));
 </script>
 
-<div class="mb-3 md:mt-0 md:mb-4">
+<div class="mb-3 flex flex-wrap items-center gap-2 md:mb-4">
   <SegmentedToggle
     responsive
     class="money-tabs"
@@ -25,9 +27,14 @@
     onchange={(v) => openTab(v, 'expenses')}
     ariaLabel="Money view"
   />
+  {#if cacao.currentUser.role !== 'viewer' && view !== 'receipts'}
+    <a class="btn btn-text btn-sm" href="/money?view=receipts">Team receipts</a>
+  {/if}
 </div>
 
-{#if view === 'expenses'}
+{#if view === 'receipts' && cacao.currentUser.role !== 'viewer'}
+  <TeamReceipts />
+{:else if view === 'expenses' || view === 'receipts'}
   <ExpensesList />
 {:else if view === 'owed'}
   <OwedList />

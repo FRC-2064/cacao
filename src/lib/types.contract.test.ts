@@ -179,6 +179,9 @@ type _AccountConfig = Expect<
   Assignable<Row<FunctionReturnType<typeof api.accounts.list>>, AccountConfig>
 >;
 
+type _TeamReceipt = Expect<Assignable<
+  Row<FunctionReturnType<typeof api.receipts.teamCopies>>, import('$lib/types').TeamReceipt
+>>;
 type _ReceiptSummary = Expect<Assignable<
   Row<FunctionReturnType<typeof api.receipts.list>['page']>, import('$lib/types').ReceiptSummary
 >>;

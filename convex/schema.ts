@@ -20,6 +20,7 @@ import {
 export default defineSchema({
   receipts: defineTable({
     ...receiptFields,
+    teamCopy: v.optional(v.id("_storage")),
     source: v.optional(receiptSourceValidator),
     originalName: v.optional(v.string()),
     originalMimeType: v.optional(receiptMimeTypeValidator),
@@ -34,6 +35,7 @@ export default defineSchema({
     reviewedById: v.optional(v.id("users")),
     reviewedAt: v.optional(v.number()),
   }).index("by_message", ["mailbox", "messageId"]).index("by_status", ["status"])
+    .index("by_team_copy", ["teamCopy"])
     .index("by_purchase_order", ["purchaseOrderId"])
     .index("by_expense", ["expenseId"]).index("by_deposit", ["depositId"])
     .index("by_charge", ["hcbTransactionId"]).index("by_original", ["original"])

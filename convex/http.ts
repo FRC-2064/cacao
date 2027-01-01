@@ -369,7 +369,7 @@ http.route({ path: "/receipts/original", method: "OPTIONS", handler: httpAction(
 http.route({ path: "/receipts/original", method: "GET", handler: httpAction(async (ctx, req) => {
   const url = new URL(req.url);
   const id = url.searchParams.get("id") ?? "";
-  const file = await ctx.runQuery(internal.receipts.downloadFile, { id });
+  const file = await ctx.runQuery(internal.receipts.downloadFile, { id, team: url.searchParams.get("team") === "1" });
   const blob = file && await ctx.storage.get(file.storageId);
   if (!file || !blob) return new Response(null, { status: 404, headers: receiptHeaders() });
   // Emails can carry scripts, so they only ever download.

@@ -365,6 +365,7 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
     { name: 'receipts.generateUploadUrl', gate: 'writer', fn: api.receipts.generateUploadUrl, args: {} },
     { name: 'receipts.attachUpload', gate: 'writer', fn: api.receipts.attachUpload, args: { expenseId, upload: uploadPayload } },
     { name: 'receipts.uploadToInbox', gate: 'admin', fn: api.receipts.uploadToInbox, args: { upload: uploadPayload } },
+    { name: 'receipts.setTeamCopy', gate: 'admin', fn: api.receipts.setTeamCopy, args: { id: uploadedReceiptId, copy: null } },
     { name: 'receipts.remove', gate: 'admin', fn: api.receipts.remove, args: { id: uploadedReceiptId } },
     // The one mutation any authenticated browser may call: it is how a roster
     // row comes into existence in the first place.
@@ -588,6 +589,7 @@ test('an admin passes every gate', async () => {
  */
 test('the gated queries refuse the roles they are meant to', async () => {
   const gated: Array<{ name: string; gate: Gate; fn: AnyQuery; args: Record<string, unknown> }> = [
+    { name: 'receipts.teamCopies', gate: 'writer', fn: api.receipts.teamCopies, args: {} },
     { name: 'receipts.list', gate: 'admin', fn: api.receipts.list, args: {status:'pending', paginationOpts:{numItems:10, cursor:null}} },
     { name: 'receipts.pendingCount', gate: 'admin', fn: api.receipts.pendingCount, args: {} },
     { name: 'receipts.detail', gate: 'admin', fn: api.receipts.detail, args: { id: receiptId } },
@@ -603,7 +605,7 @@ test('the gated queries refuse the roles they are meant to', async () => {
   for (const row of gated) {
     expect(await guardMessageOfQuery(anonymous, row.fn, row.args), row.name).toBe(NOT_SIGNED_IN);
     expect(await guardMessageOfQuery(viewer, row.fn, row.args), row.name).toBe(
-      row.gate === 'admin' ? NOT_AN_ADMIN : null
+      row.gate === 'admin' ? NOT_AN_ADMIN : row.gate === 'writer' ? NOT_A_WRITER : null
     );
     expect(await guardMessageOfQuery(student, row.fn, row.args), row.name).toBe(
       row.gate === 'admin' ? NOT_AN_ADMIN : null

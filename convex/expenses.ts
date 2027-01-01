@@ -75,7 +75,7 @@ export const list = query({
       finalPaidAmount: e.finalPaidAmount, currency: e.currency,
       category: e.category, status: e.status, seasonId: e.seasonId,
       paymentMethod: e.paymentMethod, date: e.date,
-      orderNumber: !e.purchaseOrderId || isAdmin ? e.orderNumber : undefined, expectedDeliveryDate: e.expectedDeliveryDate,
+      expectedDeliveryDate: e.expectedDeliveryDate,
       deliveryStatus: e.deliveryStatus, itemLink: e.itemLink, notes: e.notes,
       taxYear: e.taxYear, linkedGrantId: e.linkedGrantId,
       updatedAt: e.updatedAt,
@@ -117,6 +117,7 @@ export const list = query({
       mine: !!actor && actor._id === (e.purchaserId ?? e.requesterId),
       // A tracking number handed to a carrier's site often reveals the delivery
       // address, and a receipt image usually carries a name. Admin only.
+      orderNumber: isAdmin ? e.orderNumber : undefined,
       trackingNumber: isAdmin ? e.trackingNumber : undefined,
       carrier: isAdmin ? e.carrier : undefined,
       receiptUrl: isAdmin ? e.receiptUrl : undefined,

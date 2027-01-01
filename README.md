@@ -20,7 +20,21 @@ Payment and check-in are independent. An order reaches **Reconciled** only when 
 
 Anyone with edit access can use **Orders → Check in** to enter the number that arrived in this delivery. Leave backordered units outstanding. Mentors can correct counts and return vendor-cancelled items to the buying queue. Reconcile refunds separately.
 
-If you bought something with personal funds, choose **Money → Expenses → Reimbursement**, upload a PDF receipt or photo and confirm the details. A mentor can link that reimbursement when recording the order and mark it repaid in **Orders**. Receipts are compressed in the browser before upload (photos resized to WebP/JPEG, large scanned PDFs compacted, and PDFs losslessly gzipped) and stored privately in Convex storage — only mentors can open or download them.
+If you bought something with personal funds, choose **Money → Expenses → Reimbursement**, upload a PDF receipt or photo and confirm the details. A mentor can link that reimbursement when recording the order and mark it repaid in **Orders**. Only mentors can open the private upload in Cacao.
+
+### Team receipts
+
+A mentor can open a linked upload, choose **Review a copy for the team**, verify each page, then confirm sharing. Keep the merchant, date, items, taxes, total and payment evidence visible. Remove names, personal contact details, card digits and transaction codes. If a date or merchant is missing, get a clearer receipt before relying on it for reimbursement.
+
+Approved students and mentors can open the separate copy from **Money → Team receipts**. **Stop sharing** removes it without changing the private file. It cannot recall downloads. Sharing applies to linked uploads only and is off by default.
+
+### Before uploading a receipt
+
+Review every page. Cacao uses a locally hosted English OCR model for photos and PDFs. It covers likely personal details, but it can miss names, addresses, handwriting, barcodes and payment details. Zoom in and use **Hide an area** to cover anything missed. Verify that the vendor, items and total remain readable. Check autofilled fields, especially public expense information, before saving.
+
+The browser uploads a new JPEG or image-only PDF with the covered pixels replaced. The original filename, photo metadata, PDF text layer and raw OCR text are omitted. Saved emails become plain-text pages without headers or attachments. Choose any needed attachment separately. Inputs are limited to 15 MB and 12 pages, with a 5 MB limit on the reviewed copy.
+
+This review applies to new browser uploads. Existing files, automatic Gmail imports and external links are outside this process. The server checks mentor access on each download. Client-side review cannot guarantee that every sensitive detail was covered.
 
 ## Using Cacao on your phone
 

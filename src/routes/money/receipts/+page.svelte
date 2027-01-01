@@ -11,7 +11,7 @@
   import { formatUSD } from '$lib/finance/currency';
   import {
     ACCEPTED_RECEIPT_INPUT,
-    inspectReceiptFile,
+    type ParsedReceiptFile,
     uploadReceiptToStorage
   } from '$lib/receipts/client';
   import { rankReceiptsForOrder, type OrderReceiptMatch } from '$lib/receipts/orderMatch';
@@ -28,6 +28,7 @@
     type StatusTone
   } from '@frc2064/ui';
   import { Upload, ArrowLeft } from 'lucide-svelte';
+  import ReceiptPrivacy from '$lib/components/expenses/ReceiptPrivacy.svelte';
   import ReceiptReview from '$lib/components/expenses/ReceiptReview.svelte';
 
   let status = $state<ReceiptSummary['status']>('pending');
@@ -106,14 +107,18 @@
           ? 'Linked receipts'
           : 'Receipt inbox'
   );
+  const fromOwed = $derived(isFiltered && page.url.searchParams.get('from') === 'owed');
   const backHref = $derived(
+    fromOwed ? '/money?view=owed' :
     forOrder
       ? `/money?view=purchasing&order=${encodeURIComponent(forOrder)}`
       : order
         ? `/money?view=purchasing&order=${encodeURIComponent(order)}`
         : '/money'
   );
-  const backLabel = $derived(forOrder || order ? 'Back to order' : 'Back to expenses');
+  const backLabel = $derived(
+    fromOwed ? 'Back to owed' : forOrder || order ? 'Back to order' : 'Back to expenses'
+  );
 
   function paymentPill(o: PurchaseOrder): { tone: StatusTone; label: string } {
     if (o.payment === 'paid') return { tone: 'success', label: 'Paid' };
@@ -183,8 +188,20 @@
     );
   });
 
-  async function handleUploadFile(chosen: File | null | undefined) {
-    if (!chosen || uploading) return;
+  let pending = $state<{ file: File; key: string }>();
+  $effect(() => {
+    if (pending && (!mentor || pending.key !== queryKey)) pending = undefined;
+  });
+
+  function handleUploadFile(chosen: File | null | undefined) {
+    if (!chosen || uploading || pending?.key === queryKey) return;
+    pending = { file: chosen, key: queryKey };
+    if (fileInputEl) fileInputEl.value = '';
+  }
+
+  async function uploadReviewed(chosen: File, inspected: ParsedReceiptFile) {
+    if (pending?.key !== queryKey || uploading || !mentor) return;
+    pending = undefined;
     const capturedQueryKey = queryKey;
     if (forOrder && !targetOrderValid) {
       uploadErrorState = {
@@ -208,7 +225,6 @@
     uploading = true;
     uploadErrorState = { key: capturedQueryKey, text: '' };
     try {
-      const inspected = await inspectReceiptFile(chosen);
       if (capturedOrderId && inspected.shipping) {
         uploadErrorState = {
           key: capturedQueryKey,
@@ -275,7 +291,7 @@
           <button
             type="button"
             class="btn btn-filled max-md:!px-3"
-            disabled={uploading}
+            disabled={uploading || pending?.key === queryKey}
             onclick={() => fileInputEl?.click()}
           >
             <Upload size={18} />
@@ -293,7 +309,7 @@
         <button
           type="button"
           class="btn btn-filled max-md:!px-3"
-          disabled={uploading}
+          disabled={uploading || pending?.key === queryKey}
           onclick={() => fileInputEl?.click()}
         >
           <Upload size={18} />
@@ -426,7 +442,11 @@
       />
     {/if}
 
-    {#if showUploadDropzone}
+    {#if pending && pending.key === queryKey}
+      <div class="mx-auto max-w-2xl">
+        <ReceiptPrivacy source={pending.file} upload oncancel={() => pending = undefined} onready={uploadReviewed} />
+      </div>
+    {:else if showUploadDropzone}
       <div
         role="button"
         tabindex="0"
@@ -488,7 +508,7 @@
             >
               {showOrderMode
                 ? 'Stored privately in Cacao and attached as order documentation without recording a payment.'
-                : 'Stored privately in Cacao and compressed automatically before upload. PDFs and saved emails extract vendor, total, date, and order number.'}
+                : 'Review and hide personal details on this device before uploading a copy for mentors.'}
             </p>
           </div>
         </div>

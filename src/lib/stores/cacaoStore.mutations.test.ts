@@ -304,11 +304,12 @@ describe('expense notes and shipping edits', () => {
     });
   });
 
-  it('leaves omitted fields and redacted tracking details untouched', async () => {
+  it('leaves redacted order and tracking details untouched', async () => {
     cacao.currentUser = { ...ADMIN, role: 'student' };
     cacao.expenses = [EXPENSE];
-    const { orderNumber, ...partial } = EXPENSE;
-    await cacao.updateExpense({ ...partial, notes: 'Updated', trackingNumber: undefined, carrier: undefined });
+    await cacao.updateExpense({
+      ...EXPENSE, notes: 'Updated', orderNumber: undefined, trackingNumber: undefined, carrier: undefined
+    });
     const args = argsOf(api.expenses.update);
     expect(args.notes).toBe('Updated');
     expect(args.orderNumber).toBeUndefined();

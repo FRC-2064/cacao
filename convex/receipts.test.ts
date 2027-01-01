@@ -424,16 +424,19 @@ test("student uploads receipt atomically on reimbursement request; mentor can pr
     },
   });
 
-  // Public and student views never leak receiptCount or excerpt.
+  // Keep receipt details private even on standalone reimbursements.
   const [publicExpense] = await t.query(api.expenses.list, {});
+  expect(publicExpense.orderNumber).toBeUndefined();
   expect(publicExpense.receiptCount).toBeUndefined();
   expect(JSON.stringify(publicExpense)).not.toContain("Private billing address");
 
   const [studentExpense] = await student.query(api.expenses.list, {});
+  expect(studentExpense.orderNumber).toBeUndefined();
   expect(studentExpense.receiptCount).toBeUndefined();
 
   // Mentor sees the linked count and full detail without raw uploadedById.
   const [adminExpense] = await mentor.query(api.expenses.list, {});
+  expect(adminExpense.orderNumber).toBe("1234567890");
   expect(adminExpense.receiptCount).toBe(1);
 
   const linked = await mentor.query(api.receipts.list, {
@@ -454,6 +457,7 @@ test("student uploads receipt atomically on reimbursement request; mentor can pr
 
   const detail = await mentor.query(api.receipts.detail, { id: linked.page[0]._id });
   expect(detail.source).toBe("upload");
+  expect(detail.excerpt).toBe("");
   expect(detail.gmailUrl).toBeUndefined();
   expect(detail.uploadedByName).toBe("Levi F");
   expect((detail as Record<string, unknown>).uploadedById).toBeUndefined();
@@ -584,6 +588,18 @@ test("mentor inbox upload creates expense with expected delivery date; deposit u
   });
   expect(depositReceipts.page).toHaveLength(1);
   expect(depositReceipts.page[0].originalName).toBe("deposit-slip.png");
+  const id = depositReceipts.page[0]._id;
+  const preview = `/receipts/original?id=${id}&disposition=inline`;
+  const viewer = t.withIdentity({ tokenIdentifier: "viewer" });
+  await viewer.mutation(api.auth.ensureUser, {});
+  for (const runner of [t, viewer]) {
+    await expect(runner.query(api.receipts.detail, { id })).rejects.toThrow();
+    expect((await runner.fetch(preview)).status).toBe(404);
+  }
+  const photo = await mentor.fetch(preview);
+  expect(photo.headers.get("Content-Type")).toBe("image/png");
+  expect(photo.headers.get("Cache-Control")).toContain("no-store");
+  expect(await photo.text()).toBe("fake-png-bytes");
 });
 
 test("gzipped uploads stream compressed to gzip-capable browsers, decompress for plain clients, and enforce the 5 MB cap", async () => {
@@ -740,4 +756,48 @@ test("only mentors can count the receipt inbox, and the count is bounded", async
   for (let i = 0; i < 60; i++)
     await t.mutation(internal.receipts.ingest, { ...sample, messageId: `m${i}` });
   expect(await mentor.query(api.receipts.pendingCount, {})).toBe(51);
+});
+
+test("team copies are separately approved, role checked on each request and revocable", async () => {
+  const { t, mentor } = await setup();
+  const student = t.withIdentity({ tokenIdentifier: "student-copy" });
+  const viewer = t.withIdentity({ tokenIdentifier: "viewer-copy" });
+  const user = await student.mutation(api.auth.ensureUser, {});
+  await viewer.mutation(api.auth.ensureUser, {});
+  const { id, original, copy } = await t.run(async ctx => {
+    await ctx.db.patch("users", user, { role: "student" });
+    const original = await ctx.storage.store(new Blob(["private"], { type: "application/pdf" }));
+    const copy = await ctx.storage.store(new Blob(["reviewed"], { type: "application/pdf" }));
+    // convex-test omits contentType from _storage even for typed blobs.
+    for (const file of [original, copy]) {
+      await (ctx.db as unknown as { patch(id: string, fields: { contentType: string }): Promise<void> })
+        .patch(file, { contentType: "application/pdf" });
+    }
+    const id = await ctx.db.insert("receipts", {
+      ...sample, messageId: "test-copy", original, source: "upload", originalMimeType: "application/pdf",
+      originalName: "personal.pdf", status: "linked", hcbTransactionId: "txn_test"
+    });
+    return { id, original, copy };
+  });
+  const url = "/receipts/original?id=" + id;
+  const shared = url + "&team=1&disposition=inline";
+  expect((await student.fetch(shared)).status).toBe(404);
+  await expect(student.mutation(api.receipts.setTeamCopy, { id, copy })).rejects.toThrow();
+  await expect(mentor.mutation(api.receipts.setTeamCopy, { id, copy: original })).rejects.toThrow();
+  await mentor.mutation(api.receipts.setTeamCopy, { id, copy });
+  for (const runner of [t, viewer]) {
+    await expect(runner.query(api.receipts.teamCopies, {})).rejects.toThrow();
+    expect((await runner.fetch(shared)).status).toBe(404);
+  }
+  expect(await student.query(api.receipts.teamCopies, {})).toEqual([{ _id: id, date: sample.date, total: sample.total }]);
+  const response = await student.fetch(shared);
+  expect(response.headers.get("Cache-Control")).toContain("no-store");
+  expect(await response.text()).toBe("reviewed");
+  expect((await student.fetch(url)).status).toBe(404);
+  await t.run(ctx => ctx.db.patch("users", user, { role: "viewer" }));
+  expect((await student.fetch(shared)).status).toBe(404);
+  await mentor.mutation(api.receipts.setTeamCopy, { id, copy: null });
+  expect((await mentor.fetch(shared)).status).toBe(404);
+  expect(await (await mentor.fetch(url)).text()).toBe("private");
+  expect(await t.run(ctx => ctx.db.system.get("_storage", copy))).toBeNull();
 });

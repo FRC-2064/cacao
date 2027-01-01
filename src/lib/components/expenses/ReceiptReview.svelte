@@ -17,6 +17,7 @@
   import { formatUSD, parseMoneyInput } from '$lib/finance/currency';
   import { seasonForDate } from '$lib/finance/dates';
   import {
+    uploadReceiptToStorage,
     downloadReceiptOriginal,
     fetchReceiptOriginal,
     openReceiptPreview
@@ -29,6 +30,7 @@
     rankOrdersForReceipt,
     vendorsMatch
   } from '$lib/receipts/orderMatch';
+  import ReceiptPrivacy from './ReceiptPrivacy.svelte';
   import { M3Modal, M3Select, M3Input, Banner, Card, StatusPill } from '@frc2064/ui';
   import { Download, Eye, Trash2 } from 'lucide-svelte';
 
@@ -254,6 +256,39 @@
       }
     )
   );
+
+  let reviewing = $state<File>();
+
+  async function prepareTeamCopy() {
+    busy = true;
+    error = '';
+    try {
+      const { blob } = await fetchReceiptOriginal(id);
+      reviewing = new File([blob], detail?.originalName ?? 'receipt', { type: blob.type });
+    } catch {
+      error = 'Could not prepare the receipt for review.';
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function setTeamCopy(file: File | null) {
+    reviewing = undefined;
+    if (!client || !confirm(file
+      ? 'Share this reviewed copy with all approved students and mentors? They can save a copy.'
+      : 'Stop sharing this receipt? Previously saved copies cannot be recalled.')) return;
+    busy = true;
+    error = '';
+    try {
+      const copy = file ? (await uploadReceiptToStorage(file)).storageId as Id<'_storage'> : null;
+      await client.mutation(api.receipts.setTeamCopy, { id, copy });
+      cacao.showToast(copy ? 'Team copy shared' : 'Team copy removed');
+    } catch {
+      error = 'Could not change sharing. Check your connection and try again.';
+    } finally {
+      busy = false;
+    }
+  }
 
   async function viewOriginal() {
     busy = true;
@@ -507,6 +542,28 @@
           {/if}
         {/if}
       </div>
+    {/if}
+
+    {#if r.status === 'linked' && isUpload && detail?.archived}
+      {#if reviewing}
+        <ReceiptPrivacy team source={reviewing} oncancel={() => reviewing = undefined} onready={setTeamCopy} />
+      {:else}
+        <div class="flex flex-wrap gap-2">
+          {#if detail.shared}
+            <button type="button" class="btn btn-tonal btn-sm" disabled={busy}
+              onclick={() => openReceiptPreview(id, 'receipt', true).catch(() => error = 'Could not open the team copy.')}>
+              View team copy
+            </button>
+            <button type="button" class="btn btn-text btn-sm" disabled={busy} onclick={() => setTeamCopy(null)}>
+              Stop sharing
+            </button>
+          {:else}
+            <button type="button" class="btn btn-tonal btn-sm" disabled={busy} onclick={prepareTeamCopy}>
+              Review a copy for the team
+            </button>
+          {/if}
+        </div>
+      {/if}
     {/if}
 
     {#if r.status === 'pending' && targetOrder}
