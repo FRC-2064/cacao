@@ -725,13 +725,13 @@ async function assertNotSpent(
   reference: string,
   byAlias: Map<string, string>,
 ) {
-  const existing = await ctx.db
-    .query("expenses")
-    .withIndex("by_order_number", (q) => q.eq("orderNumber", reference))
-    .collect();
+  // Typed by hand, so the exact-match index would miss "r-1" against "R-1".
+  const existing = await ctx.db.query("expenses").collect();
   check(
     !existing.some(
       (e) =>
+        e.orderNumber &&
+        key(e.orderNumber) === key(reference) &&
         vendorKey(e.vendor, byAlias) === vendorKey(vendor, byAlias) &&
         ["purchased", "reimbursed"].includes(e.status),
     ),
@@ -922,15 +922,20 @@ export const place = mutation({
           ["pending_approval", "approved"].includes(e.status) &&
           vendorKey(e.vendor, byAlias) === key(firstVendor),
       );
+      const claims = open.filter(
+        (e) =>
+          e.paymentMethod === "personal_reimbursement" &&
+          e.currency === "USD" &&
+          e.category === first.category &&
+          (e.finalPaidAmount ?? e.amount) === a.cents / 100,
+      );
       check(
-        !open.some(
-          (e) =>
-            e.paymentMethod === "personal_reimbursement" &&
-            e.currency === "USD" &&
-            e.category === first.category &&
-            (e.finalPaidAmount ?? e.amount) === a.cents / 100,
-        ),
+        !claims.some((e) => !e.linkedGrantId || e.linkedGrantId === first.grantId),
         "A matching reimbursement already exists. Link it instead.",
+      );
+      check(
+        !claims.length,
+        "A matching reimbursement uses a different grant. Correct its grant in Expenses, then link it.",
       );
       check(
         !open.some((e) => e.orderNumber && key(e.orderNumber) === key(reference)),
