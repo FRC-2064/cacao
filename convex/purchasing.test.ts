@@ -525,6 +525,53 @@ test('a payer change takes effect only when a different mentor approves it', asy
   await expect(mentor.mutation(p.proposePayer, { id, payerId: mentorId })).rejects.toThrow('awaiting repayment');
 });
 
+test('a team-paid order moves to owed only when a different mentor approves it', async () => {
+  const { t, mentor, mentorId, other, student, studentId, claimed, balance } = await setup();
+  const id = await mentor.mutation(p.place, {
+    items: [await claimed(12)],
+    reference: 'P-9',
+    cents: 5400,
+    paidOn: date
+  });
+  const order = async () => (await mentor.query(p.list, {})).orders[0];
+  const expense = async () => (await mentor.query(api.expenses.list, {}))[0];
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0 });
+
+  // Sam requested the part, and can still be the one who paid for it.
+  await expect(student.mutation(p.proposePayer, { id, payerId: studentId })).rejects.toThrow('admin');
+  await mentor.mutation(p.proposePayer, { id, payerId: studentId });
+  expect(await order()).toMatchObject({ payment: 'paid', payerChange: { payerName: 'Sam' } });
+  const correction = { id, previousCents: 5400, previousDate: date, cents: 5000, date };
+  await expect(mentor.mutation(p.correctPayment, correction)).rejects.toThrow('payer change');
+
+  const approve = { id, requestedAt: (await order()).payerChange!.requestedAt, approve: true };
+  await expect(mentor.mutation(p.reviewPayer, approve)).rejects.toThrow('Another mentor');
+  await other.mutation(p.reviewPayer, { ...approve, approve: false });
+  expect((await order()).payment).toBe('paid');
+  expect(await expense()).toMatchObject({ status: 'purchased', account });
+
+  await mentor.mutation(p.proposePayer, { id, payerId: mentorId });
+  await other.mutation(p.reviewPayer, { ...approve, requestedAt: (await order()).payerChange!.requestedAt });
+  expect((await order()).payment).toBe('personal');
+  const owed = await expense();
+  expect(owed).toMatchObject({
+    status: 'pending_approval',
+    paymentMethod: 'personal_reimbursement',
+    requesterName: 'Mentor',
+    purchaserName: 'Mentor'
+  });
+  expect(owed.account).toBeUndefined();
+  expect(await balance()).toMatchObject({ balance: 1000, projected: 946, pendingOut: 54 });
+  const log = (await t.run((ctx) => ctx.db.query('auditLogs').collect())).filter((e) => e.change?.field === 'payer');
+  expect(log.at(-1)?.change).toEqual({ field: 'payer', from: 'Team account', to: 'Mentor' });
+
+  await mentor.mutation(p.pay, { id, date, cents: 5400 });
+  expect(await expense()).toMatchObject({ status: 'reimbursed', account });
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0 });
+  // Already repaid: it cannot be owed a second time.
+  await expect(mentor.mutation(p.proposePayer, { id, payerId: studentId })).rejects.toThrow('awaiting repayment');
+});
+
 test('a payer change can be withdrawn or declined, and lapses if the payer loses access', async () => {
   const { t, mentor, mentorId, other, studentId, claimed } = await setup();
   const id = await mentor.mutation(p.place, {

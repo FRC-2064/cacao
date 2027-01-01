@@ -543,7 +543,7 @@ describe('derivePersonalDashboard', () => {
     // Delivered order needing repayment only omits misleading parts-needed/delivery dates.
     expect(mentorResult.actionable[1]).toMatchObject({
       id: 'order:ord_personal',
-      statusLabel: 'Reimbursement due',
+      statusLabel: 'Owed',
       secondaryBadge: undefined,
       dueDate: undefined,
       dueLabel: undefined,
@@ -692,7 +692,7 @@ describe('derivePersonalDashboard', () => {
     expect(result.actionable[0]).toMatchObject({
       id: 'order:ord_arrived',
       title: '2 × NEO Vortex',
-      statusLabel: 'Check in',
+      statusLabel: 'Confirm arrival',
       dueUrgency: 'overdue',
       target: { type: 'link', href: '/money?view=purchasing&order=ord_arrived' }
     });
@@ -833,7 +833,7 @@ describe('derivePersonalDashboard', () => {
     });
 
     expect(result.actionable.map((t) => ({ id: t.id, status: t.statusLabel, dueLabel: t.dueLabel }))).toEqual([
-      { id: 'order:ord_due_no_eta', status: 'Check in', dueLabel: 'Due today' },
+      { id: 'order:ord_due_no_eta', status: 'Confirm arrival', dueLabel: 'Due today' },
       { id: 'sponsor:sp_active', status: 'Follow up', dueLabel: 'Jan 20, 2027' },
       { id: 'order:ord_missing_doc', status: 'Missing receipt', dueLabel: undefined }
     ]);

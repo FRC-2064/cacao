@@ -32,6 +32,7 @@
     ExternalLink,
     FolderPlus,
     PackageCheck,
+    PackageX,
     Pencil,
     Plus,
     ShoppingCart,
@@ -63,15 +64,20 @@
   import RequestModal from './RequestModal.svelte';
   import ReviewModal from './ReviewModal.svelte';
   import CheckoutModal from './CheckoutModal.svelte';
-  import ReceiveModal from './ReceiveModal.svelte';
+  import CancelItemModal from './CancelItemModal.svelte';
   import AccountModal from './AccountModal.svelte';
   import PayerModal from './PayerModal.svelte';
   import VendorModal from './VendorModal.svelte';
   import ProjectModal from './ProjectModal.svelte';
-  import { api, ref, save } from './actions';
+  import { api, ref, save, type Id } from './actions';
 
   const hasOlderRequests = $derived(
-    cacao.expenses.some((e) => !e.purchaseOrderId && ['pending_approval', 'approved'].includes(e.status))
+    cacao.expenses.some(
+      (e) =>
+        !e.purchaseOrderId &&
+        e.paymentMethod !== 'personal_reimbursement' &&
+        ['pending_approval', 'approved'].includes(e.status)
+    )
   );
   const admin = $derived(cacao.currentUser.role === 'admin');
   const viewer = $derived(cacao.currentUser.role === 'viewer');
@@ -121,7 +127,7 @@
   let checkout = $state<{ items: PurchaseRequest[]; order?: PurchaseOrder }>();
   let payerEdit = $state<PurchaseOrder>();
   let accountEdit = $state<{ request?: PurchaseRequest; order?: PurchaseOrder }>();
-  let receiving = $state<{ request: PurchaseRequest; line: PurchaseLine }>();
+  let cancelling = $state<{ request: PurchaseRequest; line: PurchaseLine }>();
   let vendorEdit = $state<{ vendor?: PurchaseVendor; initialName?: string } | undefined>();
   let projectEdit = $state<PurchaseProject | 'new' | undefined>();
   let error = $state('');
@@ -170,7 +176,7 @@
   const outstanding = (o: PurchaseOrder) => o.lines.reduce((n, l) => n + l.quantity - l.received, 0);
   const needsPayment = (o: PurchaseOrder) => o.payment === 'personal' || o.payment === 'unpaid';
   const missingReceipt = (o: PurchaseOrder) => admin && o.documentation === 'missing';
-  const orderOpen = (o: PurchaseOrder) => outstanding(o) > 0 || needsPayment(o) || missingReceipt(o);
+  const orderOpen = (o: PurchaseOrder) => outstanding(o) > 0 || needsPayment(o) || missingReceipt(o) || !!o.payerChange;
 
   const activeFilterCount = $derived(
     (projectFilter !== 'all' ? 1 : 0) +
@@ -434,6 +440,21 @@
     }
     triggerDownload(result.filename, result.content);
     cacao.showToast(`Exported ${result.rowCount} lines (${result.totalUnits} units) to ${result.filename}`);
+  }
+
+  async function confirmArrival(line: PurchaseLine, arrived: boolean) {
+    if (busy) return;
+    busy = true;
+    error = await save(
+      (c) =>
+        c.mutation(api.purchasing.receive, {
+          id: line._id as Id<'purchaseLines'>,
+          previous: line.received,
+          received: arrived ? line.quantity : 0
+        }),
+      arrived ? 'Marked as arrived' : 'Marked as not arrived'
+    );
+    busy = false;
   }
 
   async function claim(r: PurchaseRequest) {
@@ -1052,7 +1073,7 @@
               label={o.payment === 'paid'
                 ? 'Paid'
                 : o.payment === 'personal'
-                  ? 'Reimbursement due'
+                  ? 'Owed'
                   : o.payment === 'void'
                     ? 'Voided'
                     : 'Unpaid'}
@@ -1085,7 +1106,7 @@
               {o.payment === 'paid'
                 ? 'Correct payment'
                 : o.payment === 'personal'
-                  ? 'Record repayment'
+                  ? 'Mark paid back'
                   : 'Record payment'}
             </button>
           {/if}
@@ -1122,21 +1143,55 @@
             {@const projName = r.projectId ? projectsById.get(r.projectId)?.name : undefined}
             <SegmentedRow
               class="purchase-item"
-              title={`${r.title} · ${l.received} of ${l.quantity} received${l.cancelled ? ` · ${l.cancelled} cancelled` : ''}`}
-              subtitle={[r.partNumber, projName ?? r.subsystem, r.requesterName, 'Due ' + r.neededBy]
+              title={[l.quantity && `${l.quantity} × ${r.title}`, !l.quantity && r.title, l.cancelled && `${l.cancelled} cancelled`]
+                .filter(Boolean)
+                .join(' · ')}
+              subtitle={[
+                // Partial counts can no longer be entered, but older ones are still true.
+                l.received > 0 && l.received < l.quantity && `${l.received} already arrived`,
+                r.partNumber, projName ?? r.subsystem, r.requesterName, 'Due ' + r.neededBy]
                 .filter(Boolean)
                 .join(' · ')}
             >
               {#snippet trailing()}
-                {#if !viewer && l.quantity && (admin || l.received < l.quantity)}
-                  <button
-                    type="button"
-                    class="btn btn-tonal btn-sm"
-                    onclick={() => (receiving = { request: r, line: l })}
-                  >
-                    <PackageCheck size={15} />
-                    <span>{l.received === l.quantity ? 'Correct' : 'Check in'}</span>
-                  </button>
+                {#if l.quantity && l.received === l.quantity}
+                  <span class="flex items-center gap-2">
+                    <StatusText tone="success" label="Arrived" />
+                    {#if admin}
+                      <button
+                        type="button"
+                        class="btn btn-text btn-sm"
+                        disabled={busy}
+                        aria-label={`Undo arrival of ${r.title}`}
+                        onclick={() => confirmArrival(l, false)}>Undo</button
+                      >
+                    {/if}
+                  </span>
+                {:else if !viewer && l.quantity}
+                  <span class="flex items-center gap-1">
+                    <button
+                      type="button"
+                      class="btn btn-tonal btn-sm"
+                      disabled={busy}
+                      aria-label={`Got it: ${r.title}`}
+                      onclick={() => confirmArrival(l, true)}
+                    >
+                      <PackageCheck size={15} />
+                      <span>Got it</span>
+                    </button>
+                    {#if admin}
+                      <ActionMenu
+                        label={`More actions for ${r.title}`}
+                        items={[
+                          {
+                            label: 'Vendor cancelled it',
+                            icon: PackageX,
+                            onclick: () => (cancelling = { request: r, line: l })
+                          }
+                        ]}
+                      />
+                    {/if}
+                  </span>
                 {/if}
               {/snippet}
             </SegmentedRow>
@@ -1348,6 +1403,10 @@
   <CheckoutModal
     {...checkout}
     onclose={() => (checkout = undefined)}
+    onpersonal={(order) => {
+      checkout = undefined;
+      payerEdit = order;
+    }}
     onsaved={(orderId) => {
       checkout = undefined;
       if (focusedOrder) return;
@@ -1372,8 +1431,8 @@
 {#if accountEdit && admin}
   <AccountModal {...accountEdit} onclose={() => (accountEdit = undefined)} />
 {/if}
-{#if receiving && !viewer}
-  <ReceiveModal {...receiving} onclose={() => (receiving = undefined)} />
+{#if cancelling && admin}
+  <CancelItemModal {...cancelling} onclose={() => (cancelling = undefined)} />
 {/if}
 {#if vendorEdit && admin}
   <VendorModal
