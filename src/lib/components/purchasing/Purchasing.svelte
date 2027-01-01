@@ -34,7 +34,8 @@
     PackageCheck,
     Pencil,
     Plus,
-    ShoppingCart
+    ShoppingCart,
+    Wallet
   } from 'lucide-svelte';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { ACCOUNT_META, EXPENSE_CATEGORY_META } from '$lib/finance/categories';
@@ -63,6 +64,8 @@
   import ReviewModal from './ReviewModal.svelte';
   import CheckoutModal from './CheckoutModal.svelte';
   import ReceiveModal from './ReceiveModal.svelte';
+  import AccountModal from './AccountModal.svelte';
+  import PayerModal from './PayerModal.svelte';
   import VendorModal from './VendorModal.svelte';
   import ProjectModal from './ProjectModal.svelte';
   import { api, ref, save } from './actions';
@@ -116,6 +119,8 @@
   let edit = $state<{ request?: PurchaseRequest; initialProjectId?: string } | undefined>();
   let review = $state<{ request?: PurchaseRequest; batch?: { title: string; requests: PurchaseRequest[] } }>();
   let checkout = $state<{ items: PurchaseRequest[]; order?: PurchaseOrder }>();
+  let payerEdit = $state<PurchaseOrder>();
+  let accountEdit = $state<{ request?: PurchaseRequest; order?: PurchaseOrder }>();
   let receiving = $state<{ request: PurchaseRequest; line: PurchaseLine }>();
   let vendorEdit = $state<{ vendor?: PurchaseVendor; initialName?: string } | undefined>();
   let projectEdit = $state<PurchaseProject | 'new' | undefined>();
@@ -937,7 +942,26 @@
                 {#snippet trailing()}
                   <div class="flex flex-wrap items-center justify-end gap-2">
                     <span class="type-title">{formatUSD((toBuy(r) * r.unitCents) / 100)}</span>
-                    {#if r.itemLink}
+                    {#if admin && phone.current}
+                      <ActionMenu
+                        size="sm"
+                        label={`More actions for ${r.title}`}
+                        items={[
+                          { label: 'Change account', icon: Wallet, onclick: () => (accountEdit = { request: r }) },
+                          ...(r.itemLink
+                            ? [
+                                {
+                                  label: 'Product page',
+                                  icon: ExternalLink,
+                                  href: r.itemLink,
+                                  target: '_blank',
+                                  rel: 'noopener noreferrer'
+                                }
+                              ]
+                            : [])
+                        ]}
+                      />
+                    {:else if r.itemLink}
                       <a
                         href={r.itemLink}
                         class="icon-btn icon-btn-sm"
@@ -950,6 +974,15 @@
                       </a>
                     {/if}
                     {#if admin}
+                      {#if !phone.current}
+                        <button
+                          type="button"
+                          class="btn btn-text btn-sm"
+                          onclick={() => (accountEdit = { request: r })}
+                        >
+                          Change account
+                        </button>
+                      {/if}
                       <button
                         type="button"
                         class="btn btn-secondary btn-sm"
@@ -1024,6 +1057,9 @@
                     ? 'Voided'
                     : 'Unpaid'}
             />
+            {#if o.payerChange}
+              <StatusText tone="warning" label="Payer change needs approval" />
+            {/if}
             {#if admin && o.documentation === 'missing'}
               <StatusText tone="warning" label="Missing receipt" />
             {:else if admin && o.documentation === 'reconciled'}
@@ -1035,7 +1071,11 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          {#if admin && o.payment !== 'void'}
+          {#if admin && o.payerChange}
+            <button type="button" class="btn btn-tonal btn-sm" onclick={() => (payerEdit = o)}>
+              {o.payerChange.mine ? 'View payer change' : 'Review payer change'}
+            </button>
+          {:else if admin && o.payment !== 'void'}
             <button
               type="button"
               class={o.payment === 'paid' ? 'btn btn-secondary btn-sm' : 'btn btn-tonal btn-sm'}
@@ -1047,6 +1087,16 @@
                 : o.payment === 'personal'
                   ? 'Record repayment'
                   : 'Record payment'}
+            </button>
+          {/if}
+          {#if admin && o.payment === 'personal' && !o.payerChange}
+            <button type="button" class="btn btn-text btn-sm" onclick={() => (payerEdit = o)}>
+              Change who paid
+            </button>
+          {/if}
+          {#if admin && needsPayment(o)}
+            <button type="button" class="btn btn-text btn-sm" onclick={() => (accountEdit = { order: o })}>
+              Change account
             </button>
           {/if}
           {#if admin && o.documentation === 'missing'}
@@ -1315,6 +1365,12 @@
       history = true;
     }}
   />
+{/if}
+{#if payerEdit && admin}
+  <PayerModal order={payerEdit} onclose={() => (payerEdit = undefined)} />
+{/if}
+{#if accountEdit && admin}
+  <AccountModal {...accountEdit} onclose={() => (accountEdit = undefined)} />
 {/if}
 {#if receiving && !viewer}
   <ReceiveModal {...receiving} onclose={() => (receiving = undefined)} />

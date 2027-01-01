@@ -568,6 +568,63 @@ describe('derivePersonalDashboard', () => {
     expect(studentResult.waiting).toHaveLength(0);
   });
 
+  it('asks every mentor except the one who proposed it to review a payer change', () => {
+    const order = (mine: boolean) =>
+      makeOrder({
+        _id: 'ord_payer',
+        boughtByMe: false,
+        payment: 'personal',
+        documentation: 'linked',
+        lines: [],
+        payerChange: { requestedAt: 1, payerName: 'Sam T', requestedByName: 'Mentor A', mine }
+      });
+    const derive = (user: Pick<User, '_id' | 'role'>, mine: boolean) =>
+      derivePersonalDashboard({
+        user,
+        grants: [],
+        sponsors: [],
+        purchasing: { requests: [], orders: [order(mine)] },
+        today: TODAY
+      });
+    expect(derive(mentorUser, false).actionable).toMatchObject([
+      {
+        id: 'order:ord_payer',
+        statusLabel: 'Review payer change',
+        statusTone: 'warning',
+        target: { type: 'link', href: '/money?view=purchasing&order=ord_payer' }
+      }
+    ]);
+    expect(derive(mentorUser, true).actionable).toHaveLength(0);
+    expect(derive(studentUser, false).actionable).toHaveLength(0);
+  });
+
+  it('shows the buyer who proposed a payer change that repayment is waiting, keeping receipt work', () => {
+    const derive = (documentation: PurchaseOrder['documentation']) =>
+      derivePersonalDashboard({
+        user: mentorUser,
+        grants: [],
+        sponsors: [],
+        purchasing: {
+          requests: [],
+          orders: [
+            makeOrder({
+              boughtByMe: true,
+              payment: 'personal',
+              documentation,
+              payerChange: { requestedAt: 1, payerName: 'Sam T', requestedByName: 'Mentor A', mine: true }
+            })
+          ]
+        },
+        today: TODAY
+      });
+    const waiting = derive('linked');
+    expect(waiting.actionable).toHaveLength(0);
+    expect(waiting.waiting).toMatchObject([{ statusLabel: 'Payer change waiting', statusTone: 'warning' }]);
+    const receipt = derive('missing');
+    expect(receipt.actionable).toMatchObject([{ statusLabel: 'Missing receipt', statusTone: 'error' }]);
+    expect(receipt.waiting).toHaveLength(0);
+  });
+
   it('tracks outstanding deliveries of items requested by me and separates due check-ins from in-transit shipments', () => {
     const reqArrived = makeRequest({
       _id: 'req_arrived',

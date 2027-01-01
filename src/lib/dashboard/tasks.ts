@@ -436,7 +436,12 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
 
     const boughtByMe = isMentor && order.boughtByMe;
     const needsReceipt = boughtByMe && order.documentation === 'missing';
-    const needsPayment = boughtByMe && (order.payment === 'unpaid' || order.payment === 'personal');
+    // Repayment is blocked until another mentor reviews the change this buyer proposed.
+    const awaitingPayerReview = boughtByMe && !!order.payerChange?.mine;
+    const needsPayment =
+      boughtByMe && !awaitingPayerReview && (order.payment === 'unpaid' || order.payment === 'personal');
+
+    const needsPayerReview = isMentor && !!order.payerChange && !order.payerChange.mine;
 
     const myOutstandingLines = order.lines.filter(
       (line) => line.quantity > line.received && requestById.get(line.requestId)?.mine
@@ -446,7 +451,11 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
       0
     );
 
-    if (!needsReceipt && !needsPayment && myOutstandingUnits === 0) continue;
+    const onlyAwaiting = awaitingPayerReview && !needsReceipt && myOutstandingUnits === 0;
+
+    if (!needsReceipt && !needsPayment && !needsPayerReview && !onlyAwaiting && myOutstandingUnits === 0) {
+      continue;
+    }
 
     const season = seasonById.get(order.seasonId);
     const href = `/money?view=purchasing&order=${order._id}`;
@@ -455,7 +464,7 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
       myOutstandingLines.map((line) => requestById.get(line.requestId)?.neededBy)
     );
 
-    if (needsReceipt || needsPayment) {
+    if (needsReceipt || needsPayment || needsPayerReview || onlyAwaiting) {
       const orderTitles = [
         ...new Set(
           order.lines
@@ -466,10 +475,16 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
 
       const paymentLabel =
         order.payment === 'personal' ? 'Reimbursement due' : 'Payment due';
-      const statusLabel = needsPayment ? paymentLabel : 'Missing receipt';
-      const statusTone: StatusTone = needsPayment ? 'warning' : 'error';
+      const statusLabel = needsPayerReview
+        ? 'Review payer change'
+        : needsPayment
+          ? paymentLabel
+          : onlyAwaiting
+            ? 'Payer change waiting'
+            : 'Missing receipt';
+      const statusTone: StatusTone = needsPayerReview || needsPayment || onlyAwaiting ? 'warning' : 'error';
       const secondaryBadge: PersonalTaskBadge | undefined =
-        needsPayment && needsReceipt ? { label: 'Missing receipt', tone: 'error' } : undefined;
+        (needsPayerReview || needsPayment) && needsReceipt ? { label: 'Missing receipt', tone: 'error' } : undefined;
 
       const title = order.reference
         ? `${order.vendor} · ${order.reference}`
@@ -507,7 +522,7 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
       pushTask({
         id: `order:${order._id}`,
         domain: 'purchasing',
-        bucket: 'actionable',
+        bucket: onlyAwaiting ? 'waiting' : 'actionable',
         kind: 'purchase_order_buyer',
         title,
         meta: ['Order', formatUSD(order.totalCents / 100), season].filter(Boolean).join(' · '),
