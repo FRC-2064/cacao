@@ -3,7 +3,8 @@
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { M3Modal, M3Input, M3Select, M3Textarea, Card } from '@frc2064/ui';
   import { roundCents } from '$lib/finance/currency';
-  import { Save } from 'lucide-svelte';
+  import { Plus, Save } from 'lucide-svelte';
+  import ContactModal from '$lib/components/contacts/ContactModal.svelte';
 
   interface Props {
     sponsor: Sponsor | null;
@@ -33,6 +34,7 @@
    * are read from `api.contacts.list` by whoever is allowed to see them.
    */
   let primaryContactId = $derived(sponsor?.primaryContactId ?? '');
+  let addingContact = $state(false);
   let followUpAssigneeId = $derived(sponsor?.followUpAssigneeId ?? '');
   let nextFollowUpDate = $derived(sponsor?.nextFollowUpDate ?? '');
   let formError = $derived.by(() => {
@@ -207,14 +209,19 @@
     </div>
 
     <Card variant="recessed" padding="md" class="space-y-2">
-      <span class="type-label block" style="color: var(--color-on-surface-variant)">
-        Primary contact
-      </span>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="type-label" style="color: var(--color-on-surface-variant)">
+          Primary contact
+        </span>
+        <button type="button" class="btn btn-text btn-sm" onclick={() => (addingContact = true)}>
+          <Plus size={15} />
+          <span>New contact</span>
+        </button>
+      </div>
       <M3Select
         label="Point of contact"
         bind:value={primaryContactId}
         options={contactOptions}
-        helper="Chosen from the contacts list. Add the person there first if they are not listed."
       />
     </Card>
 
@@ -328,4 +335,13 @@
     </div>
   </form>
 </M3Modal>
+{#if open && addingContact}
+  <ContactModal
+    contact={null}
+    open={true}
+    initialSponsorId={sponsor?._id}
+    onclose={() => (addingContact = false)}
+    onsaved={(id) => (primaryContactId = id)}
+  />
+{/if}
 {/if}

@@ -137,13 +137,16 @@
              here -- which is the point: the sponsor row is public and this
              adult's details are not. -->
         {#if primaryContact}
-          <p
-            class="type-body-sm flex items-center gap-1.5"
-            style="color: var(--color-on-surface-variant)"
+          <a
+            href={`mailto:${primaryContact.email}`}
+            class="list-row type-body-sm flex min-h-10 items-center gap-2"
           >
             <Mail size={15} class="shrink-0" aria-hidden="true" />
-            <span class="truncate">{primaryContact.name}</span>
-          </p>
+            <span class="min-w-0">
+              <span class="block">{primaryContact.name}</span>
+              <span class="block break-all" style="color: var(--color-on-surface-variant)">{primaryContact.email}</span>
+            </span>
+          </a>
         {/if}
 
         {#if sponsor.nextFollowUpDate || followUpAssignee}

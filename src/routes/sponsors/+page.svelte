@@ -3,9 +3,10 @@
   import ContactsView from '$lib/components/contacts/ContactsView.svelte';
   import { SegmentedToggle } from '@frc2064/ui';
   import { Handshake, Contact } from 'lucide-svelte';
+  import { currentTab, openTab } from '$lib/tabs';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
 
-  let view = $state<'sponsors' | 'contacts'>('sponsors');
+  const view = $derived(currentTab(['sponsors', 'contacts']));
 
   const viewOptions = [
     { value: 'sponsors', label: 'Sponsors', icon: Handshake },
@@ -17,7 +18,8 @@
 {#if cacao.isSignedIn}
   <SegmentedToggle
     options={viewOptions}
-    bind:value={view}
+    value={view}
+    onchange={(v) => openTab(v, 'sponsors')}
     responsive
     class="mb-3 md:mb-4"
     ariaLabel="Sponsors view"
