@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { phone } from '@frc2064/ui/viewport';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import {
@@ -16,11 +17,12 @@
   import { listItem } from '@frc2064/ui/motion';
 
   interface Props {
+    layoutSwitch: Snippet;
     onselectgrant: (grant: Grant) => void;
     onaddgrantforstatus: (status: BoardGrantStatus) => void;
   }
 
-  let { onselectgrant, onaddgrantforstatus }: Props = $props();
+  let { layoutSwitch, onselectgrant, onaddgrantforstatus }: Props = $props();
 
   let stage = $state<BoardGrantStatus | 'all'>('all');
   const visibleColumns = $derived(GRANT_COLUMNS.filter(col => !phone.current || stage === 'all' || col.id === stage));
@@ -83,6 +85,7 @@
 <PageHeader title="Grants" compactMobile>
   {#snippet actions()}
     {#if !phone.current}{@render assignees()}{/if}
+    {@render layoutSwitch()}
     <button
       type="button"
       class="btn btn-filled"
