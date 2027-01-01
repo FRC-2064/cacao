@@ -17,25 +17,30 @@
     items,
     order,
     onclose,
-    onsaved
+    onsaved,
+    onpersonal
   }: {
     items: PurchaseRequest[];
     order?: PurchaseOrder;
     onclose: () => void;
     onsaved: (orderId?: string) => void;
+    /** Correcting an order that was really paid on someone's own card. */
+    onpersonal?: (order: PurchaseOrder) => void;
   } = $props();
   const rows = untrack(() => items);
   const placed = untrack(() => order);
   const first = rows[0];
   const correcting = placed?.payment === 'paid';
-  const previousDate = untrack(() => cacao.expenses.find((e) => e._id === placed?.expenseId)?.date);
+  const recorded = untrack(() => cacao.expenses.find((e) => e._id === placed?.expenseId));
+  const previousDate = recorded?.date;
   const repaying = placed?.payment === 'personal';
   let quantities = $state<(string | number)[]>(rows.map(toBuy));
   let reference = $state('');
   let expected = $state('');
   let date = $state(correcting ? (previousDate ?? '') : todayISO());
   let total = $state<string | number>(placed ? placed.totalCents / 100 : '');
-  let mode = $state('paid');
+  // Who paid decides who is owed, so a new order never assumes an answer.
+  let mode = $state(placed ? 'paid' : '');
   let selected = $state('');
   let payerId = $state(untrack(() => cacao.currentUser._id));
   let busy = $state(false);
@@ -113,6 +118,7 @@
       .map((u) => ({ value: u._id, label: u.displayName }))
   );
   const methods = [
+    { value: '', label: 'Choose who paid' },
     { value: 'paid', label: 'Paid from a team account' },
     { value: 'card', label: 'Paid with a personal card' },
     { value: 'later', label: 'Payment still due' },
@@ -187,7 +193,7 @@
   title={correcting
     ? 'Correct payment'
     : repaying
-      ? 'Record reimbursement'
+      ? `Pay back ${recorded?.requesterName ?? 'this purchase'}`
       : placed
         ? 'Record payment'
         : 'Record vendor order'}
@@ -200,6 +206,11 @@
         >Only correct a recording error here. This changes the linked expense and can change bank matching.
         Record refunds separately.</Banner
       >
+      {#if placed && onpersonal && recorded?.status === 'purchased'}
+        <button type="button" class="btn btn-tonal btn-sm" onclick={() => onpersonal(placed)}>
+          Someone paid personally
+        </button>
+      {/if}
     {/if}
     {#if !placed}
       <p class="type-body">
@@ -270,7 +281,7 @@
         <M3Input label="Order or receipt number" bind:value={reference} required />
         <M3Input label="Expected arrival (optional)" type="date" bind:value={expected} />
       </div>
-      <M3Select label="Payment" options={methods} bind:value={mode} onchange={() => (selected = '')} />
+      <M3Select label="Who paid" options={methods} bind:value={mode} required onchange={() => (selected = '')} />
     {/if}
     <div class="grid gap-3 sm:grid-cols-2">
       <M3Input
@@ -292,7 +303,7 @@
       {/if}
     </div>
     {#if card}
-      <M3Select label="Who paid" bind:value={payerId} options={payers} required />
+      <M3Select label="Whose card" bind:value={payerId} options={payers} required />
       {#if matches.length}
         <Banner tone="warning">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -365,10 +376,10 @@
       <button class="btn btn-text" type="button" onclick={onclose}>Cancel</button>
       <button
         class="btn btn-filled"
-        disabled={busy || reading || !!shippingNotice || !cents || (!placed && !estimate) || (mode === 'personal' && !match) ||
+        disabled={busy || reading || !!shippingNotice || !cents || (!placed && (!estimate || !mode)) || (mode === 'personal' && !match) ||
           (card && (!payerId || matches.length > 0))}
       >
-        {correcting ? 'Save correction' : placed ? 'Record payment' : 'Record order'}
+        {correcting ? 'Save correction' : repaying ? 'Mark paid back' : placed ? 'Record payment' : 'Record order'}
         {formatUSD(cents / 100)}
       </button>
     </div>
