@@ -205,7 +205,7 @@
         expenseId={expense._id}
         disabled={saving}
         label="Order confirmation or receipt (optional)"
-        helper="Upload a PDF or photo right here — PDFs auto-fill amount paid, purchase date, order #, and delivery date."
+        helper="Upload a PDF, photo or saved email right here. PDFs and emails auto-fill amount paid, purchase date, order #, and delivery date."
         {hasUnappliedSuggestions}
         onparsed={(data) => applyParsedReceipt(data, false)}
         onapplyall={(data) => applyParsedReceipt(data, true)}

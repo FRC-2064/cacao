@@ -431,8 +431,8 @@
         role="button"
         tabindex="0"
         aria-label={showOrderMode
-          ? 'Drop a PDF or image receipt to upload and attach to this order'
-          : 'Drop a PDF or image receipt to upload to the inbox'}
+          ? 'Drop a PDF, photo or saved email to upload and attach to this order'
+          : 'Drop a PDF, photo or saved email to upload to the inbox'}
         class="hidden cursor-pointer flex-col md:flex items-start justify-between gap-3 rounded-[20px] p-4 transition-colors sm:flex-row sm:items-center"
         style={dragOver
           ? 'background: var(--color-primary-container); color: var(--color-on-primary-container)'
@@ -476,8 +476,8 @@
                 {showOrderMode ? 'Drop receipt to attach to this order' : 'Drop receipt to upload'}
               {:else}
                 {showOrderMode
-                  ? 'Upload a receipt PDF or photo directly to this order'
-                  : 'Upload a receipt PDF or photo'}
+                  ? 'Upload a receipt PDF, photo or email directly to this order'
+                  : 'Upload a receipt PDF, photo or email'}
               {/if}
             </p>
             <p
@@ -488,7 +488,7 @@
             >
               {showOrderMode
                 ? 'Stored privately in Cacao and attached as order documentation without recording a payment.'
-                : 'Stored privately in Cacao and compressed automatically before upload. PDFs extract vendor, total, date, and order number.'}
+                : 'Stored privately in Cacao and compressed automatically before upload. PDFs and saved emails extract vendor, total, date, and order number.'}
             </p>
           </div>
         </div>
@@ -500,8 +500,8 @@
       {:else if sync && !sync.connected}
         <Banner tone="info" title="Email sync not connected">
           {showOrderMode
-            ? 'Upload a PDF or photo above, or connect the team Gmail mailbox to match confirmation emails here.'
-            : 'Upload PDF or photo receipts directly above, or connect the team Gmail mailbox using the receipt setup instructions in the repository.'}
+            ? 'Upload a PDF, photo or saved email above, or connect the team Gmail mailbox to match confirmation emails here.'
+            : 'Upload PDF, photo or saved email receipts directly above, or connect the team Gmail mailbox using the receipt setup instructions in the repository.'}
         </Banner>
       {:else if sync}
         <p class="type-body-sm type-num" style="color: var(--color-on-surface-variant)">

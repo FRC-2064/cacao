@@ -3,6 +3,7 @@ import { extractUploadedReceipt } from '../../../convex/receiptParsing';
 import { getConvexClient, convexUrl } from '$lib/convex/client';
 import { fetchConvexToken } from '$lib/auth/google.svelte';
 import type { ReceiptMimeType, ReceiptUploadPayload } from '$lib/types';
+import { readEmailReceipt } from './email';
 import {
   MAX_INPUT_RECEIPT_BYTES,
   MAX_STORED_RECEIPT_BYTES,
@@ -12,14 +13,15 @@ import {
 
 export { MAX_INPUT_RECEIPT_BYTES, MAX_STORED_RECEIPT_BYTES };
 export const ACCEPTED_RECEIPT_INPUT =
-  'application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp';
+  'application/pdf,image/png,image/jpeg,image/webp,message/rfc822,.pdf,.png,.jpg,.jpeg,.webp,.eml';
 
 const MIME_BY_EXT: Record<string, ReceiptMimeType> = {
   pdf: 'application/pdf',
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
-  webp: 'image/webp'
+  webp: 'image/webp',
+  eml: 'message/rfc822'
 };
 
 export interface ParsedReceiptFile {
@@ -47,6 +49,7 @@ export function resolveReceiptMimeType(file: File): ReceiptMimeType | null {
   if (raw === 'image/png') return 'image/png';
   if (raw === 'image/jpeg' || raw === 'image/jpg') return 'image/jpeg';
   if (raw === 'image/webp') return 'image/webp';
+  if (raw === 'message/rfc822') return 'message/rfc822';
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   return MIME_BY_EXT[ext] ?? null;
 }
@@ -65,13 +68,29 @@ export function formatFileSize(bytes: number): string {
 export async function inspectReceiptFile(file: File): Promise<ParsedReceiptFile> {
   const mimeType = resolveReceiptMimeType(file);
   if (!mimeType) {
-    throw new Error('Choose a PDF, PNG, JPEG, or WebP receipt file.');
+    throw new Error('Choose a PDF, a photo (PNG, JPEG or WebP), or a saved email (.eml).');
   }
   if (file.size <= 0) {
     throw new Error('The selected file is empty.');
   }
   if (file.size > MAX_INPUT_RECEIPT_BYTES) {
     throw new Error('Choose a receipt file 15 MB or smaller.');
+  }
+
+  if (mimeType === 'message/rfc822') {
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const suggestions = await readEmailReceipt(rawBytes);
+    const prepared = await prepareReceiptForUpload(file, mimeType, { rawBytes });
+    return {
+      filename: prepared.filename,
+      mimeType,
+      sizeBytes: file.size,
+      storedSizeBytes: prepared.storedSizeBytes,
+      compacted: prepared.compacted,
+      prepared,
+      ...suggestions,
+      hasText: true
+    };
   }
 
   if (mimeType !== 'application/pdf') {
@@ -111,7 +130,7 @@ export async function inspectReceiptFile(file: File): Promise<ParsedReceiptFile>
 
   const prepared = await prepareReceiptForUpload(file, 'application/pdf', {
     hasText,
-    rawPdfBytes
+    rawBytes: rawPdfBytes
   });
 
   const suggestions = hasText
@@ -147,7 +166,7 @@ export async function uploadReceiptToStorage(
   }
   const resolvedMime = parsed?.mimeType ?? resolveReceiptMimeType(file);
   if (!resolvedMime) {
-    throw new Error('Choose a PDF, PNG, JPEG, or WebP receipt file.');
+    throw new Error('Choose a PDF, a photo (PNG, JPEG or WebP), or a saved email (.eml).');
   }
 
   const prepared =
@@ -216,6 +235,8 @@ export async function fetchReceiptOriginal(
 }
 
 export async function openReceiptPreview(receiptId: string, fallbackName = 'receipt.pdf'): Promise<void> {
+  // Browsers cannot show an email file, and its contents should never run here.
+  if (/\.eml$/i.test(fallbackName)) return downloadReceiptOriginal(receiptId, fallbackName);
   // Open the tab synchronously during the click gesture to avoid popup blockers.
   const tab = window.open('about:blank', '_blank');
   if (tab) {

@@ -133,11 +133,12 @@ function parseMonthDayWithReference(monthName: string, dayNum: number, reference
   return candidates[0];
 }
 
+const DATE_TOKEN = `(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\/\\d{1,2}\\/\\d{2,4}|(?:${MONTH_PATTERN})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}|\\d{1,2}\\s+(?:${MONTH_PATTERN})\\.?\\s+\\d{4})`;
+
 function parseDateValue(text: string): string | undefined {
-  const dateToken = `(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\/\\d{1,2}\\/\\d{2,4}|(?:${MONTH_PATTERN})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}|\\d{1,2}\\s+(?:${MONTH_PATTERN})\\.?\\s+\\d{4})`;
   const labeled = text.match(
     new RegExp(
-      `\\b(?:order|purchase|transaction|invoice)\\s+date\\s*[:\\-]?\\s*(${dateToken})\\b|\\b(?:order\\s+placed|purchased\\s+on|date\\s+ordered)\\s*[:\\-]?\\s*(${dateToken})\\b`,
+      `\\b(?:order|purchase|transaction|invoice)\\s+date\\s*[:\\-]?\\s*(${DATE_TOKEN})\\b|\\b(?:order\\s+placed|purchased\\s+on|date\\s+ordered)\\s*[:\\-]?\\s*(${DATE_TOKEN})\\b`,
       "i",
     ),
   );
@@ -150,16 +151,18 @@ export function extractReceipt(subject: string, text: string) {
   const source = subject + "\n" + text;
   const labelHits = [
     ...source.matchAll(
-      /\b(?:amount paid|total paid|amount charged|total charged|grand total|order total|total)\s*[:\-]?\s*(?:USD\s*\$?\s*|\$\s*)([\d,]+\.\d{2})(?!\d)/gi,
+      /\b(merchandise\s+|items?\s+|product\s+)?(?:amount paid|total paid|amount charged|total charged|grand total|order total|total)\s*[:\-]?\s*(?:USD\s*\$?\s*|\$\s*)([\d,]+\.\d{2})(?!\d)/gi,
     ),
-  ].map((m) => Number(m[1].replaceAll(",", "")));
+  ]
+    .filter((m) => !m[1]) // A merchandise total leaves out shipping and tax.
+    .map((m) => Number(m[2].replaceAll(",", "")));
   const chargedHits = [
     ...source.matchAll(/(?:USD\s*\$?\s*|\$\s*)([\d,]+\.\d{2})\s+charged\b/gi),
   ].map((m) => Number(m[1].replaceAll(",", "")));
   const totals = new Set([...labelHits, ...chargedHits]);
 
   const orderNumber = source.match(
-    /\border\s*(?:number\b|no\.?\b|#|id\b)\s*[:#-]?\s*([\w-]*\d[\w-]*)/i,
+    /\b(?:sales\s*)?order\s*(?:number\b|no\.?\b|#|id\b)\s*[:#-]?\s*([\w-]*\d[\w-]*)/i,
   )?.[1];
   const purchaseDate = parseDateValue(source);
   const foreignCurrency = /\b(?:CAD|AUD|NZD|EUR|GBP)\b|[€£]/i.test(source);
@@ -244,7 +247,7 @@ function extractExpectedDeliveryDate(text: string, referenceIso?: string): strin
 }
 
 const NON_ITEM_LINE =
-  /^(?:thank you|a confirmation|order\b|shipping\b|billing\b|address\b|payment\b|master|visa|amex|discover|items?\s*\(|subtotal|coupons?|discount|estimated\s+tax|sales\s+tax|tax\b|total\b|grand\s+total|ordered\b|delivery\b|arriving\b|qty\b|quantity\b|price\b|item\s*#|model\s*#|sku\b|part\s*#|page\s+\d|\d+\s+of\s+\d+|\$\d|free\b|https?:\/\/)/i;
+  /^(?:amount\b|unit\s+price|[\d\s$,.]+$|thank you|a confirmation|order\b|shipping\b|billing\b|address\b|payment\b|master|visa|amex|discover|items?\s*\(|subtotal|coupons?|discount|estimated\s+tax|sales\s+tax|tax\b|total\b|grand\s+total|ordered\b|delivery\b|arriving\b|qty\b|quantity\b|price\b|item\s*#|model\s*#|sku\b|part\s*#|page\s+\d|\d+\s+of\s+\d+|\$\d|free\b|https?:\/\/)/i;
 
 function looksLikePiiOrNoise(line: string): boolean {
   if (line.length < 4 || line.length > 140) return true;
@@ -318,6 +321,19 @@ export interface UploadedReceiptSuggestions {
   shipping: boolean;
 }
 
+/** A receipt's own "Date:" line, used only when no order or purchase date is labelled. */
+function looseDate(text: string): string | undefined {
+  const match = text.match(new RegExp(`^\\s*date\\s*:\\s*(${DATE_TOKEN})\\b`, "im"));
+  return match ? parseExplicitDate(match[1]) : undefined;
+}
+
+/** Order numbers sitting under an "Order #" column heading, when only one is printed. */
+function looseOrderNumber(text: string): string | undefined {
+  if (!/\border\s*#/i.test(text)) return undefined;
+  const found = new Set([...text.matchAll(/(?:^|\s)#([A-Z]{0,4}\d{6,})\b/g)].map((m) => m[1]));
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
 /**
  * Richer extraction for user-uploaded PDFs (where there is no email From/Subject
  * header). Built on top of `extractReceipt` so total/order/date parsing stay
@@ -327,15 +343,61 @@ export function extractUploadedReceipt(filename: string, text: string): Uploaded
   const stem = filename.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
   const base = extractReceipt(stem, text);
   const vendor = extractVendor(text);
-  const expectedDeliveryDate = extractExpectedDeliveryDate(text, base.purchaseDate);
+  const purchaseDate = base.purchaseDate ?? looseDate(text);
+  const expectedDeliveryDate = extractExpectedDeliveryDate(text, purchaseDate);
   const suggestedTitle = extractSuggestedTitle(text);
   return {
     vendor,
     suggestedTitle,
     total: base.total,
-    purchaseDate: base.purchaseDate,
-    orderNumber: base.orderNumber,
+    purchaseDate,
+    orderNumber: base.orderNumber ?? looseOrderNumber(text),
     expectedDeliveryDate,
+    shipping: base.shipping,
+  };
+}
+
+/** Readable text of an email, for one that may only carry an HTML body. */
+export function emailBodyText(email: { text?: string; html?: string }): string {
+  return (
+    email.text ||
+    (email.html ?? "")
+      .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&(?:nbsp|#160);/gi, " ")
+      .replace(/&amp;/gi, "&")
+  );
+}
+
+/**
+ * Details from an email someone saved and uploaded. The sender and the date
+ * count only when the vendor sent it, so a forwarded copy never shows the
+ * person who forwarded it.
+ */
+export function extractEmailReceipt(email: {
+  subject: string;
+  from: string;
+  received?: Date;
+  text: string;
+}): UploadedReceiptSuggestions {
+  const base = extractReceipt(email.subject, email.text);
+  const sender = hostToVendor(email.from.split("@")[1] ?? "");
+  const received =
+    sender && email.received
+      ? new Intl.DateTimeFormat("en-CA", {
+          timeZone: "America/New_York",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(email.received)
+      : undefined;
+  const purchaseDate = base.purchaseDate ?? looseDate(email.text) ?? received;
+  return {
+    vendor: sender ?? extractVendor(email.text),
+    total: base.total,
+    purchaseDate,
+    orderNumber: base.orderNumber ?? looseOrderNumber(email.text),
+    expectedDeliveryDate: extractExpectedDeliveryDate(email.text, purchaseDate),
     shipping: base.shipping,
   };
 }

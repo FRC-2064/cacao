@@ -233,6 +233,7 @@ export const receiptMimeTypeValidator = v.union(
   v.literal("image/png"),
   v.literal("image/jpeg"),
   v.literal("image/webp"),
+  v.literal("message/rfc822"),
 );
 export const receiptUploadValidator = v.object({
   storageId: v.id("_storage"),

@@ -46,7 +46,7 @@ describe('receipt compression helpers', () => {
 
     const prepared = await prepareReceiptForUpload(file, 'application/pdf', {
       hasText: true,
-      rawPdfBytes: raw
+      rawBytes: raw
     });
     expect(prepared.encoding).toBe('gzip');
     expect(prepared.mimeType).toBe('application/pdf');
@@ -63,5 +63,16 @@ describe('receipt compression helpers', () => {
     }
     const file = new File([big], 'huge.jpg', { type: 'image/jpeg' });
     await expect(prepareReceiptForUpload(file, 'image/jpeg')).rejects.toThrow(/5 MB/);
+  });
+
+  it('stores a saved email unchanged apart from gzip, always with an .eml name', async () => {
+    const raw = 'Subject: Order\r\n\r\n' + 'Order total $12.00\r\n'.repeat(300);
+    const prepared = await prepareReceiptForUpload(
+      new File([raw], 'Your order', { type: 'message/rfc822' }),
+      'message/rfc822'
+    );
+    expect(prepared).toMatchObject({ filename: 'Your order.eml', mimeType: 'message/rfc822', encoding: 'gzip' });
+    const stream = prepared.blob.stream().pipeThrough(new DecompressionStream('gzip'));
+    expect(await new Response(stream).text()).toBe(raw);
   });
 });
