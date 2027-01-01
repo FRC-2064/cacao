@@ -26,7 +26,7 @@
   );
 
   const viewOptions = $derived<SegmentedOption[]>([
-    { value: 'team', label: 'Team', icon: BarChart3 },
+    { value: 'team', label: 'Overview', icon: BarChart3 },
     {
       value: 'tasks',
       label: 'My tasks',
