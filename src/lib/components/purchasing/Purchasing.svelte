@@ -590,7 +590,6 @@
         {#each requestGroups as group (group.key)}
           {@const pendingInGroup = group.items.filter((r) => r.status === 'pending')}
           {@const overdueInGroup = group.items.filter((r) => open(r) && r.neededBy < todayISO())}
-          {@const sharedReview = group.items.length > 1 && pendingInGroup.length === group.items.length}
           {@const groupTotal = group.items.reduce((sum, r) => sum + r.quantity * r.unitCents, 0)}
           {@const groupStatus = requestGroupStatus(group.items, pendingInGroup.length, overdueInGroup.length)}
           {@const expanded = isGroupExpanded(group.key)}
@@ -703,9 +702,7 @@
                       {#snippet trailing()}
                         <div class="text-right">
                           <p class="type-title">{formatUSD((r.quantity * r.unitCents) / 100)}</p>
-                          {#if !sharedReview}
-                            <StatusText tone={pill.tone} label={pill.label} />
-                          {/if}
+                          <StatusText tone={pill.tone} label={pill.label} />
                         </div>
                       {/snippet}
 
