@@ -13,7 +13,7 @@ import {
   receiptUploadValidator,
 } from "./validators";
 import { actorFields, getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
-import { insertUploadedReceipt } from "./receipts";
+import { detachReceipts, insertUploadedReceipt } from "./receipts";
 
 /**
  * Public by design -- see PUBLIC_DATA in convex/auth.ts -- but every row is
@@ -381,14 +381,14 @@ export const update = mutation({
     status: expenseStatusValidator,
     seasonId: v.id("seasons"),
     paymentMethod: v.optional(paymentMethodValidator),
-    orderNumber: v.optional(v.string()),
-    trackingNumber: v.optional(v.string()),
-    carrier: v.optional(carrierValidator),
-    expectedDeliveryDate: v.optional(v.string()),
-    deliveryStatus: v.optional(deliveryStatusValidator),
+    orderNumber: v.optional(v.union(v.string(), v.null())),
+    trackingNumber: v.optional(v.union(v.string(), v.null())),
+    carrier: v.optional(v.union(carrierValidator, v.null())),
+    expectedDeliveryDate: v.optional(v.union(v.string(), v.null())),
+    deliveryStatus: v.optional(v.union(deliveryStatusValidator, v.null())),
     receiptUrl: v.optional(v.string()),
     itemLink: v.optional(v.string()),
-    notes: v.optional(v.string()),
+    notes: v.optional(v.union(v.string(), v.null())),
     /**
      * The donor's name as the form collected it, not an id -- the client has
      * no way to mint one, and `donors.resolveDonorByName` finds or creates
@@ -403,7 +403,11 @@ export const update = mutation({
   },
   handler: async (ctx, args) => {
     const actor = await requireWriter(ctx);
-    const { id, donorName, accountId, linkedGrantId, receiptUpload, ...fields } = args;
+    const {
+      id, donorName, accountId, linkedGrantId, receiptUpload,
+      notes, orderNumber, trackingNumber, carrier, expectedDeliveryDate, deliveryStatus,
+      ...fields
+    } = args;
     const existing = await ctx.db.get("expenses", id);
     if (!existing) throw new Error("Expense not found");
     if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
@@ -437,6 +441,13 @@ export const update = mutation({
 
     await ctx.db.patch("expenses", id, {
       ...fields,
+      // Only explicit nulls remove stored details. Omitted keys leave them alone.
+      ...(notes === undefined ? {} : { notes: notes ?? undefined }),
+      ...(orderNumber === undefined ? {} : { orderNumber: orderNumber ?? undefined }),
+      ...(trackingNumber === undefined ? {} : { trackingNumber: trackingNumber ?? undefined }),
+      ...(carrier === undefined ? {} : { carrier: carrier ?? undefined }),
+      ...(expectedDeliveryDate === undefined ? {} : { expectedDeliveryDate: expectedDeliveryDate ?? undefined }),
+      ...(deliveryStatus === undefined ? {} : { deliveryStatus: deliveryStatus ?? undefined }),
       ...accountPatch(accountId),
       ...linkedGrantPatch(linkedGrantId),
       ...donorPatch,
@@ -452,7 +463,7 @@ export const update = mutation({
         fallbackVendor: fields.vendor,
         fallbackDate: fields.date,
         fallbackTotal: fields.finalPaidAmount ?? fields.amount,
-        fallbackOrderNumber: fields.orderNumber,
+        fallbackOrderNumber: orderNumber ?? undefined,
       });
     }
 
@@ -567,6 +578,7 @@ export const remove = mutation({
     if (!existing) return;
     if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
 
+    await detachReceipts(ctx, { expenseId: args.id });
     await ctx.db.delete("expenses", args.id);
 
     await logAudit(ctx, actorFields(actor), {

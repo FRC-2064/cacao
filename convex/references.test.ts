@@ -28,7 +28,7 @@ import type { Id } from './_generated/dataModel';
 
 const GOOGLE = 'https://accounts.google.com';
 
-describe('mutations reject references to rows that do not exist', () => {
+describe('referential integrity on writes', () => {
   let t: ReturnType<typeof convexTest>;
   let as: ReturnType<ReturnType<typeof convexTest>['withIdentity']>;
   let seasonId: Id<'seasons'>;
@@ -233,6 +233,71 @@ describe('mutations reject references to rows that do not exist', () => {
         assigneeId: deadUserId
       })
     ).rejects.toThrow(/users/);
+  });
+
+  test('removing a grant leaves all linked expenses editable', async () => {
+    const linkedGrantId = await as.mutation(api.grants.create, grant());
+    const other = await as.mutation(api.grants.create, grant());
+    const unrelated = await as.mutation(api.expenses.add, { ...expense(), linkedGrantId: other });
+    const first = await as.mutation(api.expenses.add, { ...expense(), linkedGrantId });
+    const second = await as.mutation(api.expenses.add, { ...expense(), linkedGrantId });
+
+    await as.mutation(api.grants.remove, { id: linkedGrantId });
+    expect(await t.run((ctx) => ctx.db.get('grants', linkedGrantId))).toBeNull();
+    for (const id of [first, second]) {
+      const row = await t.run((ctx) => ctx.db.get('expenses', id));
+      await as.mutation(api.expenses.update, {
+        ...expense(), id, linkedGrantId: row!.linkedGrantId, title: 'Updated modules'
+      });
+      expect(row!.linkedGrantId).toBeUndefined();
+    }
+    expect(await t.run((ctx) => ctx.db.get('expenses', unrelated))).toMatchObject({
+      linkedGrantId: other
+    });
+  });
+
+  const sponsor = {
+    name: 'Acme',
+    category: 'local_business',
+    tier: 'bronze',
+    status: 'lead',
+    totalDonated: 0
+  } as const;
+  const contact = {
+    name: 'Pat Vendor',
+    title: 'Owner',
+    email: 'pat@example.com',
+    isPrimary: true,
+    preferredMethod: 'email'
+  } as const;
+
+  test('removing a primary contact leaves the sponsor editable', async () => {
+    const primaryContactId = await as.mutation(api.contacts.create, contact);
+    const id = await as.mutation(api.sponsors.create, { ...sponsor, primaryContactId });
+
+    await as.mutation(api.contacts.remove, { id: primaryContactId });
+    expect(await t.run((ctx) => ctx.db.get('contacts', primaryContactId))).toBeNull();
+    const row = await t.run((ctx) => ctx.db.get('sponsors', id));
+    await as.mutation(api.sponsors.update, {
+      ...sponsor, id, primaryContactId: row!.primaryContactId, name: 'Acme Ltd'
+    });
+    expect(row!.primaryContactId).toBeUndefined();
+  });
+
+  test('removing a sponsor leaves contacts editable and preserves outreach history', async () => {
+    const sponsorId = await as.mutation(api.sponsors.create, sponsor);
+    const id = await as.mutation(api.contacts.create, { ...contact, sponsorId });
+    const outreach = { sponsorId, year: 2026, status: 'contacted' } as const;
+    await as.mutation(api.sponsors.logOutreach, outreach);
+
+    await as.mutation(api.sponsors.remove, { id: sponsorId });
+    expect(await t.run((ctx) => ctx.db.get('sponsors', sponsorId))).toBeNull();
+    const row = await t.run((ctx) => ctx.db.get('contacts', id));
+    await as.mutation(api.contacts.update, {
+      ...contact, id, sponsorId: row!.sponsorId, title: 'Director'
+    });
+    expect(row!.sponsorId).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.query('sponsorOutreach').unique())).toMatchObject(outreach);
   });
 
   test('sponsors.create refuses a stale primary contact id', async () => {

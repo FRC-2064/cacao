@@ -86,6 +86,7 @@ export default defineSchema({
   })
     .index("by_status", ["status"])
     .index("by_season_id", ["seasonId"])
+    .index("by_linked_deposit", ["linkedDepositId"])
     .index("by_deadline", ["deadline"])
     .index("by_assignee_id", ["assigneeId"]),
 
@@ -129,6 +130,7 @@ export default defineSchema({
     followUpAssigneeId: v.optional(v.id("users")),
     updatedAt: v.number(),
   })
+    .index("by_primary_contact", ["primaryContactId"])
     .index("by_tier", ["tier"])
     .index("by_status", ["status"])
     .index("by_follow_up_assignee_id", ["followUpAssigneeId"]),
@@ -166,7 +168,10 @@ export default defineSchema({
     requested: v.boolean(),
     approvedById: v.optional(v.id("users")),
     approvedAt: v.optional(v.number()),
-  }).index("by_token_identifier", ["tokenIdentifier"]).index("by_role", ["role"]),
+  })
+    .index("by_token_identifier", ["tokenIdentifier"])
+    .index("by_role", ["role"])
+    .index("by_requested", ["requested"]),
 
   auditLogs: defineTable({
     userId: v.id("users"),
@@ -335,6 +340,7 @@ export default defineSchema({
     reimbursedAt: v.optional(v.number()),
     updatedAt: v.number(),
   })
+    .index("by_linked_grant", ["linkedGrantId"])
     .index("by_status", ["status"])
     .index("by_order_number", ["orderNumber"])
     .index("by_season_id", ["seasonId"]),

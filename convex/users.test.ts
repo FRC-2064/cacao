@@ -195,7 +195,10 @@ test('removing a member clears access, sessions and assignments while preserving
 
   expect(await member.query(api.users.me, {})).toBeNull();
   expect((await admin.query(api.users.listUsers, {})).map((u) => u._id)).toEqual([adminId]);
-  expect(await admin.query(api.users.listRequests, {})).toEqual([]);
+  const { page } = await admin.query(api.users.listRequests, {
+    paginationOpts: { cursor: null, numItems: 20 },
+  });
+  expect(page).toEqual([]);
   const grant = await t.run((ctx) => ctx.db.get('grants', grantId));
   expect(grant?.amount).toBe(500);
   expect(grant?.assigneeId).toBeUndefined();
