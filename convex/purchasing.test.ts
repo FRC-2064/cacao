@@ -279,6 +279,113 @@ test('a personal card order refuses a receipt number already recorded as spent',
   expect((await mentor.query(p.list, {})).orders).toHaveLength(0);
 });
 
+test('mentors can move a commitment until money is recorded as paid', async () => {
+  const { t, mentor, mentorId, student, claimed, balance } = await setup();
+  await t.run((ctx) =>
+    ctx.db.insert('accounts', {
+      key: 'cash_box',
+      openingBalance: 500,
+      asOfDate: '2026-09-01',
+      updatedById: mentorId,
+      updatedAt: 1
+    })
+  );
+  const item = await claimed(8);
+  const move = { id: item.id, version: item.version, account: 'cash_box' as const };
+  await expect(student.mutation(p.setRequestAccount, move)).rejects.toThrow('admin');
+  await expect(mentor.mutation(p.setRequestAccount, { ...move, account: 'hcb_bank' })).rejects.toThrow(
+    'Verify the paying account'
+  );
+  await mentor.mutation(p.setRequestAccount, move);
+  await expect(mentor.mutation(p.setRequestAccount, move)).rejects.toThrow('has changed');
+  expect((await balance()).pendingOut).toBe(0);
+  const id = await mentor.mutation(p.place, {
+    items: [{ ...item, version: 4 }],
+    reference: 'M-1',
+    cents: 3200
+  });
+  const back = { id, previous: 'cash_box' as const, account };
+  await expect(student.mutation(p.setOrderAccount, back)).rejects.toThrow('admin');
+  await mentor.mutation(p.setOrderAccount, back);
+  await expect(mentor.mutation(p.setOrderAccount, back)).rejects.toThrow('has changed');
+  const [request] = (await mentor.query(p.list, {})).requests;
+  expect(request).toMatchObject({ account, version: 6 });
+  expect((await balance()).pendingOut).toBe(32);
+  const entries = await t.run((ctx) => ctx.db.query('auditLogs').collect());
+  expect(entries.filter((e) => e.change?.field === 'account').map((e) => [e.entityId, e.change])).toEqual([
+    [item.id, { field: 'account', from: account, to: 'cash_box' }],
+    [item.id, { field: 'account', from: 'cash_box', to: account }],
+    [id, { field: 'account', from: 'cash_box', to: account }]
+  ]);
+  await mentor.mutation(p.pay, { id, cents: 3200, date });
+  expect((await balance()).balance).toBe(968);
+  await expect(
+    mentor.mutation(p.setOrderAccount, { id, previous: account, account: 'cash_box' })
+  ).rejects.toThrow('unpaid or awaiting repayment');
+  await expect(
+    mentor.mutation(p.setRequestAccount, { id: item.id, version: 6, account: 'cash_box' })
+  ).rejects.toThrow('Nothing left to order');
+});
+
+test('repaying a personal order after an account change debits only the new account', async () => {
+  const { t, mentor, mentorId, studentId, claimed, balance } = await setup();
+  await t.run((ctx) =>
+    ctx.db.insert('accounts', {
+      key: 'cash_box',
+      openingBalance: 500,
+      asOfDate: '2026-09-01',
+      updatedById: mentorId,
+      updatedAt: 1
+    })
+  );
+  const id = await mentor.mutation(p.place, {
+    items: [await claimed(12)],
+    reference: 'P-1',
+    cents: 5400,
+    personal: { payerId: studentId, date }
+  });
+  await mentor.mutation(p.setOrderAccount, { id, previous: account, account: 'cash_box' });
+  expect(reservations(await t.query(p.list, {}))).toEqual({ cash_box: 5400 });
+  await mentor.mutation(p.pay, { id, cents: 5400, date });
+  expect(await balance()).toMatchObject({ balance: 1000, pendingOut: 0 });
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([
+    { account: 'cash_box', status: 'reimbursed', finalPaidAmount: 54 }
+  ]);
+});
+
+test('moving a split order leaves the units still to buy on their own account, and void orders stay put', async () => {
+  const { t, mentor, mentorId, claimed } = await setup();
+  await t.run((ctx) =>
+    ctx.db.insert('accounts', {
+      key: 'cash_box',
+      openingBalance: 500,
+      asOfDate: '2026-09-01',
+      updatedById: mentorId,
+      updatedAt: 1
+    })
+  );
+  const item = await claimed(8);
+  const id = await mentor.mutation(p.place, {
+    items: [{ ...item, quantity: 3 }],
+    reference: 'S-1',
+    cents: 1200
+  });
+  const move = { id, previous: account, account: 'cash_box' as const };
+  await mentor.mutation(p.setOrderAccount, move);
+  const data = await mentor.query(p.list, {});
+  expect(data.requests[0]).toMatchObject({ account, version: 4 });
+  expect(reservations(data)).toEqual({ school_account: 2000, cash_box: 1200 });
+  await mentor.mutation(p.setRequestAccount, { id: item.id, version: 4, account: 'cash_box' });
+  await mentor.mutation(p.setOrderAccount, { id, previous: 'cash_box', account });
+  expect(reservations(await t.query(p.list, {}))).toEqual({ cash_box: 2000, school_account: 1200 });
+  await mentor.mutation(p.cancelRemainder, {
+    id: data.orders[0].lines[0]._id,
+    previous: 0,
+    reason: 'Out of stock'
+  });
+  await expect(mentor.mutation(p.setOrderAccount, move)).rejects.toThrow('unpaid or awaiting repayment');
+});
+
 test('a receipt settles an unpaid checkout only once and the HCB charge matches the single expense', async () => {
   const { t, mentor, mentorId, claimed, base } = await setup();
   await t.run((ctx) =>

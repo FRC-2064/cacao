@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
@@ -78,6 +78,15 @@ async function remaining(ctx: MutationCtx, r: Doc<"purchaseRequests">) {
     .withIndex("by_request", (q) => q.eq("requestId", r._id))
     .collect();
   return r.quantity - lines.reduce((n, line) => n + line.quantity, 0);
+}
+
+async function payingAccount(ctx: MutationCtx, accountKey: Infer<typeof accountKeyValidator>) {
+  const account = await ctx.db
+    .query("accounts")
+    .withIndex("by_key", (q) => q.eq("key", accountKey))
+    .unique();
+  check(account, "Verify the paying account in Admin first.");
+  return account;
 }
 
 async function audit(
@@ -460,11 +469,7 @@ export const approveBatch = mutation({
     const actor = await requireAdmin(ctx);
     check(a.items.length >= 1 && a.items.length <= 50, "Select between 1 and 50 requests to approve.");
     check(new Set(a.items.map((i) => i.id)).size === a.items.length, "Select distinct requests.");
-    const account = await ctx.db
-      .query("accounts")
-      .withIndex("by_key", (q) => q.eq("key", a.account))
-      .unique();
-    check(account, "Verify the paying account in Admin first.");
+    const account = await payingAccount(ctx, a.account);
     await assertRef(ctx, "grants", a.grantId);
     const requests = await Promise.all(a.items.map((i) => current(ctx, i)));
     const now = Date.now();
@@ -638,11 +643,7 @@ export const review = mutation({
     );
     const version = r.version + 1;
     if (d.kind === "approve") {
-      const account = await ctx.db
-        .query("accounts")
-        .withIndex("by_key", (q) => q.eq("key", d.account))
-        .unique();
-      check(account, "Verify the paying account in Admin first.");
+      const account = await payingAccount(ctx, d.account);
       await assertRef(ctx, "grants", d.grantId);
       await ctx.db.patch("purchaseRequests", r._id, {
         version,
@@ -979,6 +980,50 @@ export const place = mutation({
       requests.map((r) => r.requesterId),
     );
     return id;
+  },
+});
+
+// Move the units still to buy. Units already ordered follow their order's account.
+export const setRequestAccount = mutation({
+  args: { ...requestRef, account: accountKeyValidator },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const r = await current(ctx, a);
+    check(r.status === "approved" && (await remaining(ctx, r)) > 0, "Nothing left to order.");
+    const account = await payingAccount(ctx, a.account);
+    const from = r.accountId && (await ctx.db.get("accounts", r.accountId));
+    await ctx.db.patch("purchaseRequests", r._id, { accountId: account._id, version: r.version + 1 });
+    await audit(ctx, actor._id, r._id, "account", from ? from.key : "none", account.key);
+  },
+});
+
+// An order debits its account only once money is recorded as paid, so until then
+// moving it moves the reservation. `previous` is the optimistic concurrency check.
+export const setOrderAccount = mutation({
+  args: { id: v.id("purchaseOrders"), previous: accountKeyValidator, account: accountKeyValidator },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const o = await ctx.db.get("purchaseOrders", a.id);
+    check(
+      o && (o.payment === "unpaid" || o.payment === "personal"),
+      "Only orders that are unpaid or awaiting repayment can change account.",
+    );
+    const from = await ctx.db.get("accounts", o.accountId);
+    check(from?.key === a.previous, "This order has changed. Reopen it and try again.");
+    const account = await payingAccount(ctx, a.account);
+    const lines = await ctx.db
+      .query("purchaseLines")
+      .withIndex("by_order", (q) => q.eq("orderId", o._id))
+      .collect();
+    for (const line of lines) {
+      const r = await ctx.db.get("purchaseRequests", line.requestId);
+      // A request split across orders, or with units still to buy, keeps its own account.
+      if (!r || line.quantity !== r.quantity) continue;
+      await ctx.db.patch("purchaseRequests", r._id, { accountId: account._id, version: r.version + 1 });
+      await audit(ctx, actor._id, r._id, "account", a.previous, account.key);
+    }
+    await ctx.db.patch("purchaseOrders", o._id, { accountId: account._id });
+    await audit(ctx, actor._id, o._id, "account", a.previous, account.key);
   },
 });
 
