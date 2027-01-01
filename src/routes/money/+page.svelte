@@ -19,6 +19,7 @@
 <div class="mb-3 md:mt-0 md:mb-4">
   <SegmentedToggle
     responsive
+    class="money-tabs"
     options={viewOptions}
     value={view}
     onchange={(v) => openTab(v, 'expenses')}

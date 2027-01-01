@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Expense } from '../types';
-import { isOwed, needsApproval, owedByPerson, paidBackOn } from './owed';
+import { isOwed, needsApproval, owedByPerson, paidBackOn, recordsRepayment } from './owed';
 
 const expense = (fields: Partial<Expense> = {}): Expense => ({
   _id: 'e1',
@@ -67,4 +67,17 @@ it('dates an order by its recorded repayment day and a claim by when it was mark
   const repaid = { status: 'reimbursed', reimbursedAt } as const;
   expect(paidBackOn(expense({ ...repaid, purchaseOrderId: 'o1', date: '2027-01-03' }))).toBe('2027-01-03');
   expect(paidBackOn(expense(repaid))).toBe('2027-01-05');
+});
+
+describe('recordsRepayment', () => {
+  it.each<[string, Partial<Expense> | null, Partial<Expense>, boolean]>([
+    ['approved claim marked reimbursed', {}, { status: 'reimbursed' }, true],
+    ['new expense filed as reimbursed', null, { status: 'reimbursed' }, true],
+    ['still approved', {}, { status: 'approved', account: 'hcb_bank' }, false],
+    ['repaid claim edited', { status: 'reimbursed', account: 'hcb_bank' }, { status: 'reimbursed', account: 'hcb_bank' }, false],
+    ['old repayment left without an account', { status: 'reimbursed' }, { status: 'reimbursed', account: 'none' }, false],
+    ['old repayment given its account', { status: 'reimbursed' }, { status: 'reimbursed', account: 'hcb_bank' }, true]
+  ])('%s', (_, before, next, expected) =>
+    expect(recordsRepayment(before && expense(before), expense(next))).toBe(expected)
+  );
 });

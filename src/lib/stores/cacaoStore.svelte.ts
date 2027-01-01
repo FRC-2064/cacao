@@ -56,6 +56,7 @@ import {
 } from '$lib/finance/donors';
 import { INCOME_CATEGORY_META, EXPENSE_CATEGORY_META, ACCOUNT_META } from '$lib/finance/categories';
 import { formatUSD } from '$lib/finance/currency';
+import { localDay } from '$lib/finance/dates';
 import type { IncomeCategory, ExpenseCategory, Account } from '$lib/finance/categories';
 
 /**
@@ -276,6 +277,9 @@ class CacaoStore {
    * for everyone else, which is exactly what they are entitled to.
    */
   editRequests = $state<User[]>([]);
+
+  /** Receipts waiting for a mentor, up to the server's bound. Always 0 for anyone else. */
+  pendingReceipts = $state(0);
   auditLogs = $state<AuditLog[]>([]);
   purchasing = $state<Purchasing>({ requests: [], orders: [], projects: [], vendors: [] });
   expenses = $state<Expense[]>([]);
@@ -355,12 +359,12 @@ class CacaoStore {
   private unsubscribers: Array<() => void> = [];
 
   /**
-   * The admin-only requests subscription, opened and closed as the caller's
+   * The admin-only subscriptions (access requests, receipt count), opened and closed as the caller's
    * role changes rather than once at construction. Held apart from
-   * `unsubscribers` because it is the one subscription with a lifetime shorter
+   * `unsubscribers` because they are the only ones with a lifetime shorter
    * than the session's.
    */
-  private requestsUnsubscribe: (() => void) | null = null;
+  private adminUnsubscribe: (() => void) | null = null;
 
   constructor() {
     // First thing, before anything reads storage: the old keys are PII and
@@ -685,23 +689,24 @@ class CacaoStore {
   }
 
   /**
-   * Open or close the admin-only requests feed to match the caller's role.
+   * Open or close the admin-only feeds to match the caller's role.
    *
-   * `users.listRequests` is `requireAdmin`, so subscribing unconditionally
+   * `users.listRequests` and `receipts.pendingCount` are `requireAdmin`, so subscribing unconditionally
    * would put a permanent "Server Error" banner in front of every student.
    * Called wherever `currentUser` is assigned, so a mentor promoted mid-session
-   * gets the feed and a demoted one loses it without a reload.
+   * gets the feeds and a demoted one loses them without a reload.
    */
-  private syncRequestsSubscription() {
+  private syncAdminSubscriptions() {
     const shouldWatch = this.currentUser.role === 'admin';
-    if (shouldWatch === (this.requestsUnsubscribe !== null)) return;
+    if (shouldWatch === (this.adminUnsubscribe !== null)) return;
 
     if (!shouldWatch) {
-      this.requestsUnsubscribe?.();
-      this.requestsUnsubscribe = null;
+      this.adminUnsubscribe?.();
+      this.adminUnsubscribe = null;
       // Not merely stale: a demoted admin must not keep rendering a queue of
       // other people's names out of the last snapshot.
       this.editRequests = [];
+      this.pendingReceipts = 0;
       return;
     }
 
@@ -737,15 +742,24 @@ class CacaoStore {
       subscriptions.push(unsubscribe);
     };
     watch(null);
-    this.requestsUnsubscribe = () => closeFrom(0);
+    const stopReceipts = client.onUpdate(
+      api.receipts.pendingCount,
+      {},
+      (count) => (this.pendingReceipts = count),
+      (e) => console.error('The receipt count failed:', e)
+    );
+    this.adminUnsubscribe = () => {
+      closeFrom(0);
+      stopReceipts();
+    };
   }
 
   /** Drop every live subscription. Only needed by tests and hot reloads. */
   disconnect() {
     for (const unsubscribe of this.unsubscribers) unsubscribe();
     this.unsubscribers = [];
-    this.requestsUnsubscribe?.();
-    this.requestsUnsubscribe = null;
+    this.adminUnsubscribe?.();
+    this.adminUnsubscribe = null;
   }
 
   /**
@@ -795,6 +809,16 @@ class CacaoStore {
     if (!key || key === 'none') return undefined;
     const id = this.accountIds[key];
     return id ? asId<'accounts'>(id) : undefined;
+  }
+
+  /** Say so when a chosen account has no row yet, rather than saving without it. */
+  private accountMissing(key: ExpenseAccount | DepositAccount | undefined): boolean {
+    if (!key || key === 'none' || this.accountIds[key]) return false;
+    this.showToast(
+      `No ${ACCOUNT_META[key].label} balance is configured yet — ask an admin to verify it first`,
+      'error'
+    );
+    return true;
   }
 
   /**
@@ -1123,6 +1147,7 @@ class CacaoStore {
     receiptUpload?: ReceiptUploadPayload
   ): Promise<boolean> {
     if (!this.ensureCanEdit()) return false;
+    if (newExpense.status === 'reimbursed' && this.accountMissing(newExpense.account)) return false;
     const now = Date.now();
     const id = `exp_${now}_${Math.random().toString(36).substring(2, 6)}`;
     const expense: Expense = {
@@ -1242,6 +1267,7 @@ class CacaoStore {
     if (!this.ensureCanEdit()) return false;
     const index = this.expenses.findIndex((e) => e._id === updated._id);
     if (index === -1) return false;
+    if (updated.status === 'reimbursed' && this.accountMissing(updated.account)) return false;
 
     const now = Date.now();
     const exp: Expense = {
@@ -1396,19 +1422,32 @@ class CacaoStore {
     this.showToast(`Marked as purchased!`);
   }
 
-  reimburseExpense(expenseId: string) {
-    if (!this.ensureCanEdit()) return;
-    const exp = this.expenses.find((e) => e._id === expenseId);
-    if (!exp) return;
+  /**
+   * Record that a team account paid a claim back on `date`. Not optimistic: a
+   * refused repayment must not leave the debt looking settled.
+   */
+  async reimburseExpense(
+    expenseId: string,
+    account: Exclude<ExpenseAccount, 'none'>,
+    date: string
+  ): Promise<boolean> {
+    if (!this.ensureCanEdit() || this.accountMissing(account)) return false;
+    const accountId = this.accountIdFor(account);
+    if (!accountId) return false;
 
-    const now = Date.now();
-    exp.status = 'reimbursed';
-    exp.reimbursedAt = now;
-    exp.updatedAt = now;
-
-    this.expenses = [...this.expenses];
-    this.push(api.expenses.reimburse, { id: asId<'expenses'>(expenseId) });
-    this.showToast(`Marked expense as reimbursed!`);
+    const ok = await this.push(api.expenses.reimburse, {
+      id: asId<'expenses'>(expenseId),
+      accountId,
+      date
+    });
+    if (!ok) return false;
+    this.expenses = this.expenses.map((e) =>
+      e._id === expenseId
+        ? { ...e, status: 'reimbursed', account, date, reimbursedAt: localDay(date).getTime() }
+        : e
+    );
+    this.showToast(`Marked paid back from ${ACCOUNT_META[account].label}`);
+    return true;
   }
 
   deleteExpense(expenseId: string) {
@@ -1825,7 +1864,7 @@ class CacaoStore {
     this.isAuthenticated = true;
     // Viewers are signed in but can only read -- the same as the public.
     this.isGuest = row.role === 'viewer';
-    this.syncRequestsSubscription();
+    this.syncAdminSubscriptions();
   }
 
   /** Browsing the public view: no session, read-only, still allowed in. */
@@ -1836,7 +1875,7 @@ class CacaoStore {
     this.isGuest = true;
     this.authReady = true;
     this.dismissedDonorPairs = [];
-    this.syncRequestsSubscription();
+    this.syncAdminSubscriptions();
   }
 
   // There is deliberately no `isRejected`. `status` is gone, and declining a

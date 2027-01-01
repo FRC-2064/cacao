@@ -257,12 +257,15 @@ test.each(['pending_approval', 'approved'] as const)(
 test('a personal card order refuses a receipt number already recorded as spent', async () => {
   const { mentor, studentId, claimed, base } = await setup();
   const item = await claimed(12);
+  const [paidFrom] = await mentor.query(api.accounts.list, {});
   await mentor.mutation(api.expenses.add, {
     vendor: base.vendor,
     seasonId: base.seasonId,
     title: base.title,
     category: base.category,
     status: 'reimbursed',
+    accountId: paidFrom._id,
+    date,
     amount: 54,
     currency: 'USD',
     orderNumber: 'R-3',
@@ -318,12 +321,14 @@ test.each([
   async (status, paymentMethod, amount, orderNumber, message) => {
     const { mentor, studentId, claimed, base } = await setup();
     await mentor.mutation(p.saveVendor, { ...alias, aliases: [...alias.aliases] });
+    const [paidFrom] = await mentor.query(api.accounts.list, {});
     await mentor.mutation(api.expenses.add, {
       vendor: 'WCP',
       seasonId: base.seasonId,
       title: base.title,
       category: base.category,
       status,
+      ...(status === 'reimbursed' ? { accountId: paidFrom._id, date } : {}),
       amount,
       currency: 'USD',
       orderNumber,

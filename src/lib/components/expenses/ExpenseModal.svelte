@@ -23,6 +23,7 @@
   import { formatUSD, parseMoneyInput } from '$lib/finance/currency';
   import { defaultSeasonId, seasonLabelFor, seasonIdOptions } from '$lib/components/finance/seasons';
   import { todayISO } from '$lib/finance/dates';
+  import { paidBackOn, recordsRepayment } from '$lib/finance/owed';
   import { uploadReceiptToStorage, type ParsedReceiptFile } from '$lib/receipts/client';
 
   interface Props {
@@ -56,6 +57,7 @@
   let donorName = $state('');
   let taxYear = $state<number>(new Date().getFullYear());
   let purchaseDate = $state('');
+  let repaymentDate = $state('');
   let seasonId = $state('');
 
   let receiptFile = $state<File | null>(null);
@@ -88,6 +90,7 @@
       // Left blank rather than back-filled from the timestamps: an empty field
       // means "still inferred", which is exactly what the record says.
       purchaseDate = expense.date || '';
+      repaymentDate = (expense.status === 'reimbursed' && paidBackOn(expense)) || todayISO();
     } else {
       title = '';
       vendor = '';
@@ -111,6 +114,7 @@
       taxYear = new Date().getFullYear();
       seasonId = defaultSeasonId(cacao.seasons, cacao.selectedSeason);
       purchaseDate = todayISO();
+      repaymentDate = todayISO();
     }
     receiptFile = null;
     parsedReceipt = null;
@@ -121,6 +125,8 @@
   $effect(() => {
     if (accountTouched) return;
     if (expense?.account) return;
+    // An old repayment with no account on record: leave it blank rather than guess.
+    if (expense?.status === 'reimbursed') return;
     account = suggestAccountForPaymentMethod(paymentMethod);
   });
 
@@ -183,6 +189,11 @@
     { value: 'delivered', label: 'Delivered / In Shop' }
   ];
 
+  const repaying = $derived(recordsRepayment(expense, { status, account }));
+  const wasRepaidFrom = $derived(
+    expense?.status === 'reimbursed' && expense.account && expense.account !== 'none'
+  );
+  const savedDate = $derived(repaying ? repaymentDate : purchaseDate);
   const parsedEstimate = $derived(parseMoneyInput(amount) ?? 0);
   const parsedFinalPaid = $derived(parseMoneyInput(finalPaidAmount));
   const tracksDelivery = $derived(expenseCategoryTracksDelivery(category));
@@ -228,6 +239,14 @@
       formError = 'No season is available to book this expense against yet.';
       return;
     }
+    if (status === 'reimbursed' && account === 'none' && (repaying || wasRepaidFrom)) {
+      formError = 'Choose the team account that paid this back.';
+      return;
+    }
+    if (repaying && !repaymentDate) {
+      formError = 'Enter the day it was paid back.';
+      return;
+    }
     formError = '';
     saving = true;
 
@@ -268,7 +287,7 @@
               trackingNumber: tracksDelivery ? trackingNumber.trim() || undefined : undefined,
               carrier: tracksDelivery && trackingNumber.trim() ? carrier : undefined,
               expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
-              date: purchaseDate || undefined,
+              date: savedDate || undefined,
               deliveryStatus: tracksDelivery ? deliveryStatus : undefined,
               donorName: status === 'donated' ? donorName.trim() || undefined : undefined,
               taxYear: status === 'donated' ? Number(taxYear) || undefined : undefined
@@ -292,7 +311,7 @@
               trackingNumber: tracksDelivery ? trackingNumber.trim() || undefined : undefined,
               carrier: tracksDelivery && trackingNumber.trim() ? carrier : undefined,
               expectedDeliveryDate: tracksDelivery ? expectedDeliveryDate || undefined : undefined,
-              date: purchaseDate || undefined,
+              date: savedDate || undefined,
               deliveryStatus: tracksDelivery ? 'ordered' : undefined,
               itemLink: itemLink.trim() || undefined,
               receiptUrl: receiptUrl.trim() || undefined,
@@ -407,19 +426,31 @@
           label="Which account"
           bind:value={account}
           options={accountOptions}
-          helper="Approved expenses assigned to an account appear under Still processing until purchased"
+          helper={status === 'reimbursed'
+            ? 'The account that paid them back'
+            : 'Approved expenses assigned to an account appear under Still processing until purchased'}
           onchange={() => (accountTouched = true)}
         />
       </div>
 
       <div class="grid sm:grid-cols-2 gap-3">
-        <M3Input
-          label="Transaction Date"
-          type="date"
-          inputClass="type-num"
-          bind:value={purchaseDate}
-          helper="The day the money moved"
-        />
+        {#if repaying}
+          <M3Input
+            label="Repayment Date"
+            type="date"
+            inputClass="type-num"
+            bind:value={repaymentDate}
+            helper="The day the money left the account. Replaces the purchase date."
+          />
+        {:else}
+          <M3Input
+            label="Transaction Date"
+            type="date"
+            inputClass="type-num"
+            bind:value={purchaseDate}
+            helper="The day the money moved"
+          />
+        {/if}
         <M3Input
           label="Actual Amount Paid ($ USD)"
           type="number"

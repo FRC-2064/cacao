@@ -28,7 +28,8 @@
       grants: cacao.grants,
       purchasing: cacao.purchasing,
       expenses: cacao.expenses,
-      accessRequests: cacao.editRequests
+      accessRequests: cacao.editRequests,
+      pendingReceipts: cacao.pendingReceipts
     })
   );
 
