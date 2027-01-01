@@ -1006,6 +1006,13 @@ export interface PurchaseOrder {
   cancelledCents: number;
   payment: 'unpaid' | 'personal' | 'paid' | 'void';
   expenseId?: string;
+  /** Mentors only. A proposed correction to who is repaid, awaiting a different mentor. */
+  payerChange?: {
+    requestedAt: number;
+    payerName?: string;
+    requestedByName?: string;
+    mine: boolean;
+  };
   boughtByMe: boolean;
   buyerName?: string;
   lines: PurchaseLine[];

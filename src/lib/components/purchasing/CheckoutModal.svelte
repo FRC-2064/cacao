@@ -224,8 +224,8 @@
       {:else}
         <p class="type-body">
           This files {formatUSD(cents / 100)} to be repaid to
-          <strong>{payers.find((p) => p.value === payerId)?.label ?? 'them'}</strong>. Check the name: it can’t
-          be changed later. The total stays reserved until you record the repayment.
+          <strong>{payers.find((p) => p.value === payerId)?.label ?? 'them'}</strong>. Check the name:
+          changing it later needs another mentor’s approval. The total stays reserved until you record the repayment.
         </p>
         {#if found.recorded.length}
           <Banner tone="warning">

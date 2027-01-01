@@ -22,6 +22,7 @@ Mentors and others sometimes buy on their own card. At approval it is unclear wh
 - **Wording:** "Reserve funds from" becomes "Which account covers this?", with a note that personal card purchases are repaid from it.
 - **Checkout:** a "Paid with a personal card" payment choice asks who paid (an approved team member, default the signed-in mentor) and creates the linked reimbursement in the same mutation as the order. Amount is the order total; vendor, season, category and grant come from the order. Linking an existing reimbursement stays available, and a matching one should be flagged so a second is not created.
 - **Change account:** mentors only, for approved requests not yet ordered and for orders that are unpaid or awaiting repayment. Audited. Requests and order stay consistent. Paid orders are not changeable.
+- **Change who paid** (added after review): one mentor proposes a new payer on an order awaiting repayment and a different mentor approves or declines it. The proposer can withdraw. Repayment is blocked while a change is waiting. Audited.
 - Server-side admin guards on all of it; no person IDs on public queries; student-facing privacy unchanged.
 
 ## Left to the builder

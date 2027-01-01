@@ -438,6 +438,8 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
     const needsReceipt = boughtByMe && order.documentation === 'missing';
     const needsPayment = boughtByMe && (order.payment === 'unpaid' || order.payment === 'personal');
 
+    const needsPayerReview = isMentor && !!order.payerChange && !order.payerChange.mine;
+
     const myOutstandingLines = order.lines.filter(
       (line) => line.quantity > line.received && requestById.get(line.requestId)?.mine
     );
@@ -446,7 +448,7 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
       0
     );
 
-    if (!needsReceipt && !needsPayment && myOutstandingUnits === 0) continue;
+    if (!needsReceipt && !needsPayment && !needsPayerReview && myOutstandingUnits === 0) continue;
 
     const season = seasonById.get(order.seasonId);
     const href = `/money?view=purchasing&order=${order._id}`;
@@ -455,7 +457,7 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
       myOutstandingLines.map((line) => requestById.get(line.requestId)?.neededBy)
     );
 
-    if (needsReceipt || needsPayment) {
+    if (needsReceipt || needsPayment || needsPayerReview) {
       const orderTitles = [
         ...new Set(
           order.lines
@@ -466,10 +468,14 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
 
       const paymentLabel =
         order.payment === 'personal' ? 'Reimbursement due' : 'Payment due';
-      const statusLabel = needsPayment ? paymentLabel : 'Missing receipt';
-      const statusTone: StatusTone = needsPayment ? 'warning' : 'error';
+      const statusLabel = needsPayerReview
+        ? 'Review payer change'
+        : needsPayment
+          ? paymentLabel
+          : 'Missing receipt';
+      const statusTone: StatusTone = needsPayerReview || needsPayment ? 'warning' : 'error';
       const secondaryBadge: PersonalTaskBadge | undefined =
-        needsPayment && needsReceipt ? { label: 'Missing receipt', tone: 'error' } : undefined;
+        (needsPayerReview || needsPayment) && needsReceipt ? { label: 'Missing receipt', tone: 'error' } : undefined;
 
       const title = order.reference
         ? `${order.vendor} · ${order.reference}`
