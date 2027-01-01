@@ -5,6 +5,7 @@
     Award,
     Calendar,
     ChevronRight,
+    HandCoins,
     Handshake,
     PackageCheck,
     Receipt,
@@ -39,6 +40,7 @@
     if (task.domain === 'sponsor') return Handshake;
     if (task.kind === 'purchase_order_buyer') return Receipt;
     if (task.kind === 'purchase_order_delivery') return PackageCheck;
+    if (task.kind === 'reimbursement') return HandCoins;
     return ShoppingCart;
   });
 

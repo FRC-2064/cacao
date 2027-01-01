@@ -71,14 +71,14 @@
   import ProjectModal from './ProjectModal.svelte';
   import { api, ref, save, type Id } from './actions';
 
-  const hasOlderRequests = $derived(
-    cacao.expenses.some(
-      (e) =>
-        !e.purchaseOrderId &&
-        e.paymentMethod !== 'personal_reimbursement' &&
-        ['pending_approval', 'approved'].includes(e.status)
-    )
-  );
+  /** Requests filed in Expenses before Purchasing existed, in the filter that shows them. */
+  const olderRequestsHref = $derived.by(() => {
+    const older = cacao.expenses.filter(
+      (e) => !e.purchaseOrderId && e.paymentMethod !== 'personal_reimbursement'
+    );
+    const status = ['pending_approval', 'approved'].find((s) => older.some((e) => e.status === s));
+    return status && '/money?status=' + status;
+  });
   const admin = $derived(cacao.currentUser.role === 'admin');
   const viewer = $derived(cacao.currentUser.role === 'viewer');
   const data = $derived(cacao.purchasing);
@@ -102,9 +102,18 @@
   const focusedBuy = $derived(focusedOrder || focusedRequest ? null : page.url.searchParams.get('buy'));
   const focus = $derived(focusedOrder || focusedRequest || focusedBuy);
 
-  let tab = $derived(
-    focusedOrder ? 'orders' : focusedBuy ? 'buy' : focusedRequest ? 'requests' : 'requests'
+  const tabs = ['requests', 'buy', 'orders', 'vendors'];
+  const tab = $derived(
+    focusedOrder
+      ? 'orders'
+      : focusedBuy
+        ? 'buy'
+        : focusedRequest
+          ? 'requests'
+          : (tabs.find((t) => t === page.url.searchParams.get('tab')) ?? 'requests')
   );
+  const tabHref = (t: string) => '/money?view=purchasing' + (t === 'requests' ? '' : '&tab=' + t);
+  const showTab = (t: string) => goto(tabHref(t), { noScroll: true, keepFocus: true });
   let search = $state('');
   let projectFilter = $state('all');
   let mine = $state(false);
@@ -294,8 +303,7 @@
   const filters = $derived([
     { value: 'requests', label: 'Requests', count: seasonRequests.filter(open).length },
     { value: 'buy', label: 'To buy', count: seasonRequests.filter((r) => toBuy(r)).length || undefined },
-    { value: 'orders', label: 'Orders', count: seasonOrders.filter(orderOpen).length || undefined },
-    { value: 'vendors', label: 'Vendors', count: data.vendors.length || undefined }
+    { value: 'orders', label: 'Orders', count: seasonOrders.filter(orderOpen).length || undefined }
   ]);
 
   function groupKey(group: PurchaseRequest[]) {
@@ -486,13 +494,14 @@
 </script>
 
 <PageHeader
-  title="Purchasing"
-  stat={formatUSD(reserved / 100) + ' reserved · ' + (selectedSeasonId ? cacao.selectedSeason : 'All seasons')}
+  title={tab === 'vendors' ? 'Vendors' : 'Purchasing'}
+  stat={tab === 'vendors' ? undefined : formatUSD(reserved / 100) + ' reserved · ' + (selectedSeasonId ? cacao.selectedSeason : 'All seasons')}
   compactMobile
 >
   {#snippet actions()}
-    {#if hasOlderRequests && !phone.current}
-      <a class="btn btn-text" href="/money">Older requests</a>
+    {#if !phone.current && tab !== 'vendors'}
+      {#if olderRequestsHref}<a class="btn btn-text" href={olderRequestsHref}>Older requests</a>{/if}
+      <a class="btn btn-text" href={tabHref('vendors')}>Vendors</a>
     {/if}
     {#if !focus}
       {#if tab === 'vendors' && admin}
@@ -512,12 +521,13 @@
         </button>
       {/if}
     {/if}
-    {#if phone.current && (hasOlderRequests || !viewer)}
+    {#if phone.current && tab !== 'vendors'}
       <ActionMenu
         label="More purchasing actions"
         items={[
           ...(!viewer ? [{ label: 'New project', icon: FolderPlus, onclick: () => projectEdit = 'new' }] : []),
-          ...(hasOlderRequests ? [{ label: 'Older requests', icon: History, href: '/money' }] : [])
+          { label: 'Vendors', icon: Building2, href: tabHref('vendors') },
+          ...(olderRequestsHref ? [{ label: 'Older requests', icon: History, href: olderRequestsHref }] : [])
         ]}
       />
     {/if}
@@ -525,14 +535,16 @@
 </PageHeader>
 
 <div class="space-y-3 type-num md:space-y-5">
-  {#if focus}
+  {#if focus || tab === 'vendors'}
     <a class="btn btn-tonal" href="/money?view=purchasing">All purchases</a>
-  {:else}
+  {/if}
+  {#if !focus}
     <FilterBar
       class="money-search"
       mobileOptions="scroll"
-      options={phone.current ? filters.map(({ value, label }) => ({ value, label })) : filters}
-      bind:value={tab}
+      options={tab === 'vendors' ? [] : phone.current ? filters.map(({ value, label }) => ({ value, label })) : filters}
+      value={tab}
+      onchange={showTab}
       showSearch
       bind:search
       searchPlaceholder={phone.current
@@ -1387,8 +1399,8 @@
         expandedGroups = { ...expandedGroups, [targetKey]: true };
       }
       edit = undefined;
-      tab = 'requests';
       search = '';
+      if (!focus) void showTab('requests');
     }}
   />
 {/if}
@@ -1417,7 +1429,7 @@
         });
         return;
       }
-      tab = 'orders';
+      void showTab('orders');
       search = '';
       mine = false;
       missingReceipts = false;

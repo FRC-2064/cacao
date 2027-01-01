@@ -17,9 +17,10 @@
   interface Props {
     open: boolean;
     onclose: () => void;
+    onsaved?: () => void;
   }
 
-  let { open = $bindable(false), onclose }: Props = $props();
+  let { open = $bindable(false), onclose, onsaved }: Props = $props();
 
   let title = $state('');
   let vendor = $state('');
@@ -150,6 +151,7 @@
 
       if (ok) {
         onclose();
+        onsaved?.();
       }
     } catch (e) {
       formError = e instanceof Error ? e.message : 'Could not upload receipt or save request.';

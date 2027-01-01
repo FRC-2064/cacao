@@ -18,3 +18,14 @@
 :root[data-theme="dark"] {
   --color-flow-13: #DCE775;
 }
+
+/* Search takes its own row on phones in the money lists, beside the filter button. */
+@media (width < 768px) {
+  .money-search > div:has(input[type='search']) {
+    flex: 1 0 100%;
+  }
+  .money-search .relative:has(input[type='search']) {
+    min-width: 0;
+    max-width: none;
+  }
+}
