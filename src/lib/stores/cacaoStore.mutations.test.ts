@@ -6,6 +6,16 @@ import type { AccountTransfer, Expense, Grant, IncomeDeposit, Sponsor, User } fr
 // The store only calls toasts.show. Avoid compiling the entire component library
 // during the time-limited store setup on CI.
 vi.mock('@frc2064/ui', () => ({ toasts: { show: vi.fn() } }));
+// `nav.ts` only passes its icons through, and loading the whole icon package
+// can outlast a test's time limit on a slow machine.
+vi.mock('lucide-svelte', () => ({
+  LayoutDashboard: null,
+  LayoutGrid: null,
+  Wallet: null,
+  Handshake: null,
+  Users: null,
+  ShieldCheck: null
+}));
 
 /**
  * What reaches the server, argument by argument.
