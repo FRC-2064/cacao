@@ -436,6 +436,81 @@ test('repaying a personal order after an account change debits only the new acco
   ]);
 });
 
+test('a payer change takes effect only when a different mentor approves it', async () => {
+  const { t, mentor, mentorId, other, student, studentId, viewer, claimed, balance } = await setup();
+  const id = await mentor.mutation(p.place, {
+    items: [await claimed(12)],
+    reference: 'P-2',
+    cents: 5400,
+    personal: { payerId: mentorId, date }
+  });
+  const viewerId = (await viewer.query(api.users.me, {}))!._id;
+  const propose = { id, payerId: studentId };
+  const payer = async () => (await mentor.query(api.expenses.list, {}))[0].requesterName;
+  const pending = async (client: typeof mentor) => (await client.query(p.list, {})).orders[0].payerChange;
+  await expect(student.mutation(p.proposePayer, propose)).rejects.toThrow('admin');
+  await expect(mentor.mutation(p.proposePayer, { id, payerId: viewerId })).rejects.toThrow('approved team member');
+  await expect(mentor.mutation(p.proposePayer, { id, payerId: mentorId })).rejects.toThrow('already');
+
+  await mentor.mutation(p.proposePayer, propose);
+  await expect(other.mutation(p.proposePayer, propose)).rejects.toThrow('waiting for review');
+  expect(await payer()).toBe('Mentor');
+  expect(await pending(mentor)).toMatchObject({ payerName: 'Sam', requestedByName: 'Mentor', mine: true });
+  expect(await pending(other)).toMatchObject({ mine: false });
+  for (const client of [t, viewer, student]) {
+    expect((await client.query(p.list, {})).orders[0].payerChange).toBeUndefined();
+  }
+
+  const { requestedAt } = (await pending(mentor))!;
+  const approve = { id, requestedAt, approve: true };
+  await expect(student.mutation(p.reviewPayer, approve)).rejects.toThrow('admin');
+  await expect(mentor.mutation(p.reviewPayer, approve)).rejects.toThrow('Another mentor');
+  await expect(other.mutation(p.reviewPayer, { ...approve, requestedAt: requestedAt - 1 })).rejects.toThrow(
+    'has changed'
+  );
+  await expect(mentor.mutation(p.pay, { id, date, cents: 5400 })).rejects.toThrow('payer change');
+
+  await other.mutation(p.reviewPayer, approve);
+  await expect(other.mutation(p.reviewPayer, approve)).rejects.toThrow('has changed');
+  expect(await pending(mentor)).toBeUndefined();
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([
+    { requesterName: 'Sam', purchaserName: 'Sam', amount: 54 }
+  ]);
+  const log = (await t.run((ctx) => ctx.db.query('auditLogs').collect())).filter((e) => e.change?.field === 'payer');
+  expect(log.map((e) => e.change)).toEqual([
+    { field: 'payer', from: 'Mentor', to: 'Sam (proposed)' },
+    { field: 'payer', from: 'Mentor', to: 'Sam' }
+  ]);
+  expect(log[0].userId).not.toBe(log[1].userId);
+  await mentor.mutation(p.pay, { id, date, cents: 5400 });
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0 });
+  await expect(mentor.mutation(p.proposePayer, { id, payerId: mentorId })).rejects.toThrow('awaiting repayment');
+});
+
+test('a payer change can be withdrawn or declined, and lapses if the payer loses access', async () => {
+  const { t, mentor, mentorId, other, studentId, claimed } = await setup();
+  const id = await mentor.mutation(p.place, {
+    items: [await claimed(12)],
+    reference: 'P-3',
+    cents: 5400,
+    personal: { payerId: mentorId, date }
+  });
+  const pending = async () => (await mentor.query(p.list, {})).orders[0].payerChange;
+  for (const reviewer of [mentor, other]) {
+    await mentor.mutation(p.proposePayer, { id, payerId: studentId });
+    await reviewer.mutation(p.reviewPayer, { id, requestedAt: (await pending())!.requestedAt, approve: false });
+    expect(await pending()).toBeUndefined();
+  }
+  await mentor.mutation(p.proposePayer, { id, payerId: studentId });
+  await t.run((ctx) => ctx.db.patch('users', studentId, { role: 'viewer' }));
+  await expect(
+    other.mutation(p.reviewPayer, { id, requestedAt: (await pending())!.requestedAt, approve: true })
+  ).rejects.toThrow('approved team member');
+  await other.mutation(p.reviewPayer, { id, requestedAt: (await pending())!.requestedAt, approve: false });
+  expect(await mentor.query(api.expenses.list, {})).toMatchObject([{ requesterName: 'Mentor' }]);
+  await mentor.mutation(p.pay, { id, date, cents: 5400 });
+});
+
 test('moving a split order leaves the units still to buy on their own account, and void orders stay put', async () => {
   const { t, mentor, mentorId, claimed } = await setup();
   await t.run((ctx) =>

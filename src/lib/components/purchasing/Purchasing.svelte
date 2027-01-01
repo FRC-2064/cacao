@@ -65,6 +65,7 @@
   import CheckoutModal from './CheckoutModal.svelte';
   import ReceiveModal from './ReceiveModal.svelte';
   import AccountModal from './AccountModal.svelte';
+  import PayerModal from './PayerModal.svelte';
   import VendorModal from './VendorModal.svelte';
   import ProjectModal from './ProjectModal.svelte';
   import { api, ref, save } from './actions';
@@ -118,6 +119,7 @@
   let edit = $state<{ request?: PurchaseRequest; initialProjectId?: string } | undefined>();
   let review = $state<{ request?: PurchaseRequest; batch?: { title: string; requests: PurchaseRequest[] } }>();
   let checkout = $state<{ items: PurchaseRequest[]; order?: PurchaseOrder }>();
+  let payerEdit = $state<PurchaseOrder>();
   let accountEdit = $state<{ request?: PurchaseRequest; order?: PurchaseOrder }>();
   let receiving = $state<{ request: PurchaseRequest; line: PurchaseLine }>();
   let vendorEdit = $state<{ vendor?: PurchaseVendor; initialName?: string } | undefined>();
@@ -1055,6 +1057,9 @@
                     ? 'Voided'
                     : 'Unpaid'}
             />
+            {#if o.payerChange}
+              <StatusText tone="warning" label="Payer change needs approval" />
+            {/if}
             {#if admin && o.documentation === 'missing'}
               <StatusText tone="warning" label="Missing receipt" />
             {:else if admin && o.documentation === 'reconciled'}
@@ -1066,7 +1071,11 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          {#if admin && o.payment !== 'void'}
+          {#if admin && o.payerChange}
+            <button type="button" class="btn btn-tonal btn-sm" onclick={() => (payerEdit = o)}>
+              {o.payerChange.mine ? 'View payer change' : 'Review payer change'}
+            </button>
+          {:else if admin && o.payment !== 'void'}
             <button
               type="button"
               class={o.payment === 'paid' ? 'btn btn-secondary btn-sm' : 'btn btn-tonal btn-sm'}
@@ -1078,6 +1087,11 @@
                 : o.payment === 'personal'
                   ? 'Record repayment'
                   : 'Record payment'}
+            </button>
+          {/if}
+          {#if admin && o.payment === 'personal' && !o.payerChange}
+            <button type="button" class="btn btn-text btn-sm" onclick={() => (payerEdit = o)}>
+              Change who paid
             </button>
           {/if}
           {#if admin && needsPayment(o)}
@@ -1351,6 +1365,9 @@
       history = true;
     }}
   />
+{/if}
+{#if payerEdit && admin}
+  <PayerModal order={payerEdit} onclose={() => (payerEdit = undefined)} />
 {/if}
 {#if accountEdit && admin}
   <AccountModal {...accountEdit} onclose={() => (accountEdit = undefined)} />

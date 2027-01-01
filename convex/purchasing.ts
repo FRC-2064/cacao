@@ -2,7 +2,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
-import { getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
+import { displayName, getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
 import { assertRef, logAudit } from "./lib";
 import {
   accountKeyValidator,
@@ -137,7 +137,7 @@ export const list = query({
     const names = member
       ? await resolveNames(ctx, [
           ...requests.flatMap((r) => [r.requesterId, r.buyerId]),
-          ...orders.map((o) => o.buyerId),
+          ...orders.flatMap((o) => [o.buyerId, o.payerChange?.payerId, o.payerChange?.requestedById]),
         ])
       : undefined;
     // Recompute from the actual documents so deleting an upload reopens the
@@ -213,6 +213,14 @@ export const list = query({
         payment: o.payment,
         documentation: documentation(o),
         expenseId: o.expenseId,
+        payerChange: actor?.role === "admin" && o.payerChange
+          ? {
+              requestedAt: o.payerChange.requestedAt,
+              payerName: names?.get(o.payerChange.payerId),
+              requestedByName: names?.get(o.payerChange.requestedById),
+              mine: o.payerChange.requestedById === actor._id,
+            }
+          : undefined,
         boughtByMe: actor?.role === "admin" && actor._id === o.buyerId,
         buyerName: names?.get(o.buyerId),
         lines: (grouped.get(o._id) ?? []).map((l) => ({
@@ -697,6 +705,20 @@ const paymentFields = {
   existingId: v.optional(v.id("expenses")),
 };
 
+async function approvedPayer(ctx: MutationCtx, id: Id<"users">) {
+  const payer = await ctx.db.get("users", id);
+  check(payer && payer.role !== "viewer", "Choose an approved team member who paid.");
+  return payer;
+}
+
+async function personalOrder(ctx: MutationCtx, id: Id<"purchaseOrders">) {
+  const o = await ctx.db.get("purchaseOrders", id);
+  const expense = o?.expenseId && (await ctx.db.get("expenses", o.expenseId));
+  check(o?.payment === "personal" && expense, "Only orders awaiting repayment can change who paid.");
+  const payer = await ctx.db.get("users", expense.requesterId);
+  return { o, expense, payerName: payer ? displayName(payer) : "Removed member" };
+}
+
 async function assertNotSpent(
   ctx: MutationCtx,
   vendor: string,
@@ -734,6 +756,7 @@ export async function settleOrder(
     "This order cannot be paid again.",
   );
   const personal = o.payment === "personal";
+  check(!o.payerChange, "Review the payer change before recording the repayment.");
   check(
     positive(payment.cents) && (!personal || payment.cents === o.totalCents),
     "Check the payment amount.",
@@ -854,8 +877,7 @@ export const place = mutation({
       "Choose one payment method.",
     );
     if (a.personal) {
-      const payer = await ctx.db.get("users", a.personal.payerId);
-      check(payer && payer.role !== "viewer", "Choose an approved team member who paid.");
+      await approvedPayer(ctx, a.personal.payerId);
       day(a.personal.date);
     }
     const requests = await Promise.all(a.items.map((i) => current(ctx, i)));
@@ -1045,6 +1067,51 @@ export const setOrderAccount = mutation({
     }
     await ctx.db.patch("purchaseOrders", o._id, { accountId: account._id });
     await audit(ctx, actor._id, o._id, "account", a.previous, account.key);
+  },
+});
+
+// Who gets repaid is money leaving the team, so correcting it takes two mentors:
+// one proposes, a different one approves. Repayment waits until it is settled.
+export const proposePayer = mutation({
+  args: { id: v.id("purchaseOrders"), payerId: v.id("users") },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const { o, expense, payerName } = await personalOrder(ctx, a.id);
+    check(!o.payerChange, "A payer change is already waiting for review.");
+    const payer = await approvedPayer(ctx, a.payerId);
+    check(expense.requesterId !== a.payerId, "This person is already listed as the payer.");
+    await ctx.db.patch("purchaseOrders", o._id, {
+      payerChange: { payerId: a.payerId, requestedById: actor._id, requestedAt: Date.now() },
+    });
+    await audit(ctx, actor._id, o._id, "payer", payerName, `${displayName(payer)} (proposed)`);
+    await notify(ctx, actor._id, [], true);
+  },
+});
+
+export const reviewPayer = mutation({
+  args: { id: v.id("purchaseOrders"), requestedAt: v.number(), approve: v.boolean() },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const { o, expense, payerName } = await personalOrder(ctx, a.id);
+    const change = o.payerChange;
+    check(change?.requestedAt === a.requestedAt, "This payer change has changed. Reopen it and try again.");
+    if (a.approve) {
+      check(change.requestedById !== actor._id, "Another mentor has to approve this change.");
+      const payer = await approvedPayer(ctx, change.payerId);
+      await ctx.db.patch("expenses", expense._id, {
+        requesterId: payer._id,
+        purchaserId: payer._id,
+        updatedAt: Date.now(),
+      });
+      await audit(ctx, actor._id, o._id, "payer", payerName, displayName(payer));
+    } else {
+      // Withdrawing your own proposal needs no second person: nothing has changed yet.
+      const proposed = await ctx.db.get("users", change.payerId);
+      const name = proposed ? displayName(proposed) : "Removed member";
+      await audit(ctx, actor._id, o._id, "payer", `${name} (proposed)`, payerName);
+    }
+    await ctx.db.patch("purchaseOrders", o._id, { payerChange: undefined });
+    await notify(ctx, actor._id, [change.requestedById]);
   },
 });
 
