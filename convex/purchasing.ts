@@ -1,8 +1,8 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
-import { getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
+import { displayName, getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
 import { assertRef, logAudit } from "./lib";
 import {
   accountKeyValidator,
@@ -66,6 +66,9 @@ function canonicalVendor(raw: string, byAlias: Map<string, string>) {
   return byAlias.get(key(clean)) ?? clean;
 }
 
+// For comparing stored names: never throws on an old or blank one.
+const vendorKey = (raw: string, byAlias: Map<string, string>) => key(byAlias.get(key(raw)) ?? raw);
+
 async function current(ctx: MutationCtx, ref: { id: Id<"purchaseRequests">; version: number }) {
   const r = await ctx.db.get("purchaseRequests", ref.id);
   check(r && r.version === ref.version, "This request has changed. Reopen it and try again.");
@@ -78,6 +81,15 @@ async function remaining(ctx: MutationCtx, r: Doc<"purchaseRequests">) {
     .withIndex("by_request", (q) => q.eq("requestId", r._id))
     .collect();
   return r.quantity - lines.reduce((n, line) => n + line.quantity, 0);
+}
+
+async function payingAccount(ctx: MutationCtx, accountKey: Infer<typeof accountKeyValidator>) {
+  const account = await ctx.db
+    .query("accounts")
+    .withIndex("by_key", (q) => q.eq("key", accountKey))
+    .unique();
+  check(account, "Verify the paying account in Admin first.");
+  return account;
 }
 
 async function audit(
@@ -125,7 +137,7 @@ export const list = query({
     const names = member
       ? await resolveNames(ctx, [
           ...requests.flatMap((r) => [r.requesterId, r.buyerId]),
-          ...orders.map((o) => o.buyerId),
+          ...orders.flatMap((o) => [o.buyerId, o.payerChange?.payerId, o.payerChange?.requestedById]),
         ])
       : undefined;
     // Recompute from the actual documents so deleting an upload reopens the
@@ -201,6 +213,14 @@ export const list = query({
         payment: o.payment,
         documentation: documentation(o),
         expenseId: o.expenseId,
+        payerChange: actor?.role === "admin" && o.payerChange
+          ? {
+              requestedAt: o.payerChange.requestedAt,
+              payerName: names?.get(o.payerChange.payerId),
+              requestedByName: names?.get(o.payerChange.requestedById),
+              mine: o.payerChange.requestedById === actor._id,
+            }
+          : undefined,
         boughtByMe: actor?.role === "admin" && actor._id === o.buyerId,
         buyerName: names?.get(o.buyerId),
         lines: (grouped.get(o._id) ?? []).map((l) => ({
@@ -460,11 +480,7 @@ export const approveBatch = mutation({
     const actor = await requireAdmin(ctx);
     check(a.items.length >= 1 && a.items.length <= 50, "Select between 1 and 50 requests to approve.");
     check(new Set(a.items.map((i) => i.id)).size === a.items.length, "Select distinct requests.");
-    const account = await ctx.db
-      .query("accounts")
-      .withIndex("by_key", (q) => q.eq("key", a.account))
-      .unique();
-    check(account, "Verify the paying account in Admin first.");
+    const account = await payingAccount(ctx, a.account);
     await assertRef(ctx, "grants", a.grantId);
     const requests = await Promise.all(a.items.map((i) => current(ctx, i)));
     const now = Date.now();
@@ -638,11 +654,7 @@ export const review = mutation({
     );
     const version = r.version + 1;
     if (d.kind === "approve") {
-      const account = await ctx.db
-        .query("accounts")
-        .withIndex("by_key", (q) => q.eq("key", d.account))
-        .unique();
-      check(account, "Verify the paying account in Admin first.");
+      const account = await payingAccount(ctx, d.account);
       await assertRef(ctx, "grants", d.grantId);
       await ctx.db.patch("purchaseRequests", r._id, {
         version,
@@ -693,6 +705,43 @@ const paymentFields = {
   existingId: v.optional(v.id("expenses")),
 };
 
+async function approvedPayer(ctx: MutationCtx, id: Id<"users">) {
+  const payer = await ctx.db.get("users", id);
+  check(payer && payer.role !== "viewer", "Choose an approved team member who paid.");
+  return payer;
+}
+
+async function personalOrder(ctx: MutationCtx, id: Id<"purchaseOrders">) {
+  const o = await ctx.db.get("purchaseOrders", id);
+  const expense = o?.expenseId && (await ctx.db.get("expenses", o.expenseId));
+  check(o?.payment === "personal" && expense, "Only orders awaiting repayment can change who paid.");
+  const payer = await ctx.db.get("users", expense.requesterId);
+  return { o, expense, payerName: payer ? displayName(payer) : "Removed member" };
+}
+
+async function assertNotSpent(
+  ctx: MutationCtx,
+  vendor: string,
+  reference: string,
+  byAlias: Map<string, string>,
+) {
+  // Typed by hand, so the exact-match index would miss "r-1" against "R-1".
+  const existing = await ctx.db.query("expenses").collect();
+  check(
+    !existing.some(
+      (e) =>
+        e.orderNumber &&
+        key(e.orderNumber) === key(reference) &&
+        vendorKey(e.vendor, byAlias) === vendorKey(vendor, byAlias) &&
+        ["purchased", "reimbursed"].includes(e.status),
+    ),
+    "This vendor order already has an expense. Link it in Purchasing instead.",
+  );
+}
+
+const orderTitle = (vendor: string, count: number, first: Doc<"purchaseRequests"> | null) =>
+  count === 1 && first ? first.title : `${vendor} order · ${count} requests`;
+
 // Called by both the order form and receipt inbox, in the same transaction as
 // any allocations and receipt link. Only a settled order contributes to spend.
 export async function settleOrder(
@@ -707,6 +756,7 @@ export async function settleOrder(
     "This order cannot be paid again.",
   );
   const personal = o.payment === "personal";
+  check(!o.payerChange, "Review the payer change before recording the repayment.");
   check(
     positive(payment.cents) && (!personal || payment.cents === o.totalCents),
     "Check the payment amount.",
@@ -732,6 +782,7 @@ export async function settleOrder(
   };
   await assertRef(ctx, "accounts", o.accountId);
   await assertRef(ctx, "grants", o.grantId);
+  const byAlias = await vendorLookupMap(ctx);
   let expenseId = o.expenseId ?? payment.existingId;
   if (expenseId) {
     const e = await ctx.db.get("expenses", expenseId);
@@ -739,7 +790,8 @@ export async function settleOrder(
       e &&
         e.seasonId === o.seasonId &&
         e.currency === "USD" &&
-        key(e.vendor) === key(o.vendor) &&
+        // An expense already on this order was verified when it was linked.
+        (e.purchaseOrderId === id || vendorKey(e.vendor, byAlias) === vendorKey(o.vendor, byAlias)) &&
         e.category === o.category &&
         (!e.linkedGrantId || e.linkedGrantId === o.grantId) &&
         (e.finalPaidAmount ?? e.amount) === amount,
@@ -762,22 +814,13 @@ export async function settleOrder(
     }
   } else {
     check(!personal, "Link a reimbursement first.");
-    const existing = await ctx.db
-      .query("expenses")
-      .withIndex("by_order_number", (q) => q.eq("orderNumber", o.reference))
-      .collect();
-    check(
-      !existing.some(
-        (e) => key(e.vendor) === key(o.vendor) && ["purchased", "reimbursed"].includes(e.status),
-      ),
-      "This vendor order already has an expense. Link it in Purchasing instead.",
-    );
+    await assertNotSpent(ctx, o.vendor, o.reference, byAlias);
     const account = await ctx.db.get("accounts", o.accountId);
     const first = await ctx.db.get("purchaseRequests", lines[0].requestId);
     expenseId = await ctx.db.insert("expenses", {
       ...fields,
       vendor: o.vendor,
-      title: lines.length === 1 && first ? first.title : `${o.vendor} order · ${lines.length} requests`,
+      title: orderTitle(o.vendor, lines.length, first),
       amount: o.estimateCents / 100,
       currency: "USD",
       seasonId: o.seasonId,
@@ -819,6 +862,7 @@ export const place = mutation({
     paidOn: v.optional(v.string()),
     existingId: v.optional(v.id("expenses")),
     reimbursementId: v.optional(v.id("expenses")),
+    personal: v.optional(v.object({ payerId: v.id("users"), date: v.string() })),
   },
   handler: async (ctx, a) => {
     const actor = await requireAdmin(ctx);
@@ -827,7 +871,15 @@ export const place = mutation({
       "Select distinct requests.",
     );
     check(positive(a.cents), "Enter a valid total.");
-    check(!(a.existingId && !a.paidOn) && !(a.reimbursementId && a.paidOn), "Choose one payment method.");
+    check(
+      [a.personal, a.paidOn, a.reimbursementId].filter((m) => m !== undefined).length <= 1 &&
+        !(a.existingId && !a.paidOn),
+      "Choose one payment method.",
+    );
+    if (a.personal) {
+      await approvedPayer(ctx, a.personal.payerId);
+      day(a.personal.date);
+    }
     const requests = await Promise.all(a.items.map((i) => current(ctx, i)));
     const first = requests[0];
     check(first.accountId, "Approve these requests first.");
@@ -858,6 +910,38 @@ export const place = mutation({
       .withIndex("by_reference", (q) => q.eq("referenceKey", referenceKey))
       .first();
     check(!prior, "This vendor order is already recorded.");
+    if (a.personal) {
+      await assertNotSpent(ctx, firstVendor, reference, byAlias);
+      const season = await ctx.db
+        .query("expenses")
+        .withIndex("by_season_id", (q) => q.eq("seasonId", first.seasonId))
+        .collect();
+      const open = season.filter(
+        (e) =>
+          !e.purchaseOrderId &&
+          ["pending_approval", "approved"].includes(e.status) &&
+          vendorKey(e.vendor, byAlias) === key(firstVendor),
+      );
+      const claims = open.filter(
+        (e) =>
+          e.paymentMethod === "personal_reimbursement" &&
+          e.currency === "USD" &&
+          e.category === first.category &&
+          (e.finalPaidAmount ?? e.amount) === a.cents / 100,
+      );
+      check(
+        !claims.some((e) => !e.linkedGrantId || e.linkedGrantId === first.grantId),
+        "A matching reimbursement already exists. Link it instead.",
+      );
+      check(
+        !claims.length,
+        "A matching reimbursement uses a different grant. Correct its grant in Expenses, then link it.",
+      );
+      check(
+        !open.some((e) => e.orderNumber && key(e.orderNumber) === key(reference)),
+        "An open expense already has the same order or receipt number. Correct it in Expenses, then link it.",
+      );
+    }
     const id = await ctx.db.insert("purchaseOrders", {
       reference,
       referenceKey,
@@ -870,7 +954,7 @@ export const place = mutation({
       estimateCents,
       expected: a.expected ? day(a.expected) : undefined,
       totalCents: a.cents,
-      payment: a.reimbursementId ? "personal" : "unpaid",
+      payment: a.reimbursementId || a.personal ? "personal" : "unpaid",
       expenseId: a.reimbursementId,
     });
     for (const [i, r] of requests.entries()) {
@@ -911,6 +995,31 @@ export const place = mutation({
         if (receipt.purchaseOrderId !== id) await ctx.db.patch("receipts", receipt._id, { purchaseOrderId: id });
       }
     }
+    if (a.personal) {
+      const now = Date.now();
+      // No account until repayment, for the same reason as a linked reimbursement.
+      const expenseId = await ctx.db.insert("expenses", {
+        purchaseOrderId: id,
+        vendor: firstVendor,
+        title: orderTitle(firstVendor, requests.length, first),
+        amount: a.cents / 100,
+        finalPaidAmount: a.cents / 100,
+        currency: "USD",
+        seasonId: first.seasonId,
+        category: first.category,
+        linkedGrantId: first.grantId,
+        requesterId: a.personal.payerId,
+        purchaserId: a.personal.payerId,
+        status: "pending_approval",
+        paymentMethod: "personal_reimbursement",
+        orderNumber: reference,
+        date: a.personal.date,
+        approvedById: actor._id,
+        approvedAt: now,
+        updatedAt: now,
+      });
+      await ctx.db.patch("purchaseOrders", id, { expenseId });
+    }
     if (a.paidOn !== undefined) await settleOrder(ctx, actor, id, { ...a, date: a.paidOn });
     await audit(ctx, actor._id, id, "order in cents", String(estimateCents), String(a.cents));
     await notify(
@@ -919,6 +1028,95 @@ export const place = mutation({
       requests.map((r) => r.requesterId),
     );
     return id;
+  },
+});
+
+// Move the units still to buy. Units already ordered follow their order's account.
+export const setRequestAccount = mutation({
+  args: { ...requestRef, account: accountKeyValidator },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const r = await current(ctx, a);
+    check(r.status === "approved" && (await remaining(ctx, r)) > 0, "Nothing left to order.");
+    const account = await payingAccount(ctx, a.account);
+    const from = r.accountId && (await ctx.db.get("accounts", r.accountId));
+    await ctx.db.patch("purchaseRequests", r._id, { accountId: account._id, version: r.version + 1 });
+    await audit(ctx, actor._id, r._id, "account", from ? from.key : "none", account.key);
+  },
+});
+
+// An order debits its account only once money is recorded as paid, so until then
+// moving it moves the reservation. `previous` is the optimistic concurrency check.
+export const setOrderAccount = mutation({
+  args: { id: v.id("purchaseOrders"), previous: accountKeyValidator, account: accountKeyValidator },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const o = await ctx.db.get("purchaseOrders", a.id);
+    check(
+      o && (o.payment === "unpaid" || o.payment === "personal"),
+      "Only orders that are unpaid or awaiting repayment can change account.",
+    );
+    const from = await ctx.db.get("accounts", o.accountId);
+    check(from?.key === a.previous, "This order has changed. Reopen it and try again.");
+    const account = await payingAccount(ctx, a.account);
+    const lines = await ctx.db
+      .query("purchaseLines")
+      .withIndex("by_order", (q) => q.eq("orderId", o._id))
+      .collect();
+    for (const line of lines) {
+      const r = await ctx.db.get("purchaseRequests", line.requestId);
+      // A request split across orders, or with units still to buy, keeps its own account.
+      if (!r || line.quantity !== r.quantity) continue;
+      await ctx.db.patch("purchaseRequests", r._id, { accountId: account._id, version: r.version + 1 });
+      await audit(ctx, actor._id, r._id, "account", a.previous, account.key);
+    }
+    await ctx.db.patch("purchaseOrders", o._id, { accountId: account._id });
+    await audit(ctx, actor._id, o._id, "account", a.previous, account.key);
+  },
+});
+
+// Who gets repaid is money leaving the team, so correcting it takes two mentors:
+// one proposes, a different one approves. Repayment waits until it is settled.
+export const proposePayer = mutation({
+  args: { id: v.id("purchaseOrders"), payerId: v.id("users") },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const { o, expense, payerName } = await personalOrder(ctx, a.id);
+    check(!o.payerChange, "A payer change is already waiting for review.");
+    const payer = await approvedPayer(ctx, a.payerId);
+    check(expense.requesterId !== a.payerId, "This person is already listed as the payer.");
+    await ctx.db.patch("purchaseOrders", o._id, {
+      payerChange: { payerId: a.payerId, requestedById: actor._id, requestedAt: Date.now() },
+    });
+    await audit(ctx, actor._id, o._id, "payer", payerName, `${displayName(payer)} (proposed)`);
+    await notify(ctx, actor._id, [], true);
+  },
+});
+
+export const reviewPayer = mutation({
+  args: { id: v.id("purchaseOrders"), requestedAt: v.number(), approve: v.boolean() },
+  handler: async (ctx, a) => {
+    const actor = await requireAdmin(ctx);
+    const { o, expense, payerName } = await personalOrder(ctx, a.id);
+    const change = o.payerChange;
+    check(change?.requestedAt === a.requestedAt, "This payer change has changed. Reopen it and try again.");
+    if (a.approve) {
+      check(change.requestedById !== actor._id, "Another mentor has to approve this change.");
+      const payer = await approvedPayer(ctx, change.payerId);
+      await ctx.db.patch("expenses", expense._id, {
+        requesterId: payer._id,
+        purchaserId: payer._id,
+        updatedAt: Date.now(),
+      });
+      await audit(ctx, actor._id, o._id, "payer", payerName, displayName(payer));
+    } else {
+      // Withdrawing your own proposal needs no second person: nothing has changed yet.
+      const proposed = await ctx.db.get("users", change.payerId);
+      const name = proposed ? displayName(proposed) : "Removed member";
+      await audit(ctx, actor._id, o._id, "payer", `${name} (proposed)`, payerName);
+    }
+    await ctx.db.patch("purchaseOrders", o._id, { payerChange: undefined });
+    await notify(ctx, actor._id, [change.requestedById]);
   },
 });
 

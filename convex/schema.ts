@@ -256,6 +256,12 @@ export default defineSchema({
     totalCents: v.number(),
     payment: v.union(v.literal("void"), v.literal("unpaid"), v.literal("personal"), v.literal("paid")),
     expenseId: v.optional(v.id("expenses")),
+    /** A proposed correction to who is repaid. A different mentor has to approve it. */
+    payerChange: v.optional(v.object({
+      payerId: v.id("users"),
+      requestedById: v.id("users"),
+      requestedAt: v.number(),
+    })),
   }).index("by_reference", ["referenceKey"]).index("by_season", ["seasonId"]),
 
   purchaseLines: defineTable({
