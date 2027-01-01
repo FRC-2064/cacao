@@ -1,5 +1,6 @@
 import type {
   Account,
+  Expense,
   PurchaseProject,
   PurchaseRequest,
   PurchaseVendor,
@@ -45,6 +46,43 @@ export function findVendorProfile(
 
 export function canonicalVendorName(vendorName: string, vendors: PurchaseVendor[] = []): string {
   return findVendorProfile(vendorName, vendors)?.name ?? vendorName.trim();
+}
+
+/** Unlinked expenses that may already cover an order, by what a mentor should do about them. */
+export function checkoutMatches(
+  expenses: Expense[],
+  {
+    request,
+    account,
+    cents,
+    vendors
+  }: {
+    request: Pick<PurchaseRequest, 'vendor' | 'seasonId' | 'category' | 'grantId'>;
+    account: Account;
+    cents: number;
+    vendors: PurchaseVendor[];
+  }
+) {
+  const vendor = (name: string) => vendorKey(canonicalVendorName(name, vendors));
+  const same = expenses.filter(
+    (e) =>
+      !e.purchaseOrderId &&
+      vendor(e.vendor) === vendor(request.vendor) &&
+      e.seasonId === request.seasonId &&
+      e.currency === 'USD' &&
+      e.category === request.category &&
+      (!e.linkedGrantId || e.linkedGrantId === request.grantId) &&
+      (e.finalPaidAmount ?? e.amount) === cents / 100
+  );
+  const personal = (e: Expense) => e.paymentMethod === 'personal_reimbursement';
+  return {
+    /** Open reimbursement requests: link one rather than filing another. */
+    claims: same.filter((e) => personal(e) && ['pending_approval', 'approved'].includes(e.status)),
+    /** Money already recorded as spent: possibly this purchase, possibly a repeat of it. */
+    recorded: same.filter((e) => ['purchased', 'reimbursed'].includes(e.status)),
+    /** Team payments that can be linked to this order. */
+    payments: same.filter((e) => e.status === 'purchased' && e.account === account && !personal(e))
+  };
 }
 
 export function buyingGroups(requests: PurchaseRequest[], vendors: PurchaseVendor[] = []) {

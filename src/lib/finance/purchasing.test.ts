@@ -3,10 +3,11 @@ import {
   buildQuickBuyExport,
   buyingGroups,
   canonicalVendorName,
+  checkoutMatches,
   findVendorProfile,
   parseBatchItems
 } from './purchasing';
-import type { PurchaseProject, PurchaseRequest, PurchaseVendor } from '../types';
+import type { Expense, PurchaseProject, PurchaseRequest, PurchaseVendor } from '../types';
 
 const baseVendor: PurchaseVendor = {
   _id: 'v1',
@@ -51,6 +52,59 @@ describe('vendor canonicalization and grouping', () => {
     );
     expect(groups).toHaveLength(1);
     expect(groups[0].map((r) => r._id)).toEqual(['r1', 'r2']);
+  });
+});
+
+describe('checkoutMatches', () => {
+  const expense = (overrides: Partial<Expense>) =>
+    ({
+      _id: 'e1',
+      title: 'Bearings',
+      vendor: 'WCP',
+      amount: 54,
+      currency: 'USD',
+      category: 'robot_parts',
+      status: 'pending_approval',
+      seasonId: 's1',
+      season: '2026-2027',
+      paymentMethod: 'personal_reimbursement',
+      ...overrides
+    }) as Expense;
+  const order = {
+    request: makeReq({ vendor: 'West Coast Products' }),
+    account: 'cash_box' as const,
+    cents: 5400,
+    vendors: [baseVendor]
+  };
+  const ids = (list: Expense[]) => list.map((e) => e._id);
+
+  test('separates open claims, purchases already recorded and payments from the order account', () => {
+    const expenses = [
+      expense({ _id: 'open' }),
+      expense({ _id: 'approved', status: 'approved' }),
+      expense({ _id: 'repaid', status: 'reimbursed' }),
+      expense({ _id: 'bought', status: 'purchased' }),
+      expense({ _id: 'cash', status: 'purchased', paymentMethod: 'cash', account: 'cash_box' }),
+      expense({ _id: 'school', status: 'purchased', paymentMethod: 'other', account: 'school_account' }),
+      expense({ _id: 'rejected', status: 'rejected' })
+    ];
+    const { claims, recorded, payments } = checkoutMatches(expenses, order);
+    expect(ids(claims)).toEqual(['open', 'approved']);
+    expect(ids(recorded)).toEqual(['repaid', 'bought', 'cash', 'school']);
+    expect(ids(payments)).toEqual(['cash']);
+  });
+
+  test('ignores linked expenses and any other vendor, amount, season, category, currency or grant', () => {
+    const expenses = [
+      expense({ purchaseOrderId: 'o1' }),
+      expense({ vendor: 'REV' }),
+      expense({ finalPaidAmount: 50 }),
+      expense({ seasonId: 's2' }),
+      expense({ category: 'tools_shop' }),
+      expense({ currency: 'CAD' }),
+      expense({ linkedGrantId: 'g1' })
+    ];
+    expect(checkoutMatches(expenses, order)).toEqual({ claims: [], recorded: [], payments: [] });
   });
 });
 

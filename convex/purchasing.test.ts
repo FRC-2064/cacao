@@ -279,6 +279,89 @@ test('a personal card order refuses a receipt number already recorded as spent',
   expect((await mentor.query(p.list, {})).orders).toHaveLength(0);
 });
 
+const alias = {
+  name: 'West Coast Products',
+  aliases: ['WCP'],
+  quickOrderFormat: 'generic_csv',
+  accountStatus: 'none',
+  taxExemptStatus: 'not_started'
+} as const;
+
+test('a reimbursement filed under a vendor alias can be linked and then repaid', async () => {
+  const { mentor, student, claimed, base, balance } = await setup();
+  const vendorId = await mentor.mutation(p.saveVendor, { ...alias, aliases: [...alias.aliases] });
+  const reimbursementId = await student.mutation(api.expenses.add, {
+    vendor: 'WCP',
+    seasonId: base.seasonId,
+    title: base.title,
+    category: base.category,
+    status: 'pending_approval',
+    amount: 54,
+    currency: 'USD',
+    paymentMethod: 'personal_reimbursement'
+  });
+  const args = { items: [await claimed(12)], reference: 'A-1', cents: 5400, reimbursementId };
+  const id = await mentor.mutation(p.place, args);
+  // The link was verified when it was made, so editing the directory cannot strand the repayment.
+  await mentor.mutation(p.removeVendor, { id: vendorId });
+  await mentor.mutation(p.pay, { id, date, cents: 5400 });
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0 });
+});
+
+test.each([
+  ['reimbursed', 'personal_reimbursement', 54, 'R-9', 'already has an expense'],
+  ['approved', 'personal_reimbursement', 53.5, 'r-9', 'same order or receipt number'],
+  ['pending_approval', 'other', 53.5, 'R-9', 'same order or receipt number']
+] as const)(
+  'a personal card order refuses a number already on a %s %s expense of $%s under an alias',
+  async (status, paymentMethod, amount, orderNumber, message) => {
+    const { mentor, studentId, claimed, base } = await setup();
+    await mentor.mutation(p.saveVendor, { ...alias, aliases: [...alias.aliases] });
+    await mentor.mutation(api.expenses.add, {
+      vendor: 'WCP',
+      seasonId: base.seasonId,
+      title: base.title,
+      category: base.category,
+      status,
+      amount,
+      currency: 'USD',
+      orderNumber,
+      paymentMethod
+    });
+    const items = [await claimed(12)];
+    await expect(
+      mentor.mutation(p.place, {
+        items,
+        reference: 'R-9',
+        cents: 5400,
+        personal: { payerId: studentId, date }
+      })
+    ).rejects.toThrow(message);
+  }
+);
+
+test('a team purchase recorded under a vendor alias is linked instead of duplicated', async () => {
+  const { t, mentor, claimed, base, balance } = await setup();
+  await mentor.mutation(p.saveVendor, { ...alias, aliases: [...alias.aliases] });
+  const accountId = (await t.run((ctx) => ctx.db.query('accounts').first()))!._id;
+  const existingId = await mentor.mutation(api.expenses.add, {
+    vendor: 'WCP',
+    seasonId: base.seasonId,
+    title: base.title,
+    category: base.category,
+    status: 'purchased',
+    amount: 54,
+    currency: 'USD',
+    orderNumber: 'T-1',
+    date,
+    accountId
+  });
+  const args = { items: [await claimed(12)], reference: 'T-1', cents: 5400, paidOn: date };
+  await expect(mentor.mutation(p.place, args)).rejects.toThrow('already has an expense');
+  await mentor.mutation(p.place, { ...args, existingId });
+  expect(await balance()).toMatchObject({ balance: 946, pendingOut: 0 });
+});
+
 test('mentors can move a commitment until money is recorded as paid', async () => {
   const { t, mentor, mentorId, student, claimed, balance } = await setup();
   await t.run((ctx) =>
