@@ -51,7 +51,7 @@
     return { label: `Verified ${formatDay(bal.asOfDate)}`, tone: 'neutral' };
   }
 
-  function noteFor(bal: AccountBalance): string {
+  function noteFor(bal: AccountBalance, compact = false): string {
     const parts: string[] = [];
     if (bal.source === 'measured') {
       parts.push('Live balance from Hack Club Bank');
@@ -61,7 +61,7 @@
       parts.push('No verified balance set');
     } else if (bal.expiresOn && bal.balance > 0) {
       parts.push(`Expires ${formatDay(bal.expiresOn)} — withdraw before deadline`);
-    } else {
+    } else if (!compact) {
       parts.push('Includes settled activity since verification');
     }
 
@@ -95,31 +95,25 @@
   {:else}
     <!-- The season dropdown does not apply here, and saying so prevents the
          strip reading as though it were filtered along with the rest. -->
-    <PageHeader title="Account balances" stat="Current balances across all seasons" />
-
-    <div class={`grid gap-3 ${hasPending ? 'sm:grid-cols-2' : ''}`}>
-      <MetricTile
-        label={hasPending ? 'Available total' : 'Total across accounts'}
-        value={money(hasPending ? availableTotal : onHandTotal)}
-        note={hasPending
-          ? `On hand ${money(onHandTotal)} · Pending ${signedMoney(pendingNet)}`
-          : anyUnavailable
-            ? 'Hack Club Bank not included'
-            : 'Across all 4 accounts'}
-        status={anyUnavailable ? 'Partial total' : hasPending ? 'After pending' : 'All accounts'}
-        statusTone={anyUnavailable ? 'warning' : 'primary'}
-      />
-
-      {#if hasPending}
-        <MetricTile
-          label="Still processing"
-          value={signedMoney(pendingNet)}
-          note={pendingNote}
-          status="In transit"
-          statusTone="warning"
-        />
-      {/if}
-    </div>
+    <PageHeader title="Account balances" stat="Current balances across all seasons">
+      {#snippet actions()}
+        <div class="text-right">
+          <p class="type-label" style="color: var(--color-on-surface-variant)">
+            {hasPending ? 'Available total' : 'Total across accounts'}
+          </p>
+          <p class="type-display type-num">{money(hasPending ? availableTotal : onHandTotal)}</p>
+          {#if anyUnavailable}
+            <StatusText tone="warning" label="Partial total · Hack Club Bank excluded" wrap />
+          {/if}
+        </div>
+      {/snippet}
+    </PageHeader>
+    {#if hasPending}
+      <div class="grid gap-3 sm:grid-cols-2">
+        <MetricTile label="On hand" value={money(onHandTotal)} />
+        <MetricTile label="Still processing" value={signedMoney(pendingNet)} note={pendingNote} />
+      </div>
+    {/if}
   {/if}
 
   {#snippet accounts()}
@@ -131,7 +125,7 @@
         <SegmentedRow expandable showChevron>
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span class="type-title">{meta.label}</span>
-            <span class="type-title">{value ?? '—'}</span>
+            <span class="type-title type-num">{value ?? '—'}</span>
           </div>
           <StatusText label={pill.label} tone={pill.tone} class="mt-0.5" />
           {#snippet detail()}
@@ -142,7 +136,7 @@
           {/snippet}
         </SegmentedRow>
       {:else}
-        <MetricTile label={meta.label} {value} note={noteFor(bal)} status={pill.label} statusTone={pill.tone} />
+        <MetricTile label={meta.label} {value} note={noteFor(bal, true)} status={pill.label} statusTone={pill.tone} />
       {/if}
     {/each}
   {/snippet}
