@@ -7,7 +7,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import PostalMime from "postal-mime";
 import { extractText } from "unpdf";
-import { extractReceipt } from "./receiptParsing";
+import { emailBodyText, extractReceipt } from "./receiptParsing";
 
 const base = "https://gmail.googleapis.com/gmail/v1/users/me/";
 const maxBytes = 12 * 1024 * 1024;
@@ -70,10 +70,7 @@ async function importMessage(ctx: ActionCtx, token: string, mailbox: string, lab
       const email = await PostalMime.parse(bytes);
       subject = email.subject || subject;
       vendor = email.from?.name || email.from?.address?.split("@")[1] || vendor;
-      body =
-        email.text ||
-        email.html?.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ") ||
-        body;
+      body = emailBodyText(email) || body;
       for (const [index, part] of email.attachments.entries()) {
         if (part.related || !/^(application\/pdf|image\/(png|jpeg|webp))$/.test(part.mimeType)) continue;
         attachments.push({ index, name: (part.filename || `Attachment ${index + 1}`).slice(0, 180) });

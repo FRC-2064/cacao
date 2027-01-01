@@ -310,11 +310,12 @@ async function compactLargePdfBytes(
 export async function prepareReceiptForUpload(
   file: File,
   mimeType: ReceiptMimeType,
-  options?: { hasText?: boolean; rawPdfBytes?: Uint8Array }
+  options?: { hasText?: boolean; rawBytes?: Uint8Array }
 ): Promise<PreparedReceiptBlob> {
   const originalSizeBytes = file.size;
 
-  if (mimeType !== 'application/pdf') {
+  const email = mimeType === 'message/rfc822';
+  if (mimeType !== 'application/pdf' && !email) {
     const compressed = await compressImageFile(file, mimeType);
     if (compressed.blob.size > MAX_STORED_RECEIPT_BYTES) {
       throw new Error('This image is still over 5 MB after compression. Try a smaller photo.');
@@ -329,11 +330,10 @@ export async function prepareReceiptForUpload(
     };
   }
 
-  const rawBytes = options?.rawPdfBytes ?? new Uint8Array(await file.arrayBuffer());
-  const { bytes: candidate, compacted } = await compactLargePdfBytes(
-    rawBytes,
-    Boolean(options?.hasText)
-  );
+  const rawBytes = options?.rawBytes ?? new Uint8Array(await file.arrayBuffer());
+  const { bytes: candidate, compacted } = email
+    ? { bytes: rawBytes, compacted: false }
+    : await compactLargePdfBytes(rawBytes, Boolean(options?.hasText));
   const gzipped = await gzipBytes(candidate);
   const useGzip =
     gzipped !== null &&
@@ -343,16 +343,20 @@ export async function prepareReceiptForUpload(
   const finalBytes = useGzip ? gzipped : candidate;
   const copy = new Uint8Array(new ArrayBuffer(finalBytes.byteLength));
   copy.set(finalBytes);
-  const blob = new Blob([copy], { type: useGzip ? 'application/gzip' : 'application/pdf' });
+  const blob = new Blob([copy], { type: useGzip ? 'application/gzip' : mimeType });
 
   if (blob.size > MAX_STORED_RECEIPT_BYTES) {
-    throw new Error('This PDF is still over 5 MB after compression. Try splitting or shrinking it first.');
+    throw new Error(
+      email
+        ? 'This email is still over 5 MB after compression. Upload the receipt attached to it instead.'
+        : 'This PDF is still over 5 MB after compression. Try splitting or shrinking it first.'
+    );
   }
 
   return {
     blob,
-    filename: file.name,
-    mimeType: 'application/pdf',
+    filename: email && !/\.eml$/i.test(file.name) ? file.name + '.eml' : file.name,
+    mimeType,
     encoding: useGzip ? 'gzip' : undefined,
     originalSizeBytes,
     storedSizeBytes: blob.size,

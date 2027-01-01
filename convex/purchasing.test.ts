@@ -982,6 +982,68 @@ test('direct uploads document orders and deleting the last proof reopens missing
   ).toMatchObject([{ purchaseOrderId: personalOrderId, expenseId: reimbursementId }]);
 });
 
+test('checkout saves its receipts with the order, whichever way it was paid', async () => {
+  const { t, mentor, student, studentId, claimed, storePdf } = await setup();
+  const pdf = async (filename: string, total?: number) => ({
+    storageId: await storePdf('%PDF-1.4\n' + filename),
+    filename,
+    mimeType: 'application/pdf' as const,
+    total
+  });
+  const linked = async (order: typeof cardOrder) =>
+    (
+      await mentor.query(api.receipts.list, {
+        status: 'linked',
+        order,
+        paginationOpts: { cursor: null, numItems: 20 }
+      })
+    ).page;
+
+  const cardOrder = await mentor.mutation(p.place, {
+    items: [await claimed(4)],
+    reference: 'SPLIT-1',
+    cents: 3598,
+    personal: { payerId: studentId, date },
+    receiptUploads: [await pdf('first.pdf', 15.93), await pdf('second.pdf', 20.05)]
+  });
+  const [expense] = await mentor.query(api.expenses.list, {});
+  expect(expense).toMatchObject({ purchaseOrderId: cardOrder, receiptCount: 2 });
+  const receipts = await linked(cardOrder);
+  expect(receipts.map((r) => r.total).sort()).toEqual([15.93, 20.05]);
+  expect(receipts.every((r) => r.expenseId === expense._id && r.orderNumber === 'SPLIT-1')).toBe(true);
+  expect(JSON.stringify(await student.query(p.list, {}))).not.toContain('first.pdf');
+
+  // No expense exists until an unpaid order is paid; its receipt follows along.
+  const unpaid = await mentor.mutation(p.place, {
+    items: [await claimed(4)],
+    reference: 'LATER-1',
+    cents: 1600,
+    receiptUploads: [await pdf('confirmation.pdf')]
+  });
+  expect(await linked(unpaid)).toMatchObject([{ total: 16, purchaseOrderId: unpaid }]);
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === unpaid)?.documentation).toBe('linked');
+  const expenseId = await mentor.mutation(p.pay, { id: unpaid, cents: 1600, date });
+  expect(await linked(unpaid)).toMatchObject([{ expenseId }]);
+
+  const paid = await mentor.mutation(p.place, {
+    items: [await claimed(4)],
+    reference: 'PAID-1',
+    cents: 1700,
+    paidOn: date,
+    receiptUploads: [await pdf('paid.pdf')]
+  });
+  expect((await mentor.query(p.list, {})).orders.find((o) => o._id === paid)?.documentation).toBe('reconciled');
+
+  // A rejected receipt leaves no order behind.
+  const args = { items: [await claimed(4)], reference: 'BAD-1', cents: 1600 };
+  await expect(
+    mentor.mutation(p.place, { ...args, receiptUploads: [{ ...(await pdf('ship.pdf')), shipping: true }] })
+  ).rejects.toThrow('shipping notice');
+  const many = await Promise.all([...'abcdefghijk'].map((n) => pdf(n + '.pdf')));
+  await expect(mentor.mutation(p.place, { ...args, receiptUploads: many })).rejects.toThrow('up to 10');
+  expect((await t.query(p.list, {})).orders.some((o) => o.reference === 'BAD-1')).toBe(false);
+});
+
 test('shipping notices alone never qualify as proof whether from Gmail or uploads', async () => {
   const { mentor, claimed, ingestReceipt, storePdf } = await setup();
 
