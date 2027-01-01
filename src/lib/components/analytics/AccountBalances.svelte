@@ -3,7 +3,7 @@
   import { ACCOUNT_META } from '$lib/finance/categories';
   import { formatDay, localDay, todayISO } from '$lib/finance/dates';
   import { phone } from '@frc2064/ui/viewport';
-  import { SegmentedList, SegmentedRow, StatusPill, StatusText, MetricTile, SectionHeader, type MetricStatusTone } from '@frc2064/ui';
+  import { SegmentedList, SegmentedRow, StatusPill, StatusText, MetricTile, PageHeader, type MetricStatusTone } from '@frc2064/ui';
 
   interface Props {
     balances: AccountBalance[];
@@ -95,10 +95,7 @@
   {:else}
     <!-- The season dropdown does not apply here, and saying so prevents the
          strip reading as though it were filtered along with the rest. -->
-    <SectionHeader
-      title="What we have right now"
-      subtitle="Current balances across all accounts, not filtered by season"
-    />
+    <PageHeader title="Account balances" stat="Current balances across all seasons" />
 
     <div class={`grid gap-3 ${hasPending ? 'sm:grid-cols-2' : ''}`}>
       <MetricTile

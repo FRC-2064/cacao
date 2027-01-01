@@ -1,6 +1,6 @@
 <script lang="ts">
   import { cacao } from '$lib/stores/cacaoStore.svelte';
-  import { LandscapeBand } from '@frc2064/ui';
+  import { SectionHeader } from '@frc2064/ui';
   import { phone } from '@frc2064/ui/viewport';
   import SeasonSummary from './SeasonSummary.svelte';
   import SankeyFlow from './SankeyFlow.svelte';
@@ -38,12 +38,6 @@
   const seasonLabel = $derived(
     selectedYearSeason === 'all' ? 'All time' : selectedYearSeason || '—'
   );
-
-  const dashboardDescription = $derived.by(() => {
-    if (!selectedYearSeason) return 'Income and expenses';
-    if (selectedYearSeason === 'all') return 'Income and expenses across every season';
-    return `Income and expenses in ${selectedYearSeason}`;
-  });
 
   const fin = $derived(cacao.getFinancialsForSeason(selectedYearSeason));
 
@@ -88,15 +82,15 @@
       {@render seasonPicker()}
     </div>
     <SeasonSummary income={fin.totalIn} spending={fin.totalOut} />
-  {:else}
-    <LandscapeBand variant="cacao" title="Dashboard" description={dashboardDescription} />
   {/if}
 
   <AccountBalances balances={cacao.accountBalances} />
 
   {#if !phone.current}
-    <div class="flex justify-center">{@render seasonPicker()}</div>
-    <SankeyFlow {incoming} {outgoing} {seasonLabel} />
+    <section class="space-y-3">
+      <SectionHeader title="Income and expenses" action={seasonPicker} />
+      <SankeyFlow {incoming} {outgoing} {seasonLabel} />
+    </section>
   {:else}
     <h2 class="type-headline type-num">Breakdown · {seasonLabel}</h2>
   {/if}
