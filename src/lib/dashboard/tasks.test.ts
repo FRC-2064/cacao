@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Contact, Grant, PurchaseOrder, PurchaseRequest, Season, Sponsor, User } from '$lib/types';
+import type { Contact, Expense, Grant, PurchaseOrder, PurchaseRequest, Season, Sponsor, User } from '$lib/types';
 import {
+  deriveMentorQueue,
   derivePersonalDashboard,
   describeDueDate,
   resolveDashboardView
@@ -100,6 +101,124 @@ function makeOrder(over: Partial<PurchaseOrder> = {}): PurchaseOrder {
     ...over
   };
 }
+
+function makeExpense(over: Partial<Expense> = {}): Expense {
+  return {
+    _id: 'exp_1',
+    title: 'Bearings',
+    vendor: 'Example Supply',
+    amount: 40,
+    currency: 'USD',
+    category: 'robot_parts',
+    status: 'pending_approval',
+    paymentMethod: 'personal_reimbursement',
+    seasonId: 's_2627',
+    season: '2026-2027',
+    mine: false,
+    createdAt: 0,
+    updatedAt: 0,
+    ...over
+  };
+}
+
+describe('deriveMentorQueue', () => {
+  const input = {
+    user: mentorUser,
+    grants: [
+      makeGrant({ _id: 'g_team', title: 'Team grant', status: 'awaiting_approval' }),
+      makeGrant({ _id: 'g_mine', status: 'awaiting_approval', assigneeId: mentorUser._id }),
+      makeGrant({ _id: 'g_draft' })
+    ],
+    purchasing: {
+      requests: [
+        makeRequest({ _id: 'a', quantity: 2, unitCents: 1000, neededBy: '2027-01-09' }),
+        makeRequest({ _id: 'b', quantity: 1, unitCents: 500, neededBy: '2027-01-05' }),
+        makeRequest({ _id: 'c', status: 'approved' })
+      ]
+    },
+    expenses: [
+      makeExpense(),
+      makeExpense({ _id: 'old', paymentMethod: 'hcb_card' }),
+      // Already decided in Purchasing: a debt, not a claim.
+      makeExpense({ _id: 'order', purchaseOrderId: 'ord_1' }),
+      makeExpense({ _id: 'approved', status: 'approved' })
+    ],
+    accessRequests: [{}, {}]
+  };
+
+  it('counts each queue once and leaves out grants already in My tasks', () => {
+    expect(deriveMentorQueue(input)).toEqual([
+      {
+        id: 'requests',
+        title: '2 purchase requests to review',
+        subtitle: '$25.00 · First needed Jan 5, 2027',
+        count: 2,
+        href: '/money?view=purchasing'
+      },
+      {
+        id: 'claims',
+        title: '1 reimbursement to approve',
+        subtitle: '$40.00',
+        count: 1,
+        href: '/money?view=owed'
+      },
+      {
+        id: 'older',
+        title: '1 older request to review',
+        subtitle: '$40.00 · Filed in Expenses',
+        count: 1,
+        href: '/money?status=pending_approval'
+      },
+      { id: 'grants', title: '1 grant to sign off', subtitle: 'Team grant', count: 1, href: '/grants' },
+      {
+        id: 'access',
+        title: '2 access requests',
+        subtitle: 'People asking to edit Cacao',
+        count: 2,
+        href: '/admin'
+      }
+    ]);
+  });
+
+  it('is empty for anyone who is not a mentor', () => {
+    expect(deriveMentorQueue({ ...input, user: studentUser })).toEqual([]);
+    expect(deriveMentorQueue({ ...input, user: viewerUser })).toEqual([]);
+  });
+});
+
+describe('own reimbursements', () => {
+  const derive = (user: Pick<User, '_id' | 'role'>, expenses: Expense[], orders: PurchaseOrder[] = []) =>
+    derivePersonalDashboard({
+      user,
+      grants: [],
+      sponsors: [],
+      purchasing: { requests: [], orders },
+      expenses,
+      today: TODAY
+    });
+
+  it('lists only unpaid money owed to this person', () => {
+    const { actionable, waiting } = derive(studentUser, [
+      makeExpense({ _id: 'claim', title: 'A', mine: true }),
+      makeExpense({ _id: 'owed', title: 'B', mine: true, status: 'approved' }),
+      makeExpense({ _id: 'paid', mine: true, status: 'reimbursed' }),
+      makeExpense({ _id: 'other', status: 'approved' })
+    ]);
+    expect(actionable).toEqual([]);
+    expect(waiting.map((t) => [t.id, t.statusLabel])).toEqual([
+      ['reimbursement:claim', 'Needs approval'],
+      ['reimbursement:owed', 'Owed to you']
+    ]);
+  });
+
+  it("does not repeat a mentor's own personal order", () => {
+    const expense = makeExpense({ mine: true, purchaseOrderId: 'ord_1' });
+    const order = makeOrder({ payment: 'personal', boughtByMe: true, expenseId: expense._id });
+    const { actionable, waiting } = derive(mentorUser, [expense], [order]);
+    expect(actionable.map((t) => t.id)).toEqual(['order:ord_1']);
+    expect(waiting).toEqual([]);
+  });
+});
 
 describe('describeDueDate', () => {
   it('classifies overdue, today, soon, upcoming, and unscheduled dates using local calendar days', () => {
@@ -543,7 +662,7 @@ describe('derivePersonalDashboard', () => {
     // Delivered order needing repayment only omits misleading parts-needed/delivery dates.
     expect(mentorResult.actionable[1]).toMatchObject({
       id: 'order:ord_personal',
-      statusLabel: 'Reimbursement due',
+      statusLabel: 'Owed',
       secondaryBadge: undefined,
       dueDate: undefined,
       dueLabel: undefined,
@@ -692,7 +811,7 @@ describe('derivePersonalDashboard', () => {
     expect(result.actionable[0]).toMatchObject({
       id: 'order:ord_arrived',
       title: '2 × NEO Vortex',
-      statusLabel: 'Check in',
+      statusLabel: 'Confirm arrival',
       dueUrgency: 'overdue',
       target: { type: 'link', href: '/money?view=purchasing&order=ord_arrived' }
     });
@@ -833,7 +952,7 @@ describe('derivePersonalDashboard', () => {
     });
 
     expect(result.actionable.map((t) => ({ id: t.id, status: t.statusLabel, dueLabel: t.dueLabel }))).toEqual([
-      { id: 'order:ord_due_no_eta', status: 'Check in', dueLabel: 'Due today' },
+      { id: 'order:ord_due_no_eta', status: 'Confirm arrival', dueLabel: 'Due today' },
       { id: 'sponsor:sp_active', status: 'Follow up', dueLabel: 'Jan 20, 2027' },
       { id: 'order:ord_missing_doc', status: 'Missing receipt', dueLabel: undefined }
     ]);

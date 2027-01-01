@@ -644,6 +644,8 @@ export interface Expense {
   requesterName?: string;
   /** Resolved from `purchaserId`. Absent for a stranger, and for an unpurchased request. */
   purchaserName?: string;
+  /** The signed-in member paid for this, or asked for it if nobody has paid yet. */
+  mine: boolean;
 }
 
 // ── Fundraiser & Income Deposit Types ────────────────────────────────────────

@@ -30,7 +30,8 @@ function toISO(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function isoOf(d: Date): string {
+/** The local calendar day an instant falls on. */
+export function isoOf(d: Date): string {
   return toISO(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 

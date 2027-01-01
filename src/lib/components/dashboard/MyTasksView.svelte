@@ -8,15 +8,27 @@
     PageHeader,
     SectionHeader,
     SegmentedList,
+    SegmentedRow,
     StatusPill,
     type FilterOption
   } from '@frc2064/ui';
-  import { AlertCircle, Award, Calendar, CheckCircle2, Handshake, ShoppingCart } from 'lucide-svelte';
+  import {
+    AlertCircle,
+    Award,
+    Calendar,
+    CheckCircle2,
+    ChevronRight,
+    HandCoins,
+    Handshake,
+    ShoppingCart,
+    UserPlus
+  } from 'lucide-svelte';
   import { ui } from '$lib/stores/ui.svelte';
   import SponsorModal from '$lib/components/sponsors/SponsorModal.svelte';
   import TaskRow from './TaskRow.svelte';
   import type { Sponsor } from '$lib/types';
   import type {
+    MentorQueueRow,
     PersonalDashboardSummary,
     PersonalTask,
     PersonalTaskDomain
@@ -24,9 +36,19 @@
 
   interface Props {
     summary: PersonalDashboardSummary;
+    /** Empty for anyone who is not a mentor. */
+    mentorQueue?: MentorQueueRow[];
   }
 
-  let { summary }: Props = $props();
+  let { summary, mentorQueue = [] }: Props = $props();
+
+  const queueIcons = {
+    requests: ShoppingCart,
+    claims: HandCoins,
+    older: ShoppingCart,
+    grants: Award,
+    access: UserPlus
+  };
 
   let selectedDomain = $state<'all' | PersonalTaskDomain>('all');
   let editingSponsor = $state<Sponsor | null>(null);
@@ -69,11 +91,13 @@
   const headerDescription = $derived.by(() => {
     const a = summary.actionable.length;
     const w = summary.waiting.length;
-    if (a === 0 && w === 0) {
+    const q = mentorQueue.reduce((n, row) => n + row.count, 0);
+    if (a === 0 && w === 0 && q === 0) {
       return 'Assigned grants, sponsor follow-ups, and purchasing across all seasons';
     }
     const parts: string[] = [];
     if (a > 0) parts.push(`${a} ${a === 1 ? 'action' : 'actions'}`);
+    if (q > 0) parts.push(`${q} for any mentor`);
     if (w > 0) parts.push(`${w} waiting`);
     return `${parts.join(' · ')} across all seasons`;
   });
@@ -127,7 +151,36 @@
     <PageHeader title="My tasks" stat={headerDescription} actions={urgency} />
   {/if}
 
-  {#if totalCount === 0}
+  {#if mentorQueue.length > 0}
+    <section class="space-y-3" aria-label="Needs a mentor">
+      <SectionHeader title="Needs a mentor" subtitle="Any mentor can handle these" />
+      <SegmentedList ariaLabel="Waiting for any mentor">
+        {#each mentorQueue as row (row.id)}
+          {@const Icon = queueIcons[row.id]}
+          <SegmentedRow href={row.href}>
+            {#snippet leading()}
+              <div
+                class="grid h-8 w-8 place-items-center rounded-full md:h-10 md:w-10"
+                style="background: var(--color-primary-container); color: var(--color-on-primary-container)"
+                aria-hidden="true"
+              >
+                <Icon size={18} />
+              </div>
+            {/snippet}
+            <p class="type-title type-num">{row.title}</p>
+            <p class="type-body-sm type-num mt-0.5" style="color: var(--color-on-surface-variant)">
+              {row.subtitle}
+            </p>
+            {#snippet trailing()}
+              <ChevronRight size={18} aria-hidden="true" style="color: var(--color-on-surface-subtle)" />
+            {/snippet}
+          </SegmentedRow>
+        {/each}
+      </SegmentedList>
+    </section>
+  {/if}
+
+  {#if totalCount === 0 && mentorQueue.length === 0}
     <EmptyState
       icon={CheckCircle2}
       title="You’re all caught up"
@@ -148,7 +201,7 @@
         </a>
       {/snippet}
     </EmptyState>
-  {:else}
+  {:else if totalCount > 0}
     {#if !phone.current && activeDomainsCount > 1}
       <FilterBar
         options={filterOptions}
@@ -166,7 +219,7 @@
           {/each}
         </SegmentedList>
       </section>
-    {:else if filteredWaiting.length > 0}
+    {:else if filteredWaiting.length > 0 && mentorQueue.length === 0}
       <Banner tone="success">
         Nothing needs your action right now — open items below are waiting on others.
       </Banner>
@@ -176,7 +229,7 @@
       <section class="space-y-3" aria-label="Waiting on others">
         <SectionHeader
           title="Waiting on others"
-          subtitle="In review, awaiting purchase, or in transit"
+          subtitle="In review, awaiting purchase, in transit, or owed to you"
         />
         <SegmentedList ariaLabel="Items waiting on others">
           {#each filteredWaiting as task (task.id)}

@@ -41,8 +41,10 @@ worker.addEventListener('fetch', (event) => {
   );
 });
 
+const notificationPaths = ['/grants', '/money?view=purchasing', '/money?view=owed'];
+
 function notificationPath(path: unknown) {
-  return path === '/grants' || path === '/money?view=purchasing' ? path : '/money';
+  return notificationPaths.find((allowed) => allowed === path) ?? '/money';
 }
 
 worker.addEventListener('push', (event) => {
