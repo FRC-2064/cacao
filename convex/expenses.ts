@@ -113,6 +113,8 @@ export const list = query({
       // Person references resolve only for a signed-in member.
       requesterName: names?.get(e.requesterId),
       purchaserName: e.purchaserId ? names?.get(e.purchaserId) : undefined,
+      // Whether the caller paid. Says so without sending anyone's id.
+      mine: !!actor && actor._id === (e.purchaserId ?? e.requesterId),
       // A tracking number handed to a carrier's site often reveals the delivery
       // address, and a receipt image usually carries a name. Admin only.
       trackingNumber: isAdmin ? e.trackingNumber : undefined,

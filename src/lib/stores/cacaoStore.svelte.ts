@@ -1119,7 +1119,7 @@ class CacaoStore {
 
   // ── Expenses & Purchase Requests Methods ─────────────────────────────
   async addExpense(
-    newExpense: Omit<Expense, '_id' | 'createdAt' | 'updatedAt'>,
+    newExpense: Omit<Expense, '_id' | 'mine' | 'createdAt' | 'updatedAt'>,
     receiptUpload?: ReceiptUploadPayload
   ): Promise<boolean> {
     if (!this.ensureCanEdit()) return false;
@@ -1128,6 +1128,7 @@ class CacaoStore {
     const expense: Expense = {
       ...newExpense,
       _id: id,
+      mine: true,
       receiptCount:
         this.currentUser.role === 'admin' ? (receiptUpload ? 1 : 0) : newExpense.receiptCount,
       createdAt: now,
@@ -1179,7 +1180,7 @@ class CacaoStore {
    * this builder did until the donor typeahead went in -- means a donor can
    * never be recorded at all.
    */
-  private expenseMutationFields(e: Omit<Expense, '_id' | 'createdAt' | 'updatedAt'>) {
+  private expenseMutationFields(e: Omit<Expense, '_id' | 'mine' | 'createdAt' | 'updatedAt'>) {
     const donor = 'donorName' in e ? { donorName: e.donorName ?? '' } : {};
     return {
       ...donor,
@@ -2444,7 +2445,6 @@ class CacaoStore {
       totalExpenses,
       approvedExpenses,
       pendingExpensesAmount,
-      pendingExpensesCount: pendingExpenses.length,
       totalFundraiserIncome,
       hcbDepositsTotal,
       schoolAccountDepositsTotal,

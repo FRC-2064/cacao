@@ -20,18 +20,29 @@ const messages = {
   donated: "Your expense was updated.",
 };
 
+const reimbursementMessages = {
+  ...messages,
+  pending_approval: "A reimbursement is ready for review.",
+  approved: "Your reimbursement was approved.",
+  rejected: "Your reimbursement was declined.",
+  purchased: "Your reimbursement has an update.",
+};
+
 export const send = internalAction({
   args: { event: pushEvent },
   handler: async (ctx, { event }): Promise<void> => {
     const delivery = await ctx.runQuery(internal.notifications.delivery, { event });
     if (!delivery) return;
-    const { devices, publicKey, privateKey } = delivery;
+    const { devices, reimbursement, publicKey, privateKey } = delivery;
     const payload = JSON.stringify(
       event.type === "purchasing"
         ? { path: "/money?view=purchasing", body: event.review
           ? "A purchase request is ready for review." : "Your purchase request has an update." }
         : event.type === "expense"
-        ? { path: "/money", body: messages[event.status] }
+        ? reimbursement
+          // Owed lists every claim except a declined one.
+          ? { path: event.status === "rejected" ? "/money" : "/money?view=owed", body: reimbursementMessages[event.status] }
+          : { path: "/money", body: messages[event.status] }
         : {
             path: "/grants",
             body: event.days === 1 ? "A grant is due tomorrow." : "A grant is due in a week.",

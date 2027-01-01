@@ -117,7 +117,7 @@
 
   function paymentPill(o: PurchaseOrder): { tone: StatusTone; label: string } {
     if (o.payment === 'paid') return { tone: 'success', label: 'Paid' };
-    if (o.payment === 'personal') return { tone: 'warning', label: 'Reimbursement due' };
+    if (o.payment === 'personal') return { tone: 'warning', label: 'Owed' };
     if (o.payment === 'void') return { tone: 'neutral', label: 'Voided' };
     return { tone: 'warning', label: 'Unpaid' };
   }

@@ -162,6 +162,7 @@ export const delivery = internalQuery({
   handler: async (ctx, { event }) => {
     const keys = await ctx.db.query("pushKeys").unique();
     if (!keys) return null;
+    const expense = event.type === "expense" ? await ctx.db.get("expenses", event.expenseId) : null;
     const devices = [];
     for (const user of await recipients(ctx, event)) {
       const sessions = ctx.db
@@ -173,6 +174,11 @@ export const delivery = internalQuery({
         }
       }
     }
-    return { devices, publicKey: keys.publicKey, privateKey: keys.privateKey };
+    return {
+      devices,
+      reimbursement: expense?.paymentMethod === "personal_reimbursement",
+      publicKey: keys.publicKey,
+      privateKey: keys.privateKey,
+    };
   },
 });

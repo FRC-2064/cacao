@@ -713,10 +713,16 @@ async function approvedPayer(ctx: MutationCtx, id: Id<"users">) {
   return payer;
 }
 
-async function personalOrder(ctx: MutationCtx, id: Id<"purchaseOrders">) {
+// Owed to someone, or recorded as paid by the team. An order that has already
+// been repaid is neither, so it can never become owed a second time.
+async function payerOrder(ctx: MutationCtx, id: Id<"purchaseOrders">) {
   const o = await ctx.db.get("purchaseOrders", id);
   const expense = o?.expenseId && (await ctx.db.get("expenses", o.expenseId));
-  check(o?.payment === "personal" && expense, "Only orders awaiting repayment can change who paid.");
+  check(
+    o && expense && (o.payment === "personal" || (o.payment === "paid" && expense.status === "purchased")),
+    "Only orders awaiting repayment or paid by the team can change who paid.",
+  );
+  if (o.payment === "paid") return { o, expense, payerName: "Team account" };
   const payer = await ctx.db.get("users", expense.requesterId);
   return { o, expense, payerName: payer ? displayName(payer) : "Removed member" };
 }
@@ -1099,14 +1105,15 @@ export const setOrderAccount = mutation({
 
 // Who gets repaid is money leaving the team, so correcting it takes two mentors:
 // one proposes, a different one approves. Repayment waits until it is settled.
+// The same review moves an order wrongly recorded as team-paid to owed.
 export const proposePayer = mutation({
   args: { id: v.id("purchaseOrders"), payerId: v.id("users") },
   handler: async (ctx, a) => {
     const actor = await requireAdmin(ctx);
-    const { o, expense, payerName } = await personalOrder(ctx, a.id);
+    const { o, expense, payerName } = await payerOrder(ctx, a.id);
     check(!o.payerChange, "A payer change is already waiting for review.");
     const payer = await approvedPayer(ctx, a.payerId);
-    check(expense.requesterId !== a.payerId, "This person is already listed as the payer.");
+    check(o.payment === "paid" || expense.requesterId !== a.payerId, "This person is already listed as the payer.");
     await ctx.db.patch("purchaseOrders", o._id, {
       payerChange: { payerId: a.payerId, requestedById: actor._id, requestedAt: Date.now() },
     });
@@ -1119,7 +1126,7 @@ export const reviewPayer = mutation({
   args: { id: v.id("purchaseOrders"), requestedAt: v.number(), approve: v.boolean() },
   handler: async (ctx, a) => {
     const actor = await requireAdmin(ctx);
-    const { o, expense, payerName } = await personalOrder(ctx, a.id);
+    const { o, expense, payerName } = await payerOrder(ctx, a.id);
     const change = o.payerChange;
     check(change?.requestedAt === a.requestedAt, "This payer change has changed. Reopen it and try again.");
     if (a.approve) {
@@ -1129,7 +1136,18 @@ export const reviewPayer = mutation({
         requesterId: payer._id,
         purchaserId: payer._id,
         updatedAt: Date.now(),
+        // No account until repayment, as when a personal purchase is first recorded.
+        ...(o.payment === "paid"
+          ? {
+              status: "pending_approval" as const,
+              paymentMethod: "personal_reimbursement" as const,
+              accountId: undefined,
+              approvedById: actor._id,
+              approvedAt: Date.now(),
+            }
+          : {}),
       });
+      if (o.payment === "paid") await ctx.db.patch("purchaseOrders", o._id, { payment: "personal" });
       await audit(ctx, actor._id, o._id, "payer", payerName, displayName(payer));
     } else {
       // Withdrawing your own proposal needs no second person: nothing has changed yet.
@@ -1222,6 +1240,7 @@ export const correctPayment = mutation({
     const actor = await requireAdmin(ctx);
     const o = await ctx.db.get("purchaseOrders", a.id);
     check(o?.payment === "paid" && o.expenseId, "Choose a settled order.");
+    check(!o.payerChange, "Review the payer change before correcting the payment.");
     const e = await ctx.db.get("expenses", o.expenseId);
     check(
       e?.purchaseOrderId === a.id && e.date === a.previousDate && o.totalCents === a.previousCents,

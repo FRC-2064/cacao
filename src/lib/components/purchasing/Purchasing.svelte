@@ -32,6 +32,7 @@
     ExternalLink,
     FolderPlus,
     PackageCheck,
+    PackageX,
     Pencil,
     Plus,
     ShoppingCart,
@@ -63,16 +64,21 @@
   import RequestModal from './RequestModal.svelte';
   import ReviewModal from './ReviewModal.svelte';
   import CheckoutModal from './CheckoutModal.svelte';
-  import ReceiveModal from './ReceiveModal.svelte';
+  import CancelItemModal from './CancelItemModal.svelte';
   import AccountModal from './AccountModal.svelte';
   import PayerModal from './PayerModal.svelte';
   import VendorModal from './VendorModal.svelte';
   import ProjectModal from './ProjectModal.svelte';
-  import { api, ref, save } from './actions';
+  import { api, ref, save, type Id } from './actions';
 
-  const hasOlderRequests = $derived(
-    cacao.expenses.some((e) => !e.purchaseOrderId && ['pending_approval', 'approved'].includes(e.status))
-  );
+  /** Requests filed in Expenses before Purchasing existed, in the filter that shows them. */
+  const olderRequestsHref = $derived.by(() => {
+    const older = cacao.expenses.filter(
+      (e) => !e.purchaseOrderId && e.paymentMethod !== 'personal_reimbursement'
+    );
+    const status = ['pending_approval', 'approved'].find((s) => older.some((e) => e.status === s));
+    return status && '/money?status=' + status;
+  });
   const admin = $derived(cacao.currentUser.role === 'admin');
   const viewer = $derived(cacao.currentUser.role === 'viewer');
   const data = $derived(cacao.purchasing);
@@ -96,9 +102,18 @@
   const focusedBuy = $derived(focusedOrder || focusedRequest ? null : page.url.searchParams.get('buy'));
   const focus = $derived(focusedOrder || focusedRequest || focusedBuy);
 
-  let tab = $derived(
-    focusedOrder ? 'orders' : focusedBuy ? 'buy' : focusedRequest ? 'requests' : 'requests'
+  const tabs = ['requests', 'buy', 'orders', 'vendors'];
+  const tab = $derived(
+    focusedOrder
+      ? 'orders'
+      : focusedBuy
+        ? 'buy'
+        : focusedRequest
+          ? 'requests'
+          : (tabs.find((t) => t === page.url.searchParams.get('tab')) ?? 'requests')
   );
+  const tabHref = (t: string) => '/money?view=purchasing' + (t === 'requests' ? '' : '&tab=' + t);
+  const showTab = (t: string) => goto(tabHref(t), { noScroll: true, keepFocus: true });
   let search = $state('');
   let projectFilter = $state('all');
   let mine = $state(false);
@@ -121,7 +136,7 @@
   let checkout = $state<{ items: PurchaseRequest[]; order?: PurchaseOrder }>();
   let payerEdit = $state<PurchaseOrder>();
   let accountEdit = $state<{ request?: PurchaseRequest; order?: PurchaseOrder }>();
-  let receiving = $state<{ request: PurchaseRequest; line: PurchaseLine }>();
+  let cancelling = $state<{ request: PurchaseRequest; line: PurchaseLine }>();
   let vendorEdit = $state<{ vendor?: PurchaseVendor; initialName?: string } | undefined>();
   let projectEdit = $state<PurchaseProject | 'new' | undefined>();
   let error = $state('');
@@ -170,7 +185,7 @@
   const outstanding = (o: PurchaseOrder) => o.lines.reduce((n, l) => n + l.quantity - l.received, 0);
   const needsPayment = (o: PurchaseOrder) => o.payment === 'personal' || o.payment === 'unpaid';
   const missingReceipt = (o: PurchaseOrder) => admin && o.documentation === 'missing';
-  const orderOpen = (o: PurchaseOrder) => outstanding(o) > 0 || needsPayment(o) || missingReceipt(o);
+  const orderOpen = (o: PurchaseOrder) => outstanding(o) > 0 || needsPayment(o) || missingReceipt(o) || !!o.payerChange;
 
   const activeFilterCount = $derived(
     (projectFilter !== 'all' ? 1 : 0) +
@@ -288,8 +303,7 @@
   const filters = $derived([
     { value: 'requests', label: 'Requests', count: seasonRequests.filter(open).length },
     { value: 'buy', label: 'To buy', count: seasonRequests.filter((r) => toBuy(r)).length || undefined },
-    { value: 'orders', label: 'Orders', count: seasonOrders.filter(orderOpen).length || undefined },
-    { value: 'vendors', label: 'Vendors', count: data.vendors.length || undefined }
+    { value: 'orders', label: 'Orders', count: seasonOrders.filter(orderOpen).length || undefined }
   ]);
 
   function groupKey(group: PurchaseRequest[]) {
@@ -436,6 +450,21 @@
     cacao.showToast(`Exported ${result.rowCount} lines (${result.totalUnits} units) to ${result.filename}`);
   }
 
+  async function confirmArrival(line: PurchaseLine, arrived: boolean) {
+    if (busy) return;
+    busy = true;
+    error = await save(
+      (c) =>
+        c.mutation(api.purchasing.receive, {
+          id: line._id as Id<'purchaseLines'>,
+          previous: line.received,
+          received: arrived ? line.quantity : 0
+        }),
+      arrived ? 'Marked as arrived' : 'Marked as not arrived'
+    );
+    busy = false;
+  }
+
   async function claim(r: PurchaseRequest) {
     if (busy) return;
     if (
@@ -465,13 +494,14 @@
 </script>
 
 <PageHeader
-  title="Purchasing"
-  stat={formatUSD(reserved / 100) + ' reserved · ' + (selectedSeasonId ? cacao.selectedSeason : 'All seasons')}
+  title={tab === 'vendors' ? 'Vendors' : 'Purchasing'}
+  stat={tab === 'vendors' ? undefined : formatUSD(reserved / 100) + ' reserved · ' + (selectedSeasonId ? cacao.selectedSeason : 'All seasons')}
   compactMobile
 >
   {#snippet actions()}
-    {#if hasOlderRequests && !phone.current}
-      <a class="btn btn-text" href="/money">Older requests</a>
+    {#if !phone.current && tab !== 'vendors'}
+      {#if olderRequestsHref}<a class="btn btn-text" href={olderRequestsHref}>Older requests</a>{/if}
+      <a class="btn btn-text" href={tabHref('vendors')}>Vendors</a>
     {/if}
     {#if !focus}
       {#if tab === 'vendors' && admin}
@@ -491,12 +521,13 @@
         </button>
       {/if}
     {/if}
-    {#if phone.current && (hasOlderRequests || !viewer)}
+    {#if phone.current && tab !== 'vendors'}
       <ActionMenu
         label="More purchasing actions"
         items={[
           ...(!viewer ? [{ label: 'New project', icon: FolderPlus, onclick: () => projectEdit = 'new' }] : []),
-          ...(hasOlderRequests ? [{ label: 'Older requests', icon: History, href: '/money' }] : [])
+          { label: 'Vendors', icon: Building2, href: tabHref('vendors') },
+          ...(olderRequestsHref ? [{ label: 'Older requests', icon: History, href: olderRequestsHref }] : [])
         ]}
       />
     {/if}
@@ -504,14 +535,16 @@
 </PageHeader>
 
 <div class="space-y-3 type-num md:space-y-5">
-  {#if focus}
+  {#if focus || tab === 'vendors'}
     <a class="btn btn-tonal" href="/money?view=purchasing">All purchases</a>
-  {:else}
+  {/if}
+  {#if !focus}
     <FilterBar
       class="money-search"
       mobileOptions="scroll"
-      options={phone.current ? filters.map(({ value, label }) => ({ value, label })) : filters}
-      bind:value={tab}
+      options={tab === 'vendors' ? [] : phone.current ? filters.map(({ value, label }) => ({ value, label })) : filters}
+      value={tab}
+      onchange={showTab}
       showSearch
       bind:search
       searchPlaceholder={phone.current
@@ -1052,7 +1085,7 @@
               label={o.payment === 'paid'
                 ? 'Paid'
                 : o.payment === 'personal'
-                  ? 'Reimbursement due'
+                  ? 'Owed'
                   : o.payment === 'void'
                     ? 'Voided'
                     : 'Unpaid'}
@@ -1085,7 +1118,7 @@
               {o.payment === 'paid'
                 ? 'Correct payment'
                 : o.payment === 'personal'
-                  ? 'Record repayment'
+                  ? 'Mark paid back'
                   : 'Record payment'}
             </button>
           {/if}
@@ -1122,21 +1155,55 @@
             {@const projName = r.projectId ? projectsById.get(r.projectId)?.name : undefined}
             <SegmentedRow
               class="purchase-item"
-              title={`${r.title} · ${l.received} of ${l.quantity} received${l.cancelled ? ` · ${l.cancelled} cancelled` : ''}`}
-              subtitle={[r.partNumber, projName ?? r.subsystem, r.requesterName, 'Due ' + r.neededBy]
+              title={[l.quantity && `${l.quantity} × ${r.title}`, !l.quantity && r.title, l.cancelled && `${l.cancelled} cancelled`]
+                .filter(Boolean)
+                .join(' · ')}
+              subtitle={[
+                // Partial counts can no longer be entered, but older ones are still true.
+                l.received > 0 && l.received < l.quantity && `${l.received} already arrived`,
+                r.partNumber, projName ?? r.subsystem, r.requesterName, 'Due ' + r.neededBy]
                 .filter(Boolean)
                 .join(' · ')}
             >
               {#snippet trailing()}
-                {#if !viewer && l.quantity && (admin || l.received < l.quantity)}
-                  <button
-                    type="button"
-                    class="btn btn-tonal btn-sm"
-                    onclick={() => (receiving = { request: r, line: l })}
-                  >
-                    <PackageCheck size={15} />
-                    <span>{l.received === l.quantity ? 'Correct' : 'Check in'}</span>
-                  </button>
+                {#if l.quantity && l.received === l.quantity}
+                  <span class="flex items-center gap-2">
+                    <StatusText tone="success" label="Arrived" />
+                    {#if admin}
+                      <button
+                        type="button"
+                        class="btn btn-text btn-sm"
+                        disabled={busy}
+                        aria-label={`Undo arrival of ${r.title}`}
+                        onclick={() => confirmArrival(l, false)}>Undo</button
+                      >
+                    {/if}
+                  </span>
+                {:else if !viewer && l.quantity}
+                  <span class="flex items-center gap-1">
+                    <button
+                      type="button"
+                      class="btn btn-tonal btn-sm"
+                      disabled={busy}
+                      aria-label={`Got it: ${r.title}`}
+                      onclick={() => confirmArrival(l, true)}
+                    >
+                      <PackageCheck size={15} />
+                      <span>Got it</span>
+                    </button>
+                    {#if admin}
+                      <ActionMenu
+                        label={`More actions for ${r.title}`}
+                        items={[
+                          {
+                            label: 'Vendor cancelled it',
+                            icon: PackageX,
+                            onclick: () => (cancelling = { request: r, line: l })
+                          }
+                        ]}
+                      />
+                    {/if}
+                  </span>
                 {/if}
               {/snippet}
             </SegmentedRow>
@@ -1332,8 +1399,8 @@
         expandedGroups = { ...expandedGroups, [targetKey]: true };
       }
       edit = undefined;
-      tab = 'requests';
       search = '';
+      if (!focus) void showTab('requests');
     }}
   />
 {/if}
@@ -1348,6 +1415,10 @@
   <CheckoutModal
     {...checkout}
     onclose={() => (checkout = undefined)}
+    onpersonal={(order) => {
+      checkout = undefined;
+      payerEdit = order;
+    }}
     onsaved={(orderId) => {
       checkout = undefined;
       if (focusedOrder) return;
@@ -1358,7 +1429,7 @@
         });
         return;
       }
-      tab = 'orders';
+      void showTab('orders');
       search = '';
       mine = false;
       missingReceipts = false;
@@ -1372,8 +1443,8 @@
 {#if accountEdit && admin}
   <AccountModal {...accountEdit} onclose={() => (accountEdit = undefined)} />
 {/if}
-{#if receiving && !viewer}
-  <ReceiveModal {...receiving} onclose={() => (receiving = undefined)} />
+{#if cancelling && admin}
+  <CancelItemModal {...cancelling} onclose={() => (cancelling = undefined)} />
 {/if}
 {#if vendorEdit && admin}
   <VendorModal
