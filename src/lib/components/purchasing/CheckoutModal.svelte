@@ -5,7 +5,7 @@
   import { formatUSD } from '$lib/finance/currency';
   import { ACCOUNT_META } from '$lib/finance/categories';
   import { todayISO } from '$lib/finance/dates';
-  import { toBuy, vendorKey } from '$lib/finance/purchasing';
+  import { canonicalVendorName, toBuy, vendorKey } from '$lib/finance/purchasing';
   import type { PurchaseOrder, PurchaseRequest } from '$lib/types';
   import { api, ref, save, type Id } from './actions';
 
@@ -33,6 +33,7 @@
   let total = $state<string | number>(placed ? placed.totalCents / 100 : '');
   let mode = $state('paid');
   let selected = $state('');
+  let payerId = $state(untrack(() => cacao.currentUser._id));
   let busy = $state(false);
   let error = $state('');
   const cents = $derived(Math.round(Number(total) * 100));
@@ -58,17 +59,25 @@
       .map((p) => p.units + ' × ' + p.title)
       .join(' · ');
   });
+  const card = $derived(mode === 'card');
+  const personal = $derived(card || mode === 'personal');
+  // The server resolves vendor aliases when it links or blocks a reimbursement.
+  function sameVendor(vendor: string) {
+    if (!personal) return vendorKey(vendor) === vendorKey(first.vendor);
+    const canonical = (name: string) => vendorKey(canonicalVendorName(name, cacao.purchasing.vendors));
+    return canonical(vendor) === canonical(first.vendor);
+  }
   const matches = $derived(
     cacao.expenses.filter(
       (e) =>
         !e.purchaseOrderId &&
-        vendorKey(e.vendor) === vendorKey(first.vendor) &&
+        sameVendor(e.vendor) &&
         e.seasonId === first.seasonId &&
         e.currency === 'USD' &&
         e.category === first.category &&
         (!e.linkedGrantId || e.linkedGrantId === first.grantId) &&
         (e.finalPaidAmount ?? e.amount) === cents / 100 &&
-        (mode === 'personal'
+        (personal
           ? e.paymentMethod === 'personal_reimbursement' &&
             ['pending_approval', 'approved'].includes(e.status)
           : e.status === 'purchased' &&
@@ -78,8 +87,14 @@
   );
   const match = $derived(matches.find((e) => e._id === selected));
   const paid = $derived(mode === 'paid');
+  const payers = $derived(
+    cacao.users
+      .filter((u) => u.role !== 'viewer')
+      .map((u) => ({ value: u._id, label: u.displayName }))
+  );
   const methods = [
     { value: 'paid', label: 'Paid from a team account' },
+    { value: 'card', label: 'Paid with a personal card' },
     { value: 'later', label: 'Payment still due' },
     { value: 'personal', label: 'Link a reimbursement request' }
   ];
@@ -120,7 +135,8 @@
           cents,
           paidOn: paid ? date : undefined,
           existingId: paid ? existingId : undefined,
-          reimbursementId: mode === 'personal' ? existingId : undefined
+          reimbursementId: mode === 'personal' ? existingId : undefined,
+          personal: card ? { payerId: payerId as Id<'users'>, date } : undefined
         });
       },
       correcting ? 'Payment corrected' : placed ? 'Payment recorded' : 'Vendor order recorded'
@@ -182,7 +198,7 @@
         {/each}
       </SegmentedList>
       <div class="grid gap-3 sm:grid-cols-2">
-        <M3Input label="Vendor order number" bind:value={reference} required />
+        <M3Input label="Order or receipt number" bind:value={reference} required />
         <M3Input label="Expected arrival (optional)" type="date" bind:value={expected} />
       </div>
       <M3Select label="Payment" options={methods} bind:value={mode} onchange={() => (selected = '')} />
@@ -197,15 +213,39 @@
         bind:value={total}
         disabled={repaying}
       />
-      {#if paid}
+      {#if paid || card}
         <M3Input
-          label={repaying ? 'Repayment date' : 'Payment date'}
+          label={card ? 'Purchase date' : repaying ? 'Repayment date' : 'Payment date'}
           type="date"
           bind:value={date}
           required
         />
       {/if}
     </div>
+    {#if card}
+      <M3Select label="Who paid" bind:value={payerId} options={payers} required />
+      {#if matches.length}
+        <Banner tone="warning">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="type-body-sm">
+              A reimbursement request already matches this purchase. Link it so the cost is counted once.
+            </p>
+            <button
+              type="button"
+              class="btn btn-tonal btn-sm"
+              onclick={() => {
+                selected = matches.length === 1 ? matches[0]._id : '';
+                mode = 'personal';
+              }}>Link it instead</button
+            >
+          </div>
+        </Banner>
+      {:else}
+        <p class="type-body">
+          This files the reimbursement for them. The total stays reserved until you record the repayment.
+        </p>
+      {/if}
+    {/if}
     {#if !correcting && !repaying && (mode === 'personal' || (paid && matches.length))}
       <M3Select
         label={paid ? 'Existing expense' : 'Verified reimbursement'}
@@ -224,7 +264,7 @@
       />
       {#if mode === 'personal'}
         <p class="type-body">
-          Verify the receipt in Expenses first. Match the vendor, amount, season and category.
+          Verify the receipt in Expenses first. Match the vendor, amount, season, category and grant.
         </p>
       {:else if !match}
         <Banner tone="warning"
@@ -247,7 +287,8 @@
       <button class="btn btn-text" type="button" onclick={onclose}>Cancel</button>
       <button
         class="btn btn-filled"
-        disabled={busy || !cents || (!placed && !estimate) || (mode === 'personal' && !match)}
+        disabled={busy || !cents || (!placed && !estimate) || (mode === 'personal' && !match) ||
+          (card && (!payerId || matches.length > 0))}
       >
         {correcting ? 'Save correction' : placed ? 'Record payment' : 'Record order'}
         {formatUSD(cents / 100)}

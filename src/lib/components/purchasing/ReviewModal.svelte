@@ -114,7 +114,8 @@
       <M3Input label="Reason" bind:value={reason} required />
     {:else}
       <M3Select
-        label="Reserve funds from"
+        label="Which account covers this?"
+        helper="Personal card purchases are paid back from this account."
         bind:value={account}
         required
         options={[
