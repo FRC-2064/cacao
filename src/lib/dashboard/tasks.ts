@@ -1,12 +1,14 @@
 import type { StatusTone } from '@frc2064/ui';
 import { formatUSD } from '$lib/finance/currency';
 import { formatDay, localDay, todayISO } from '$lib/finance/dates';
+import { expenseCents, isOwed, needsApproval } from '$lib/finance/owed';
 import { toBuy } from '$lib/finance/purchasing';
 import {
   GRANT_STATUS_META,
   isGrantOutcome,
   toneToStatusTone,
   type Contact,
+  type Expense,
   type Grant,
   type PurchaseOrder,
   type PurchaseRequest,
@@ -31,7 +33,8 @@ export type PersonalTaskKind =
   | 'purchase_request_pending'
   | 'purchase_request_approved'
   | 'purchase_order_buyer'
-  | 'purchase_order_delivery';
+  | 'purchase_order_delivery'
+  | 'reimbursement';
 
 export type PersonalTaskTarget =
   | { type: 'grant'; grant: Grant }
@@ -72,6 +75,7 @@ export interface PersonalDashboardInput {
     requests: readonly PurchaseRequest[];
     orders: readonly PurchaseOrder[];
   };
+  expenses?: readonly Expense[];
   seasons?: readonly Season[];
   /** Calendar day (`YYYY-MM-DD`) used for relative deadline badges and delivery readiness. */
   today?: string;
@@ -593,6 +597,31 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
     });
   }
 
+  // 5. Money this person is waiting to get back. A mentor's own order already
+  //    shows as their payment task above.
+  const orderById = new Map(input.purchasing.orders.map((o) => [o._id, o]));
+  for (const expense of input.expenses ?? []) {
+    if (!expense.mine) continue;
+    const owed = isOwed(expense);
+    if (!owed && !needsApproval(expense)) continue;
+    if (isMentor && expense.purchaseOrderId && orderById.get(expense.purchaseOrderId)?.boughtByMe) continue;
+    pushTask({
+      id: `reimbursement:${expense._id}`,
+      domain: 'purchasing',
+      bucket: 'waiting',
+      kind: 'reimbursement',
+      title: expense.title,
+      meta: ['Reimbursement', expense.vendor, expense.season].filter(Boolean).join(' · '),
+      subtitle: `${formatUSD(expenseCents(expense) / 100)} to pay you back`,
+      statusLabel: owed ? 'Owed to you' : 'Needs approval',
+      statusTone: 'warning',
+      dueUrgency: 'unscheduled',
+      dueTone: 'neutral',
+      season: expense.season || undefined,
+      target: { type: 'link', href: '/money?view=owed' }
+    });
+  }
+
   actionable.sort(comparePersonalTasks);
   waiting.sort(comparePersonalTasks);
 
@@ -617,4 +646,89 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
     upcomingSoonCount,
     countsByDomain
   };
+}
+
+export interface MentorQueueRow {
+  id: 'requests' | 'claims' | 'older' | 'grants' | 'access';
+  title: string;
+  subtitle: string;
+  count: number;
+  href: string;
+}
+
+export interface MentorQueueInput {
+  user: Pick<User, '_id' | 'role'>;
+  grants: readonly Grant[];
+  purchasing: { requests: readonly PurchaseRequest[] };
+  expenses: readonly Expense[];
+  accessRequests: readonly unknown[];
+}
+
+const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Work any mentor can pick up, one row per queue. Separate from
+ * `derivePersonalDashboard`, which only lists what belongs to one person: a
+ * grant assigned to this mentor is there, so it is left out here.
+ */
+export function deriveMentorQueue(input: MentorQueueInput): MentorQueueRow[] {
+  if (input.user.role !== 'admin') return [];
+
+  const requests = input.purchasing.requests.filter((r) => r.status === 'pending');
+  const claims = input.expenses.filter(needsApproval);
+  // Requests filed in Expenses before Purchasing existed.
+  const older = input.expenses.filter(
+    (e) => e.status === 'pending_approval' && !e.purchaseOrderId && !needsApproval(e)
+  );
+  const grants = input.grants.filter(
+    (g) => g.status === 'awaiting_approval' && g.assigneeId !== input.user._id
+  );
+
+  const soonest = earliestDate(requests.map((r) => r.neededBy));
+  const total = (rows: readonly Expense[]) =>
+    formatUSD(rows.reduce((cents, e) => cents + expenseCents(e), 0) / 100);
+
+  const rows: MentorQueueRow[] = [
+    {
+      id: 'requests',
+      title: `${counted(requests.length, 'purchase request')} to review`,
+      subtitle: [
+        formatUSD(requests.reduce((cents, r) => cents + r.quantity * r.unitCents, 0) / 100),
+        soonest && `First needed ${formatDay(soonest)}`
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      count: requests.length,
+      href: '/money?view=purchasing'
+    },
+    {
+      id: 'claims',
+      title: `${counted(claims.length, 'reimbursement')} to approve`,
+      subtitle: total(claims),
+      count: claims.length,
+      href: '/money?view=owed'
+    },
+    {
+      id: 'older',
+      title: `${counted(older.length, 'older request')} to review`,
+      subtitle: `${total(older)} · Filed in Expenses`,
+      count: older.length,
+      href: '/money?status=pending_approval'
+    },
+    {
+      id: 'grants',
+      title: `${counted(grants.length, 'grant')} to sign off`,
+      subtitle: summarizeTitles(grants.map((g) => g.title)) ?? '',
+      count: grants.length,
+      href: '/grants'
+    },
+    {
+      id: 'access',
+      title: `${counted(input.accessRequests.length, 'access request')}`,
+      subtitle: 'People asking to edit Cacao',
+      count: input.accessRequests.length,
+      href: '/admin'
+    }
+  ];
+  return rows.filter((row) => row.count > 0);
 }

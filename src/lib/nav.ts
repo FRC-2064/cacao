@@ -10,6 +10,7 @@ import {
   ShieldCheck
 } from 'lucide-svelte';
 import type { NavItem } from '@frc2064/ui';
+import { deriveMentorQueue } from '$lib/dashboard/tasks';
 import { cacao } from '$lib/stores/cacaoStore.svelte';
 
 interface NavSource {
@@ -32,6 +33,21 @@ export const NAV_ITEMS: NavSource[] = [
   { href: '/admin', label: 'Admin', hideOnMobile: true, icon: ShieldCheck, adminOnly: true }
 ];
 
+/** Money waiting for a mentor to decide. Nobody else can act on it, so nobody else sees a count. */
+function moneyToReview(): number | undefined {
+  if (cacao.currentUser.role !== 'admin') return undefined;
+  const payerChanges = cacao.purchasing.orders.filter(
+    (o) => o.payment !== 'void' && o.payerChange && !o.payerChange.mine
+  ).length;
+  return deriveMentorQueue({
+    user: cacao.currentUser,
+    grants: [],
+    purchasing: cacao.purchasing,
+    expenses: cacao.expenses,
+    accessRequests: []
+  }).reduce((n, row) => n + row.count, payerChanges);
+}
+
 export function visibleNavItems(isAdmin: boolean): NavSource[] {
   return NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
 }
@@ -51,7 +67,7 @@ export function navItems(): NavItem[] {
       mobileLabel,
       hideOnMobile,
       icon,
-      badge: badge === 'expenses' ? cacao.metrics.pendingExpensesCount : undefined
+      badge: badge === 'expenses' ? moneyToReview() : undefined
     })
   );
 }

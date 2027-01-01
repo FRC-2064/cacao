@@ -5,7 +5,7 @@
   import { BarChart3, ListTodo } from 'lucide-svelte';
   import FinancialsView from '$lib/components/analytics/FinancialsView.svelte';
   import MyTasksView from '$lib/components/dashboard/MyTasksView.svelte';
-  import { derivePersonalDashboard, resolveDashboardView } from '$lib/dashboard/tasks';
+  import { deriveMentorQueue, derivePersonalDashboard, resolveDashboardView } from '$lib/dashboard/tasks';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
 
   const isApproved = $derived(cacao.currentUser.role !== 'viewer');
@@ -17,7 +17,18 @@
       sponsors: cacao.sponsors,
       contacts: cacao.contacts,
       purchasing: cacao.purchasing,
+      expenses: cacao.expenses,
       seasons: cacao.seasons
+    })
+  );
+
+  const mentorQueue = $derived(
+    deriveMentorQueue({
+      user: cacao.currentUser,
+      grants: cacao.grants,
+      purchasing: cacao.purchasing,
+      expenses: cacao.expenses,
+      accessRequests: cacao.editRequests
     })
   );
 
@@ -31,7 +42,7 @@
       value: 'tasks',
       label: 'My tasks',
       icon: ListTodo,
-      badge: personalSummary.actionable.length
+      badge: mentorQueue.reduce((n, row) => n + row.count, personalSummary.actionable.length)
     }
   ]);
 </script>
@@ -50,7 +61,7 @@
 {/if}
 
 {#if view === 'tasks'}
-  <MyTasksView summary={personalSummary} />
+  <MyTasksView summary={personalSummary} {mentorQueue} />
 {:else}
   <FinancialsView />
 {/if}

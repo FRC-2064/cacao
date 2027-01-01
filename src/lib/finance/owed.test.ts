@@ -16,6 +16,7 @@ const expense = (fields: Partial<Expense> = {}): Expense => ({
   paymentMethod: 'personal_reimbursement',
   date: '2027-01-01',
   requesterName: 'Levi',
+  mine: false,
   updatedAt: 1,
   createdAt: 1,
   ...fields

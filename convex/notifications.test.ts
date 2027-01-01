@@ -137,6 +137,21 @@ test("request creation and status transitions deliver once, without expense deta
   expect(sendNotification).toHaveBeenCalledTimes(countBeforeSelfPurchase);
 });
 
+test("reimbursement alerts open the Owed tab, except a declined one", async () => {
+  const { student, mentor, expense, flush } = await setup();
+  const last = () => JSON.parse(String(vi.mocked(sendNotification).mock.lastCall?.[1]));
+  const claim = { ...expense, paymentMethod: "personal_reimbursement" as const };
+  const id = await student.user.mutation(api.expenses.add, claim);
+  await flush();
+  expect(last()).toEqual({ path: "/money?view=owed", body: "A reimbursement is ready for review." });
+  await mentor.user.mutation(api.expenses.approve, { id });
+  await flush();
+  expect(last()).toEqual({ path: "/money?view=owed", body: "Your reimbursement was approved." });
+  await mentor.user.mutation(api.expenses.update, { ...claim, id, status: "rejected" });
+  await flush();
+  expect(last()).toEqual({ path: "/money", body: "Your reimbursement was declined." });
+});
+
 test("grant alerts group active fixed deadlines by device and respect live roles and sessions", async () => {
   const { t, student, mentor, other, expense } = await setup();
   const grant = {
@@ -193,4 +208,13 @@ test("expired subscriptions are removed without touching other devices or revoki
   await mentor.user.mutation(api.expenses.approve, { id });
   await flush();
   expect(sendNotification).toHaveBeenCalledTimes(1);
+});
+
+test("the expense list marks the caller's own rows and nobody else's", async () => {
+  const { t, student, other, expense } = await setup();
+  await student.user.mutation(api.expenses.add, expense);
+  const mine = async (caller: Pick<typeof t, "query">) => (await caller.query(api.expenses.list, {})).map((e) => e.mine);
+  expect(await mine(student.user)).toEqual([true]);
+  expect(await mine(other.user)).toEqual([false]);
+  expect(await mine(t)).toEqual([false]);
 });

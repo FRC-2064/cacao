@@ -142,6 +142,7 @@ const EXPENSE: Expense = {
   seasonId: 'season_1',
   season: '2026-2027',
   account: 'hcb_bank',
+  mine: true,
   createdAt: 0,
   updatedAt: 0
 };

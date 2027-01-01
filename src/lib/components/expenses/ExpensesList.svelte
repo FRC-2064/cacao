@@ -24,6 +24,7 @@
   import LedgerCategory from '$lib/components/finance/LedgerCategory.svelte';
   import ExpenseModal from './ExpenseModal.svelte';
   import { page } from '$app/state';
+  import { openTab } from '$lib/tabs';
   import AddExpenseModal from './AddExpenseModal.svelte';
   import MarkPurchasedModal from './MarkPurchasedModal.svelte';
   import {
@@ -63,7 +64,8 @@
   let isAddExpenseModalOpen = $state(false);
   let entryToCategorize = $state<LedgerEntry | null>(null);
 
-  let statusFilter = $state<string>('all');
+  // A link can open the list already filtered, e.g. `?status=approved`.
+  let statusFilter = $derived(page.url.searchParams.get('status') ?? 'all');
   let searchQuery = $state('');
   let categoryFilter = $state<string>('all');
   let sourceFilter = $state<'all' | 'logged' | 'hcb'>('all');
@@ -813,7 +815,11 @@
 {/if}
 
 {#if isAddExpenseModalOpen}
-  <AddExpenseModal open onclose={() => isAddExpenseModalOpen = false} />
+  <AddExpenseModal
+    open
+    onclose={() => (isAddExpenseModalOpen = false)}
+    onsaved={() => openTab('owed', 'expenses')}
+  />
 {/if}
 
 {#if selectedExpenseForPurchase}
