@@ -143,7 +143,8 @@ describe('deriveMentorQueue', () => {
       makeExpense({ _id: 'order', purchaseOrderId: 'ord_1' }),
       makeExpense({ _id: 'approved', status: 'approved' })
     ],
-    accessRequests: [{}, {}]
+    accessRequests: [{}, {}],
+    pendingReceipts: 3
   };
 
   it('counts each queue once and leaves out grants already in My tasks', () => {
@@ -169,6 +170,13 @@ describe('deriveMentorQueue', () => {
         count: 1,
         href: '/money?status=pending_approval'
       },
+      {
+        id: 'receipts',
+        title: '3 receipts to review',
+        subtitle: 'In the receipt inbox',
+        count: 3,
+        href: '/money/receipts'
+      },
       { id: 'grants', title: '1 grant to sign off', subtitle: 'Team grant', count: 1, href: '/grants' },
       {
         id: 'access',
@@ -178,6 +186,15 @@ describe('deriveMentorQueue', () => {
         href: '/admin'
       }
     ]);
+  });
+
+  it('shows a capped receipt count and no row for an empty inbox', () => {
+    const receipts = (pendingReceipts: number) =>
+      deriveMentorQueue({ ...input, pendingReceipts }).find((row) => row.id === 'receipts');
+    expect(receipts(1)?.title).toBe('1 receipt to review');
+    expect(receipts(50)?.title).toBe('50 receipts to review');
+    expect(receipts(51)).toMatchObject({ title: '50+ receipts to review', count: 50 });
+    expect(receipts(0)).toBeUndefined();
   });
 
   it('is empty for anyone who is not a mentor', () => {

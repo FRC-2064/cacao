@@ -724,3 +724,20 @@ test("removing an award deposit clears the grant link and keeps its upload revie
   expect(await t.run((ctx) => ctx.storage.getUrl(storageId))).toBeTruthy();
   await mentor.mutation(api.receipts.review, { id, decision: { kind: "dismiss" } });
 });
+
+test("only mentors can count the receipt inbox, and the count is bounded", async () => {
+  const { t, mentor, id } = await setup();
+  const student = t.withIdentity({ tokenIdentifier: "student" });
+  const studentId = await student.mutation(api.auth.ensureUser, {});
+  expect(await mentor.query(api.receipts.pendingCount, {})).toBe(1);
+  await expect(t.query(api.receipts.pendingCount, {})).rejects.toThrow("Not signed in");
+  for (const role of ["viewer", "student"] as const) {
+    await t.run((ctx) => ctx.db.patch("users", studentId, { role }));
+    await expect(student.query(api.receipts.pendingCount, {})).rejects.toThrow("Only admins");
+  }
+  await mentor.mutation(api.receipts.review, { id, decision: { kind: "dismiss" } });
+  expect(await mentor.query(api.receipts.pendingCount, {})).toBe(0);
+  for (let i = 0; i < 60; i++)
+    await t.mutation(internal.receipts.ingest, { ...sample, messageId: `m${i}` });
+  expect(await mentor.query(api.receipts.pendingCount, {})).toBe(51);
+});
