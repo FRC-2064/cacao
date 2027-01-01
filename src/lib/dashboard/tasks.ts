@@ -474,7 +474,7 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
       ];
 
       const paymentLabel =
-        order.payment === 'personal' ? 'Reimbursement due' : 'Payment due';
+        order.payment === 'personal' ? 'Owed' : 'Payment due';
       const statusLabel = needsPayerReview
         ? 'Review payer change'
         : needsPayment
@@ -570,7 +570,7 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
       ? expectedDate
         ? `Expected ${formatDay(expectedDate)} · Confirm receipt`
         : `Needed ${formatDay(myNeededBy)} · Confirm receipt`
-      : [order.buyerName ? `Ordered by ${order.buyerName}` : undefined, 'Check in when delivered']
+      : [order.buyerName ? `Ordered by ${order.buyerName}` : undefined, 'Confirm when it arrives']
           .filter(Boolean)
           .join(' · ');
 
@@ -582,7 +582,7 @@ export function derivePersonalDashboard(input: PersonalDashboardInput): Personal
       title,
       meta: ['Delivery', order.vendor, order.reference, season].filter(Boolean).join(' · '),
       subtitle,
-      statusLabel: deliveryDueNow ? 'Check in' : 'In transit',
+      statusLabel: deliveryDueNow ? 'Confirm arrival' : 'In transit',
       statusTone: deliveryDueNow ? 'primary' : 'info',
       dueDate,
       dueLabel,
