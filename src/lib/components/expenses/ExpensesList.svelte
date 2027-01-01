@@ -9,6 +9,7 @@
     isHcbFeeTransaction
   } from '$lib/finance/categories';
   import { formatUSD } from '$lib/finance/currency';
+  import { isOwed } from '$lib/finance/owed';
   import CategorizeTransactionModal from '$lib/components/finance/CategorizeTransactionModal.svelte';
   import DateRangeFilter from '$lib/components/finance/DateRangeFilter.svelte';
   import {
@@ -22,9 +23,7 @@
   import MoneyActions from '$lib/components/finance/MoneyActions.svelte';
   import LedgerCategory from '$lib/components/finance/LedgerCategory.svelte';
   import ExpenseModal from './ExpenseModal.svelte';
-  import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import RequestModal from '../purchasing/RequestModal.svelte';
   import AddExpenseModal from './AddExpenseModal.svelte';
   import MarkPurchasedModal from './MarkPurchasedModal.svelte';
   import {
@@ -61,7 +60,6 @@
   let selectedExpenseForEdit = $state<Expense | null>(null);
   let selectedExpenseForPurchase = $state<Expense | null>(null);
   const focusedExpense = $derived(page.url.searchParams.get('expense'));
-  let requesting = $state(false);
   let isAddExpenseModalOpen = $state(false);
   let entryToCategorize = $state<LedgerEntry | null>(null);
 
@@ -95,6 +93,11 @@
     customStart = '';
     customEnd = '';
   }
+
+  // A debt can sit in several stored statuses, so "Owed" is its own filter and
+  // the others leave it out. Each row is counted under exactly one of them.
+  const statusKey = (e: Expense) => (isOwed(e) ? 'owed' : e.status);
+  const statusCount = (key: string) => cacao.expenses.filter((e) => statusKey(e) === key).length;
 
   const isViewer = $derived(cacao.currentUser.role === 'viewer');
 
@@ -160,7 +163,10 @@
       // Bank-sourced rows have no status at all, so a status filter can only
       // ever match a logged row -- this naturally drops bank rows instead of
       // crashing on a missing `.status`.
-      list = list.filter((e) => e.source === 'logged' && e.expense?.status === statusFilter);
+      list = list.filter((e) => {
+        const exp = findExpense(e);
+        return !!exp && statusKey(exp) === statusFilter;
+      });
     }
     if (categoryFilter !== 'all') list = list.filter((e) => e.category === categoryFilter);
     if (dateRange) list = list.filter((e) => withinDateRange(e.date, dateRange));
@@ -218,31 +224,12 @@
   const statusFilterOptions: FilterOption[] = $derived(
     [
       { value: 'all', label: 'All', count: visibleBaseEntries.length },
-      {
-        value: 'pending_approval',
-        label: 'Pending',
-        count: cacao.expenses.filter((e) => e.status === 'pending_approval').length
-      },
-      {
-        value: 'approved',
-        label: 'Approved',
-        count: cacao.expenses.filter((e) => e.status === 'approved').length
-      },
-      {
-        value: 'purchased',
-        label: 'Purchased',
-        count: cacao.expenses.filter((e) => e.status === 'purchased').length
-      },
-      {
-        value: 'reimbursed',
-        label: 'Reimbursed',
-        count: cacao.expenses.filter((e) => e.status === 'reimbursed').length
-      },
-      {
-        value: 'donated',
-        label: 'Donated',
-        count: cacao.expenses.filter((e) => e.status === 'donated').length
-      }
+      { value: 'pending_approval', label: 'Pending', count: statusCount('pending_approval') },
+      { value: 'owed', label: 'Owed', count: statusCount('owed') },
+      { value: 'approved', label: 'Approved', count: statusCount('approved') },
+      { value: 'purchased', label: 'Purchased', count: statusCount('purchased') },
+      { value: 'reimbursed', label: 'Paid back', count: statusCount('reimbursed') },
+      { value: 'donated', label: 'Donated', count: statusCount('donated') }
     ].filter((opt) => opt.value === 'all' || opt.value === statusFilter || (opt.count ?? 0) > 0)
   );
 
@@ -258,19 +245,17 @@
   // Narrowed to exactly what this reads. A ledger entry's `expense` is a
   // `LedgerExpense` -- a structural subset of `Expense` -- so a call site
   // holding one of those needs no cast to call this.
-  function statusMeta(exp: Pick<Expense, 'status' | 'paymentMethod' | 'purchaseOrderId'>): { label: string; tone: Tone } {
+  function statusMeta(exp: Pick<Expense, 'status' | 'paymentMethod' | 'purchaseOrderId' | 'account'>): { label: string; tone: Tone } {
+    if (isOwed(exp)) return { label: 'Owed', tone: 'warning' };
     switch (exp.status) {
       case 'pending_approval':
-        if (exp.purchaseOrderId) return { label: 'Reimbursement due', tone: 'warning' };
         return { label: 'Pending review', tone: 'warning' };
       case 'approved':
-        return exp.paymentMethod === 'personal_reimbursement'
-          ? { label: 'Approved (to repay)', tone: 'primary' }
-          : { label: 'Approved to buy', tone: 'primary' };
+        return { label: 'Approved to buy', tone: 'primary' };
       case 'purchased':
         return { label: 'Purchased', tone: 'info' };
       case 'reimbursed':
-        return { label: 'Reimbursed', tone: 'success' };
+        return { label: 'Paid back', tone: 'success' };
       case 'donated':
         return { label: 'Donated', tone: 'success' };
       case 'rejected':
@@ -278,24 +263,27 @@
     }
   }
 
+  function deliveryLabel(exp: Expense): string {
+    if (exp.deliveryStatus === 'delivered') return 'In shop';
+    if (exp.deliveryStatus === 'shipped') return 'In transit';
+    return 'Processing';
+  }
+
   function rowStatusFallback(
     entry: LedgerEntry,
     exp: Expense,
     tracksDelivery: boolean
   ): string | undefined {
-    if (exp.status === 'approved') {
-      return exp.paymentMethod === 'personal_reimbursement' ? 'To repay' : 'Approved';
-    }
+    if (exp.status === 'approved') return 'Approved';
     if (exp.status === 'purchased') {
-      if (tracksDelivery) {
-        if (exp.deliveryStatus === 'delivered') return 'In shop';
-        if (exp.deliveryStatus === 'shipped') return 'In transit';
-        return 'Processing';
-      }
+      if (tracksDelivery) return deliveryLabel(exp);
       return entry.hcbTransactionId ? 'Cleared' : 'Purchased';
     }
     return undefined;
   }
+
+  /** Who is owed and where the parts are are separate facts, so these rows show both. */
+  const showsDelivery = (exp: Expense) => (isOwed(exp) || exp.status === 'reimbursed') && !!exp.deliveryStatus;
 
   function paymentMeta(method?: PaymentMethod) {
     switch (method) {
@@ -398,39 +386,24 @@
 
 <PageHeader title="Expenses" compactMobile>
   {#snippet actions()}
-    {#if !phone.current}
-      <button
-        type="button"
-        class="btn btn-tonal max-sm:!px-3"
-        disabled={isViewer}
-        onclick={() => (isAddExpenseModalOpen = true)}
-      >
-        <HandCoins size={17} class="hidden sm:block" />
-        <span>Reimbursement</span>
-      </button>
-    {/if}
     <button
       type="button"
       class="btn btn-filled max-sm:!px-3"
       disabled={isViewer}
       title={isViewer ? 'Viewer mode: editing is disabled' : undefined}
-      onclick={() => (requesting = true)}
+      onclick={() => (isAddExpenseModalOpen = true)}
     >
-      <Plus size={18} />
-      <span>New request</span>
+      <Plus size={18} class="max-[360px]:hidden" />
+      <span>Reimbursement</span>
     </button>
     <MoneyActions
       receipts
-      onreimburse={phone.current ? () => isAddExpenseModalOpen = true : undefined}
       onexport={exportExpensesCSV}
       disabled={!exportRows.length}
     />
   {/snippet}
 </PageHeader>
 {#if focusedExpense}<a href="/money" class="btn btn-tonal mb-3">All expenses</a>{/if}
-{#if requesting && !isViewer}
-  <RequestModal onclose={() => requesting = false} onsaved={() => { requesting = false; void goto('/money?view=purchasing'); }} />
-{/if}
 
 {#snippet category(entry: LedgerEntry, exp: Expense | undefined)}
   <LedgerCategory
@@ -452,7 +425,7 @@
           Bank cleared
         </StatusPill>
       {/if}
-      {#if exp.status === 'purchased' && tracksDelivery}
+      {#if tracksDelivery && (exp.status === 'purchased' || showsDelivery(exp))}
         {#if exp.deliveryStatus === 'delivered'}
           <StatusPill tone="success" size="sm" icon={PackageCheck}>In shop</StatusPill>
         {:else if exp.deliveryStatus === 'shipped'}
@@ -639,7 +612,7 @@
     gridTemplate="var(--expense-columns)"
     bind:sortBy
     bind:sortDir
-    ariaLabel="Expense requests and bank charges"
+    ariaLabel="Expenses and bank charges"
   >
     {#snippet row(entry, { expanded })}
       {@const exp = findExpense(entry)}
@@ -700,6 +673,11 @@
               tone={toneToStatusTone(meta.tone)}
               fallback={rowStatusFallback(entry, exp, tracksDelivery)}
             />
+            {#if tracksDelivery && showsDelivery(exp)}
+              <p class="type-body-sm max-md:hidden" style="color: var(--color-on-surface-variant)">
+                {deliveryLabel(exp)}
+              </p>
+            {/if}
           {/if}
         </div>
 
@@ -717,18 +695,13 @@
               >
                 Approve
               </button>
+            {:else if isOwed(exp)}
+              <a class="btn btn-tonal btn-sm" href="/money?view=owed">
+                <HandCoins size={15} />
+                <span>View owed</span>
+              </a>
             {:else if !isViewer && exp.status === 'approved'}
-              {#if exp.paymentMethod === 'personal_reimbursement' && cacao.currentUser.role === 'admin'}
-                <button
-                  type="button"
-                  class="btn btn-tonal btn-sm"
-                  onclick={() => cacao.reimburseExpense(exp._id)}
-                  title="Mark student/mentor as reimbursed and paid back"
-                >
-                  <HandCoins size={15} />
-                  <span>Pay back</span>
-                </button>
-              {:else if exp.paymentMethod !== 'personal_reimbursement'}
+              {#if exp.paymentMethod !== 'personal_reimbursement'}
                 <button
                   type="button"
                   class="btn btn-tonal btn-sm"
@@ -824,22 +797,9 @@
     {#snippet empty()}
       <EmptyState
         icon={Receipt}
-        title="No expense requests match this filter"
-        description="Try adjusting your filters or submit a new purchase request."
+        title="No expenses match this filter"
+        description="Try adjusting your filters. New requests start in Purchasing."
       />
-    {/snippet}
-
-    {#snippet footerAction()}
-      {#if !isViewer}
-        <button
-          type="button"
-          class="btn btn-surface w-full"
-          onclick={() => requesting = true}
-        >
-          <Plus size={18} />
-          <span>New request</span>
-        </button>
-      {/if}
     {/snippet}
   </DataGrid>
 </div>
