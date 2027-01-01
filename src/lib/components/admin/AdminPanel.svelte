@@ -40,7 +40,7 @@
   import { flip } from 'svelte/animate';
   import { listRow } from '@frc2064/ui/motion';
 
-  let view = $state<'verification' | 'users' | 'log'>('verification');
+  let view = $state<'accounts' | 'users' | 'log'>('accounts');
 
   // Per-account in-progress edits for the balance verification form below.
   // Keyed so editing one account's fields never touches another's, and absent
@@ -117,7 +117,7 @@
   let auditFilter = $state<string>('all');
 
   const viewOptions = $derived([
-    { value: 'verification', label: 'Verification', icon: ShieldCheck },
+    { value: 'accounts', label: 'Accounts', icon: ShieldCheck },
     {
       value: 'users',
       label: 'Users',
@@ -206,17 +206,11 @@
 
   const rosterFilterOptions: FilterOption[] = $derived([
     { value: 'all', label: 'All members', count: cacao.users.length },
-    { value: 'mentors', label: 'Mentors', count: cacao.users.filter((u) => u.role === 'admin').length },
-    {
-      value: 'requests',
-      label: 'Awaiting approval',
-      count: cacao.users.filter((u) => u.requested).length
-    }
+    { value: 'mentors', label: 'Mentors', count: cacao.users.filter((u) => u.role === 'admin').length }
   ]);
 
   const filteredUsers = $derived.by(() => {
     if (rosterFilter === 'mentors') return cacao.users.filter((u) => u.role === 'admin');
-    if (rosterFilter === 'requests') return cacao.users.filter((u) => u.requested);
     return cacao.users;
   });
 
@@ -307,7 +301,7 @@
     </Banner>
   {/if}
 
-  {#if view === 'verification'}
+  {#if view === 'accounts'}
     <section class="space-y-3 type-num">
       <SectionHeader title="Account balances" />
       <SegmentedList ariaLabel="Verify account balances">
@@ -780,7 +774,7 @@
                     class="type-label-sm type-num shrink-0"
                     style="color: var(--color-on-surface-variant)"
                   >
-                    {new Date(log.timestamp).toLocaleTimeString()}
+                    {new Date(log.timestamp).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
                   </span>
                 {/snippet}
               </SegmentedRow>

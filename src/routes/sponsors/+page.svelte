@@ -3,6 +3,7 @@
   import ContactsView from '$lib/components/contacts/ContactsView.svelte';
   import { SegmentedToggle } from '@frc2064/ui';
   import { Handshake, Contact } from 'lucide-svelte';
+  import { cacao } from '$lib/stores/cacaoStore.svelte';
 
   let view = $state<'sponsors' | 'contacts'>('sponsors');
 
@@ -12,15 +13,18 @@
   ];
 </script>
 
-<SegmentedToggle
-  options={viewOptions}
-  bind:value={view}
-  responsive
-  class="mb-3 md:mb-4"
-  ariaLabel="Sponsors view"
-/>
+<!-- The server only sends contacts to signed-in members. -->
+{#if cacao.isSignedIn}
+  <SegmentedToggle
+    options={viewOptions}
+    bind:value={view}
+    responsive
+    class="mb-3 md:mb-4"
+    ariaLabel="Sponsors view"
+  />
+{/if}
 
-{#if view === 'sponsors'}
+{#if view === 'sponsors' || !cacao.isSignedIn}
   <SponsorsList />
 {:else}
   <ContactsView />
