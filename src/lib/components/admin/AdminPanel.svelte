@@ -58,13 +58,15 @@
   let transferDate = $state<string>(todayISO());
   let transferNotes = $state<string>('');
   let transferError = $state<string>('');
+  let recordingTransfer = $state(false);
 
   const accountSelectOptions = Object.entries(ACCOUNT_META).map(([value, meta]) => ({
     value,
     label: meta.label
   }));
 
-  function submitTransfer() {
+  async function submitTransfer() {
+    if (recordingTransfer) return;
     const parsed = Number(transferAmount);
     if (transferFrom === transferTo) {
       transferError = 'Choose two different accounts for a transfer.';
@@ -79,16 +81,23 @@
       return;
     }
     transferError = '';
-    cacao.addAccountTransfer({
-      fromAccount: transferFrom,
-      toAccount: transferTo,
-      amount: roundCents(parsed),
-      date: transferDate,
-      notes: transferNotes.trim() || undefined
-    });
-    transferAmount = '';
-    transferNotes = '';
-    transferOpen = false;
+    recordingTransfer = true;
+    try {
+      const ok = await cacao.addAccountTransfer({
+        fromAccount: transferFrom,
+        toAccount: transferTo,
+        amount: roundCents(parsed),
+        date: transferDate,
+        notes: transferNotes.trim() || undefined
+      });
+      if (ok) {
+        transferAmount = '';
+        transferNotes = '';
+        transferOpen = false;
+      }
+    } finally {
+      recordingTransfer = false;
+    }
   }
 
   let rosterFilter = $state<string>('all');
@@ -463,21 +472,21 @@
             class="space-y-3"
             onsubmit={(e) => {
               e.preventDefault();
-              submitTransfer();
+              void submitTransfer();
             }}
           >
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <M3Select
+              <M3Select disabled={recordingTransfer}
                 label="From account"
                 bind:value={transferFrom as any}
                 options={accountSelectOptions}
               />
-              <M3Select
+              <M3Select disabled={recordingTransfer}
                 label="To account"
                 bind:value={transferTo as any}
                 options={accountSelectOptions}
               />
-              <M3Input
+              <M3Input disabled={recordingTransfer}
                 id="transfer-amount"
                 label="Amount ($)"
                 type="number"
@@ -487,7 +496,7 @@
                 placeholder="0.00"
                 bind:value={transferAmount}
               />
-              <M3Input
+              <M3Input disabled={recordingTransfer}
                 id="transfer-date"
                 label="Transfer date"
                 type="date"
@@ -496,15 +505,15 @@
             </div>
 
             <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-              <M3Input
+              <M3Input disabled={recordingTransfer}
                 id="transfer-notes"
                 label="Notes (optional)"
                 placeholder="e.g. End-of-season FIRST sweep to school account"
                 bind:value={transferNotes}
               />
-              <button type="submit" class="btn btn-filled btn-sm">
+              <button disabled={recordingTransfer} type="submit" class="btn btn-filled btn-sm">
                 <ArrowLeftRight size={16} />
-                <span>Record transfer</span>
+                <span>{recordingTransfer ? 'Recording…' : 'Record transfer'}</span>
               </button>
             </div>
 
