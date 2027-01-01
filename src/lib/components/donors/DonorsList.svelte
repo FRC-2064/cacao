@@ -37,7 +37,7 @@
 
   const ALL = 'all' as const;
 
-  let selectedYear = $state<number | typeof ALL>(new Date().getFullYear());
+  let pickedYear = $state<number | typeof ALL>();
   let query = $state('');
   let expandedKey = $state<string | null>(null);
   let sortBy = $state<string | undefined>('total');
@@ -50,6 +50,9 @@
 
   const canEdit = $derived(cacao.currentUser.role !== 'viewer');
   const years = $derived(cacao.donorTaxYears());
+  // The newest year with gifts, so the list is not empty every January.
+  const defaultYear = $derived(years[0] ?? new Date().getFullYear());
+  const selectedYear = $derived(pickedYear ?? defaultYear);
   const data = $derived(cacao.donorData(selectedYear));
 
   const yearOptions: FilterOption[] = $derived([
@@ -181,7 +184,7 @@
     class="money-search"
     options={phone.current ? [] : yearOptions}
     value={String(selectedYear)}
-    onchange={(v) => (selectedYear = v === ALL ? ALL : Number(v))}
+    onchange={(v) => (pickedYear = v === ALL ? ALL : Number(v))}
     bind:search={query}
     searchPlaceholder={phone.current ? 'Find donors' : 'Search donors or family members…'}
   >
@@ -192,10 +195,10 @@
           {columns}
           bind:sortBy
           bind:sortDir
-          activeCount={Number(selectedYear !== new Date().getFullYear())}
+          activeCount={Number(selectedYear !== defaultYear)}
           count={donors.length}
           onclear={() => {
-            selectedYear = new Date().getFullYear();
+            pickedYear = undefined;
           }}
         >
           <div>
@@ -203,7 +206,7 @@
             <FilterBar
               options={yearOptions}
               value={String(selectedYear)}
-              onchange={(v) => (selectedYear = v === ALL ? ALL : Number(v))}
+              onchange={(v) => (pickedYear = v === ALL ? ALL : Number(v))}
             />
           </div>
         </FilterDrawer>
