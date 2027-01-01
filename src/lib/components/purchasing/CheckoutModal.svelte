@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { FunctionArgs } from 'convex/server';
   import { Banner, M3Modal, M3Input, M3Select, SegmentedList, SegmentedRow } from '@frc2064/ui';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
   import { formatUSD } from '$lib/finance/currency';
@@ -7,6 +8,9 @@
   import { todayISO } from '$lib/finance/dates';
   import { checkoutMatches, toBuy, vendorKey } from '$lib/finance/purchasing';
   import type { PurchaseOrder, PurchaseRequest } from '$lib/types';
+  import { combineReceipts } from '$lib/receipts/combine';
+  import { uploadReceiptToStorage, type ParsedReceiptFile } from '$lib/receipts/client';
+  import ReceiptUploadField from '$lib/components/expenses/ReceiptUploadField.svelte';
   import { api, ref, save, type Id } from './actions';
 
   let {
@@ -36,6 +40,41 @@
   let payerId = $state(untrack(() => cacao.currentUser._id));
   let busy = $state(false);
   let error = $state('');
+  type Attachment = { id: number; file: File | null; parsed: ParsedReceiptFile | null; parsing: boolean };
+  let nextAttachment = 1;
+  const blank = (): Attachment => ({ id: nextAttachment++, file: null, parsed: null, parsing: false });
+  let attachments = $state<Attachment[]>([blank()]);
+  const attached = $derived(attachments.filter((a) => a.file));
+  const reading = $derived(attachments.some((a) => a.parsing));
+  const shippingNotice = $derived(attached.find((a) => a.parsed?.shipping)?.file?.name);
+  const read = $derived(combineReceipts(attached.flatMap((a) => a.parsed ?? [])));
+  // What the files last filled in. Anything typed over it is left alone.
+  let filled = { total: '', date: untrack(() => date), reference: '', expected: '' };
+  // A failed save can be retried without uploading the same file twice.
+  const uploads = new Map<File, Awaited<ReturnType<typeof uploadReceiptToStorage>>>();
+
+  function fillFromReceipts(force = false) {
+    const next = {
+      total: read.total?.toFixed(2) ?? filled.total,
+      date: read.purchaseDate ?? filled.date,
+      reference: read.orderNumber ?? filled.reference,
+      expected: read.expectedDeliveryDate ?? filled.expected
+    };
+    if ((force && read.total !== undefined) || String(total ?? '') === '' || Number(total) === Number(filled.total)) total = next.total;
+    if ((force && read.purchaseDate) || date === filled.date) date = next.date;
+    if ((force && read.orderNumber) || reference === filled.reference) reference = next.reference;
+    if ((force && read.expectedDeliveryDate) || expected === filled.expected) expected = next.expected;
+    filled = next;
+  }
+  $effect(() => {
+    void read;
+    untrack(() => fillFromReceipts());
+  });
+  const unapplied = $derived(
+    (read.total !== undefined && Number(total) !== read.total) ||
+      (read.purchaseDate !== undefined && date !== read.purchaseDate) ||
+      (read.orderNumber !== undefined && reference.trim() !== read.orderNumber)
+  );
   const cents = $derived(Math.round(Number(total) * 100));
   const estimate = $derived(
     placed
@@ -82,7 +121,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || reading || shippingNotice) return;
     const existingId = match?._id as Id<'expenses'> | undefined;
     if (!correcting && (mode === 'personal' || (paid && matches.length && selected)) && !existingId) {
       error = 'Choose a matching expense.';
@@ -90,6 +129,20 @@
     }
     let orderId = placed?._id;
     busy = true;
+    error = '';
+    const receiptUploads: NonNullable<FunctionArgs<typeof api.purchasing.place>['receiptUploads']> = [];
+    try {
+      for (const { file, parsed } of attached) {
+        if (!file) continue;
+        const upload = uploads.get(file) ?? (await uploadReceiptToStorage(file, parsed));
+        uploads.set(file, upload);
+        receiptUploads.push({ ...upload, storageId: upload.storageId as Id<'_storage'> });
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Could not upload the receipt. Try again.';
+      busy = false;
+      return;
+    }
     error = await save(
       async (c) => {
         if (placed && correcting)
@@ -117,7 +170,8 @@
           paidOn: paid ? date : undefined,
           existingId: paid ? existingId : undefined,
           reimbursementId: mode === 'personal' ? existingId : undefined,
-          personal: card ? { payerId: payerId as Id<'users'>, date } : undefined
+          personal: card ? { payerId: payerId as Id<'users'>, date } : undefined,
+          receiptUploads: receiptUploads.length ? receiptUploads : undefined
         });
       },
       correcting ? 'Payment corrected' : placed ? 'Payment recorded' : 'Vendor order recorded'
@@ -178,6 +232,40 @@
           </SegmentedRow>
         {/each}
       </SegmentedList>
+      <div class="space-y-3">
+        {#each attachments as item, i (item.id)}
+          <ReceiptUploadField
+            bind:file={item.file}
+            bind:parsed={item.parsed}
+            bind:parsing={item.parsing}
+            showLegacyUrlOption={false}
+            disabled={busy}
+            label={i ? 'Another receipt' : 'Receipt or order confirmation (optional)'}
+            helper={i
+              ? ''
+              : 'Only mentors can open it. For an email, choose Download message in Gmail on a computer and add that file, or add a screenshot.'}
+            hasUnappliedSuggestions={unapplied}
+            onapplyall={() => fillFromReceipts(true)}
+          />
+        {/each}
+        {#if attached.length === attachments.length && attachments.length < 10}
+          <button
+            type="button"
+            class="btn btn-text btn-sm"
+            disabled={busy}
+            onclick={() => attachments.push(blank())}>Add another receipt</button
+          >
+        {/if}
+        {#if shippingNotice}
+          <Banner tone="warning">
+            {shippingNotice} looks like a shipping notice. Use the receipt or order confirmation instead.
+          </Banner>
+        {:else if attached.length > 1 && read.total !== undefined}
+          <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
+            These {attached.length} files come to {formatUSD(read.total)} together. Check it against what was charged.
+          </p>
+        {/if}
+      </div>
       <div class="grid gap-3 sm:grid-cols-2">
         <M3Input label="Order or receipt number" bind:value={reference} required />
         <M3Input label="Expected arrival (optional)" type="date" bind:value={expected} />
@@ -266,7 +354,7 @@
     {#if cents > estimate && !repaying}
       <Banner tone="warning">Recording this confirms an extra {formatUSD((cents - estimate) / 100)}.</Banner>
     {/if}
-    {#if !placed || (!correcting && placed.documentation === 'missing')}
+    {#if placed ? !correcting && placed.documentation === 'missing' : !attached.length}
       <p class="type-body-sm" style="color: var(--color-on-surface-variant)">
         You can add the receipt or order confirmation later from Orders or Receipts. Documentation is required
         for reconciliation, not to record this step.
@@ -277,7 +365,7 @@
       <button class="btn btn-text" type="button" onclick={onclose}>Cancel</button>
       <button
         class="btn btn-filled"
-        disabled={busy || !cents || (!placed && !estimate) || (mode === 'personal' && !match) ||
+        disabled={busy || reading || !!shippingNotice || !cents || (!placed && !estimate) || (mode === 'personal' && !match) ||
           (card && (!payerId || matches.length > 0))}
       >
         {correcting ? 'Save correction' : placed ? 'Record payment' : 'Record order'}

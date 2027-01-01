@@ -372,13 +372,12 @@ http.route({ path: "/receipts/original", method: "GET", handler: httpAction(asyn
   const file = await ctx.runQuery(internal.receipts.downloadFile, { id });
   const blob = file && await ctx.storage.get(file.storageId);
   if (!file || !blob) return new Response(null, { status: 404, headers: receiptHeaders() });
-  const contentType =
-    file.isUpload && SAFE_UPLOAD_CONTENT_TYPES.has(file.mimeType)
-      ? file.mimeType
-      : "application/octet-stream";
+  // Emails can carry scripts, so they only ever download.
+  const safe = file.isUpload && SAFE_UPLOAD_CONTENT_TYPES.has(file.mimeType);
+  const contentType = safe ? file.mimeType : "application/octet-stream";
   const safeName = file.filename.replace(/[\x00-\x1f\x7f"\\]/g, "_").slice(0, 180) || "receipt";
   const disposition =
-    url.searchParams.get("disposition") === "inline" && file.isUpload ? "inline" : "attachment";
+    url.searchParams.get("disposition") === "inline" && safe ? "inline" : "attachment";
   const headers: Record<string, string> = {
     ...receiptHeaders(),
     "Content-Type": contentType,

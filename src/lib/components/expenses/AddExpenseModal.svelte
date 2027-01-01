@@ -181,7 +181,7 @@
         bind:legacyUrl={receiptUrl}
         disabled={saving}
         label="Receipt or order confirmation (optional)"
-        helper="Upload a PDF or photo. PDFs can fill in the vendor and total."
+        helper="Upload a PDF, photo or saved email. PDFs and emails can fill in the vendor and total."
         {hasUnappliedSuggestions}
         onparsed={(data) => applyParsedReceipt(data, false)}
         onapplyall={(data) => applyParsedReceipt(data, true)}

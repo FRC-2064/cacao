@@ -22,6 +22,7 @@
     FileText,
     Image,
     Link2,
+    Mail,
     Sparkles,
     Trash2,
     Upload,
@@ -52,8 +53,8 @@
     showLegacyUrlOption = true,
     expenseId,
     depositId,
-    label = 'Receipt or invoice (PDF or photo)',
-    helper = 'Stored privately in Cacao — only mentors can open uploaded receipts. PDFs auto-fill order details.',
+    label = 'Receipt or invoice (PDF, photo or email)',
+    helper = 'Stored privately in Cacao — only mentors can open uploaded receipts. PDFs and saved emails auto-fill order details.',
     disabled = false,
     hasUnappliedSuggestions = false,
     onparsed,
@@ -67,6 +68,9 @@
   let linkedResult = $state<FunctionReturnType<typeof api.receipts.list>>();
   let busyReceiptId = $state<string | null>(null);
 
+  const readFrom = $derived(
+    parsed?.mimeType === 'application/pdf' ? 'PDF' : parsed?.mimeType === 'message/rfc822' ? 'email' : ''
+  );
   const isAdmin = $derived(cacao.currentUser.role === 'admin');
   const linkedReceipts = $derived(linkedResult?.page ?? []);
   const shouldShowLinkField = $derived(showLinkInput || Boolean(legacyUrl.trim()));
@@ -228,6 +232,8 @@
         >
           {#if parsed?.mimeType === 'application/pdf'}
             <FileText size={18} aria-hidden="true" />
+          {:else if parsed?.mimeType === 'message/rfc822'}
+            <Mail size={18} aria-hidden="true" />
           {:else}
             <Image size={18} aria-hidden="true" />
           {/if}
@@ -243,9 +249,9 @@
 
           <div class="flex flex-wrap items-center gap-1.5">
             {#if parsing}
-              <StatusPill tone="info" size="sm">Reading PDF…</StatusPill>
-            {:else if parsed?.mimeType === 'application/pdf' && extractedSummary}
-              <StatusPill tone="success" size="sm" icon={Sparkles}>Read from PDF</StatusPill>
+              <StatusPill tone="info" size="sm">Reading file…</StatusPill>
+            {:else if readFrom && extractedSummary}
+              <StatusPill tone="success" size="sm" icon={Sparkles}>Read from {readFrom}</StatusPill>
             {:else if parsed?.notice}
               <StatusPill tone="warning" size="sm">Manual entry needed</StatusPill>
             {:else}
@@ -264,7 +270,7 @@
           {/if}
 
           <div class="flex flex-wrap items-center gap-2 pt-0.5">
-            {#if hasUnappliedSuggestions && parsed && onapplyall}
+            {#if hasUnappliedSuggestions && readFrom && parsed && onapplyall}
               <button
                 type="button"
                 class="btn btn-tonal btn-sm"
@@ -272,7 +278,7 @@
                 onclick={() => parsed && onapplyall(parsed)}
               >
                 <Sparkles size={14} aria-hidden="true" />
-                <span>Fill form from PDF</span>
+                <span>Fill form from {readFrom}</span>
               </button>
             {/if}
             <button
@@ -302,7 +308,7 @@
     <div
       role="button"
       tabindex={disabled ? -1 : 0}
-      aria-label="Upload receipt PDF or photo"
+      aria-label="Upload receipt PDF, photo or email"
       aria-disabled={disabled}
       class="flex cursor-pointer flex-col items-start justify-between gap-3 rounded-2xl p-4 transition-colors sm:flex-row sm:items-center"
       style={dragOver
@@ -335,13 +341,13 @@
         </div>
         <div class="min-w-0">
           <p class="type-title">
-            {parsing ? 'Reading PDF…' : dragOver ? 'Drop receipt here' : 'Drop a PDF or photo here'}
+            {parsing ? 'Reading file…' : dragOver ? 'Drop receipt here' : 'Drop a PDF, photo or email here'}
           </p>
           <p
             class="type-body-sm"
             style={dragOver ? 'color: inherit; opacity: 0.85' : 'color: var(--color-on-surface-variant)'}
           >
-            PDF, PNG, JPG, or WebP · compressed automatically · PDFs auto-fill details
+            PDF, PNG, JPG, WebP or a saved email (.eml) · PDFs and emails auto-fill details
           </p>
         </div>
       </div>

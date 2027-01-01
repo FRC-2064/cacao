@@ -20,6 +20,7 @@ const ALLOWED_UPLOAD_MIMES = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
+  "message/rfc822",
 ]);
 const ALLOWED_GZIP_MIMES = new Set([
   "application/gzip",
@@ -31,6 +32,7 @@ const EXTENSION_FOR_MIME: Record<string, string> = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
   "image/webp": ".webp",
+  "message/rfc822": ".eml",
 };
 
 export type ReceiptUploadInput = Infer<typeof receiptUploadValidator>;
@@ -96,6 +98,17 @@ type UploadTarget =
       fallbackOrderNumber?: string;
     }
   | {
+      // An order that is not paid yet has no expense to point at.
+      status: "linked";
+      purchaseOrderId: Id<"purchaseOrders">;
+      expenseId?: Id<"expenses">;
+      fallbackSubject?: string;
+      fallbackVendor?: string;
+      fallbackDate?: string;
+      fallbackTotal?: number;
+      fallbackOrderNumber?: string;
+    }
+  | {
       status: "linked";
       depositId: Id<"incomeDeposits">;
       fallbackSubject?: string;
@@ -135,7 +148,7 @@ export async function insertUploadedReceipt(
     const allowed = upload.encoding === "gzip" ? ALLOWED_GZIP_MIMES : ALLOWED_UPLOAD_MIMES;
     if (!allowed.has(storedMime)) {
       await ctx.storage.delete(upload.storageId);
-      throw new ConvexError("Upload a PDF, PNG, JPEG, or WebP receipt.");
+      throw new ConvexError("Upload a PDF, a photo, or a saved email.");
     }
   }
 

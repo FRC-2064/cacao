@@ -4,10 +4,12 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { displayName, getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
 import { assertRef, logAudit } from "./lib";
+import { insertUploadedReceipt } from "./receipts";
 import {
   accountKeyValidator,
   expenseCategoryValidator,
   purchaseFields,
+  receiptUploadValidator,
   vendorAccountStatusValidator,
   vendorQuickOrderFormatValidator,
   vendorTaxExemptStatusValidator,
@@ -863,9 +865,15 @@ export const place = mutation({
     existingId: v.optional(v.id("expenses")),
     reimbursementId: v.optional(v.id("expenses")),
     personal: v.optional(v.object({ payerId: v.id("users"), date: v.string() })),
+    receiptUploads: v.optional(v.array(receiptUploadValidator)),
   },
-  handler: async (ctx, a) => {
+  handler: async (ctx, { receiptUploads = [], ...a }) => {
     const actor = await requireAdmin(ctx);
+    check(receiptUploads.length <= 10, "Attach up to 10 receipts at once.");
+    check(
+      !receiptUploads.some((u) => u.shipping),
+      "Attach a receipt or order confirmation, not a shipping notice.",
+    );
     check(
       a.items.length && new Set(a.items.map((i) => i.id)).size === a.items.length,
       "Select distinct requests.",
@@ -1021,6 +1029,20 @@ export const place = mutation({
       await ctx.db.patch("purchaseOrders", id, { expenseId });
     }
     if (a.paidOn !== undefined) await settleOrder(ctx, actor, id, { ...a, date: a.paidOn });
+    const placed = await ctx.db.get("purchaseOrders", id);
+    for (const upload of receiptUploads) {
+      await insertUploadedReceipt(ctx, actor, upload, {
+        status: "linked",
+        purchaseOrderId: id,
+        expenseId: placed?.expenseId,
+        fallbackSubject: orderTitle(firstVendor, requests.length, first),
+        fallbackVendor: firstVendor,
+        fallbackDate: a.personal?.date ?? a.paidOn,
+        // One of several receipts covers only part of the order.
+        fallbackTotal: receiptUploads.length === 1 ? a.cents / 100 : undefined,
+        fallbackOrderNumber: reference,
+      });
+    }
     await audit(ctx, actor._id, id, "order in cents", String(estimateCents), String(a.cents));
     await notify(
       ctx,

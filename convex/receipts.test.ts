@@ -354,6 +354,34 @@ test("extracts FRC vendors and multi-item summaries and handles empty scanned PD
   });
 });
 
+test("reads split-shipment receipts that only label columns, without inventing a title", () => {
+  const text = [
+    "Receipt",
+    "Sales Receipt #: 55500064",
+    "Date: 11/05/2026",
+    "Amount Paid: $15.93",
+    "PO# Payment Order # Customer Shipping Method",
+    "#AB5550001112 CUST55501 Standard Ground 11/04/2026",
+    "Zoro # Item Qty Unit Price Total",
+    "1 $8.99 $8.99",
+    "Subtotal $8.99",
+    "Total Amount $15.93",
+    "Amount Paid $15.93",
+    "Total $15.93",
+    "Terms at www.zoro.com/legal and https://www.zoro.com/shipping.",
+  ].join("\n");
+  expect(extractUploadedReceipt("sales_receipt.pdf", text)).toEqual({
+    vendor: "Zoro",
+    suggestedTitle: undefined,
+    total: 15.93,
+    purchaseDate: "2026-11-05",
+    orderNumber: "AB5550001112",
+    expectedDeliveryDate: undefined,
+    shipping: false,
+  });
+  expect(extractReceipt("Order acknowledgement for salesorder #555242085", "").orderNumber).toBe("555242085");
+});
+
 test("student uploads receipt atomically on reimbursement request; mentor can preview, download, and delete it while student cannot read it", async () => {
   const { t, mentor, seasonId } = await setup();
   const student = t.withIdentity({ tokenIdentifier: "student-uploader" });
@@ -608,6 +636,20 @@ test("gzipped uploads stream compressed to gzip-capable browsers, decompress for
   expect(plainRes.headers.get("Content-Type")).toBe("application/pdf");
   expect(plainRes.headers.get("Content-Encoding")).toBeNull();
   expect(await plainRes.text()).toBe(originalText);
+});
+
+test("a saved email is archived like other receipts but can never open inside the app", async () => {
+  const { t, mentor } = await setup();
+  const storageId = await t.run((ctx) =>
+    ctx.storage.store(new Blob(["Subject: Order\r\n\r\n<script>x</script>"], { type: "message/rfc822" })),
+  );
+  const saved = await mentor.mutation(api.receipts.uploadToInbox, {
+    upload: { storageId, filename: "order.eml", mimeType: "message/rfc822", total: 12 },
+  });
+  expect(saved).toMatchObject({ originalMimeType: "message/rfc822", total: 12 });
+  const res = await mentor.fetch("/receipts/original?disposition=inline&id=" + saved._id);
+  expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+  expect(res.headers.get("Content-Disposition")).toBe('attachment; filename="order.eml"');
 });
 
 test("removing an expense returns every linked receipt to review", async () => {

@@ -881,7 +881,12 @@ export const WISHLIST_SOURCE_META: Record<WishlistSource, { label: string; tone:
   purchase: { label: 'Direct purchase', tone: 'secondary' }
 };
 
-export type ReceiptMimeType = 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+export type ReceiptMimeType =
+  | 'application/pdf'
+  | 'image/png'
+  | 'image/jpeg'
+  | 'image/webp'
+  | 'message/rfc822';
 
 export interface ReceiptUploadPayload {
   storageId: string;
