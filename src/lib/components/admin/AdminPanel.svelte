@@ -1,6 +1,7 @@
 <script lang="ts">
   import { phone } from '@frc2064/ui/viewport';
   import { cacao } from '$lib/stores/cacaoStore.svelte';
+  import { currentTab, openTab } from '$lib/tabs';
   import type { UserRole } from '$lib/types';
   import { ACCOUNT_META, type Account } from '$lib/finance/categories';
   import { formatUSD, roundCents } from '$lib/finance/currency';
@@ -40,7 +41,7 @@
   import { flip } from 'svelte/animate';
   import { listRow } from '@frc2064/ui/motion';
 
-  let view = $state<'accounts' | 'users' | 'log'>('accounts');
+  const view = $derived(currentTab(['accounts', 'users', 'log']));
 
   // Per-account in-progress edits for the balance verification form below.
   // Keyed so editing one account's fields never touches another's, and absent
@@ -285,7 +286,8 @@
 
 <SegmentedToggle
   options={viewOptions}
-  bind:value={view}
+  value={view}
+  onchange={(v) => openTab(v, 'accounts')}
   responsive
   class="mb-3 md:mb-6"
   ariaLabel="Admin view"

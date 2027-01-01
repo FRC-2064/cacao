@@ -667,12 +667,14 @@ class CacaoStore {
    */
   private async push<M extends FunctionReference<'mutation'>>(
     mutation: M,
-    args: M['_args']
+    args: M['_args'],
+    onsaved?: (result: M['_returnType']) => void
   ): Promise<boolean> {
     const client = getConvexClient();
     if (!client) return true;
     try {
-      await client.mutation(mutation, args);
+      const result = await client.mutation(mutation, args);
+      onsaved?.(result);
       return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -1677,7 +1679,8 @@ class CacaoStore {
   }
 
   // ── Contacts Methods ─────────────────────────────────────────────────
-  addContact(newContact: Omit<Contact, '_id' | 'updatedAt'>) {
+  /** Resolves to the saved contact's id, or undefined when it was not saved. */
+  async addContact(newContact: Omit<Contact, '_id' | 'updatedAt'>): Promise<string | undefined> {
     if (!this.ensureCanEdit()) return;
     const now = Date.now();
     const id = `cnt_${now}_${Math.random().toString(36).substring(2, 6)}`;
@@ -1687,7 +1690,9 @@ class CacaoStore {
       updatedAt: now
     };
     this.contacts = [contact, ...this.contacts];
-    this.push(api.contacts.create, {
+    this.showToast(`Added contact "${contact.name}"!`);
+    let savedId: string = id;
+    const ok = await this.push(api.contacts.create, {
       sponsorId: newContact.sponsorId ? asId<'sponsors'>(newContact.sponsorId) : undefined,
       name: newContact.name,
       title: newContact.title,
@@ -1696,8 +1701,8 @@ class CacaoStore {
       isPrimary: newContact.isPrimary,
       preferredMethod: newContact.preferredMethod,
       notes: newContact.notes
-    });
-    this.showToast(`Added contact "${contact.name}"!`);
+    }, (result) => (savedId = result));
+    return ok ? savedId : undefined;
   }
 
   updateContact(updated: Contact) {
