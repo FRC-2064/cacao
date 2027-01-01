@@ -20,6 +20,7 @@
     ChevronRight,
     HandCoins,
     Handshake,
+    Receipt,
     ShoppingCart,
     UserPlus
   } from 'lucide-svelte';
@@ -46,6 +47,7 @@
     requests: ShoppingCart,
     claims: HandCoins,
     older: ShoppingCart,
+    receipts: Receipt,
     grants: Award,
     access: UserPlus
   };

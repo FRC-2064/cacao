@@ -1,7 +1,7 @@
 import { notifyExpense } from "./notifications";
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
+import { v, ConvexError } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
 import { assertRef, logAudit } from "./lib";
 import { resolveDonorByName } from "./donors";
 import {
@@ -13,7 +13,7 @@ import {
   receiptUploadValidator,
 } from "./validators";
 import { actorFields, getActor, requireAdmin, requireWriter, resolveNames } from "./auth";
-import { detachReceipts, insertUploadedReceipt } from "./receipts";
+import { detachReceipts, insertUploadedReceipt, isValidIsoDay } from "./receipts";
 
 /**
  * Public by design -- see PUBLIC_DATA in convex/auth.ts -- but every row is
@@ -185,6 +185,37 @@ const linkedGrantIdOrUndefined = (id: Id<"grants"> | null | undefined) => id ?? 
 const linkedGrantPatch = (id: Id<"grants"> | null | undefined) =>
   id === undefined ? {} : { linkedGrantId: id ?? undefined };
 
+/** A repayment day as a timestamp. Noon UTC is the same calendar day across the US. */
+const repaidAt = (day: string) => Date.parse(day + "T12:00:00Z");
+
+/**
+ * The `reimbursedAt` fragment for a write that leaves an expense reimbursed.
+ *
+ * Recording a repayment needs the account that paid and the day it paid:
+ * without the account no balance moves, and with the purchase day still in
+ * `date` the balance and the bank match both look at the wrong week.
+ *
+ * Claims repaid before the app asked for an account have none. They stay
+ * editable as they are, until someone names the account.
+ */
+function repaymentPatch(
+  next: { status: Doc<"expenses">["status"]; accountId?: Id<"accounts">; date?: string },
+  existing?: Doc<"expenses">,
+) {
+  if (next.status !== "reimbursed") return {};
+  const wasRepaid = existing?.status === "reimbursed";
+  if (wasRepaid && !existing.accountId && !next.accountId) return {};
+  if (!next.accountId) throw new ConvexError("Choose the team account that paid this back.");
+  if (wasRepaid && existing.accountId) {
+    // Correcting the day moves the repayment with it, unless the two were recorded separately.
+    return next.date && existing.date && existing.reimbursedAt === repaidAt(existing.date)
+      ? { reimbursedAt: repaidAt(next.date) }
+      : {};
+  }
+  if (!isValidIsoDay(next.date)) throw new ConvexError("Enter a valid repayment date.");
+  return { reimbursedAt: repaidAt(next.date) };
+}
+
 export const add = mutation({
   args: {
     title: v.string(),
@@ -246,6 +277,7 @@ export const add = mutation({
       donorId: await resolveDonorByName(ctx, donorName),
       requesterId: actor._id,
       ...(args.status === "approved" ? { approvedById: actor._id, approvedAt: now } : {}),
+      ...repaymentPatch({ status: args.status, accountId: accountIdOrUndefined(accountId), date: args.date }),
       updatedAt: now,
     });
 
@@ -440,6 +472,14 @@ export const update = mutation({
       existing.status !== "approved" && fields.status === "approved"
         ? { approvedById: actor._id, approvedAt: now }
         : {};
+    const repayment = repaymentPatch(
+      {
+        status: fields.status,
+        accountId: accountId === undefined ? existing.accountId : accountIdOrUndefined(accountId),
+        date: fields.date,
+      },
+      existing,
+    );
 
     await ctx.db.patch("expenses", id, {
       ...fields,
@@ -454,6 +494,7 @@ export const update = mutation({
       ...linkedGrantPatch(linkedGrantId),
       ...donorPatch,
       ...approvalPatch,
+      ...repayment,
       updatedAt: now,
     });
 
@@ -548,17 +589,27 @@ export const purchase = mutation({
 });
 
 export const reimburse = mutation({
-  args: { id: v.id("expenses") },
+  args: {
+    id: v.id("expenses"),
+    accountId: v.id("accounts"),
+    /** The day the money left the account. Replaces the purchase day in `date`, as an order's repayment does. */
+    date: v.string(),
+  },
   handler: async (ctx, args) => {
     const actor = await requireAdmin(ctx);
     const existing = await ctx.db.get("expenses", args.id);
     if (!existing) throw new Error("Expense not found");
     if (existing.purchaseOrderId) throw new Error("Manage this expense in Purchasing.");
+    if (existing.status === "reimbursed") throw new ConvexError("This was already paid back.");
+    await assertRef(ctx, "accounts", args.accountId);
+    const repayment = repaymentPatch({ status: "reimbursed", ...args }, existing);
 
     const now = Date.now();
     await ctx.db.patch("expenses", args.id, {
       status: "reimbursed",
-      reimbursedAt: now,
+      accountId: args.accountId,
+      date: args.date,
+      ...repayment,
       updatedAt: now,
     });
 
@@ -569,6 +620,14 @@ export const reimburse = mutation({
       entityId: args.id,
       change: { field: "status", from: existing.status, to: "reimbursed" },
     });
+    if (existing.date && existing.date !== args.date) {
+      await logAudit(ctx, actorFields(actor), {
+        action: "update",
+        entityType: "system",
+        entityId: args.id,
+        change: { field: "date", from: existing.date, to: args.date },
+      });
+    }
   },
 });
 

@@ -87,7 +87,7 @@ test("a single deployment key and a private, session-bound opt-in", async () => 
 });
 
 test("request creation and status transitions deliver once, without expense details", async () => {
-  const { student, mentor, expense, flush, key } = await setup();
+  const { t, student, mentor, expense, flush, key } = await setup();
   const id = await student.user.mutation(api.expenses.add, expense);
   await flush();
   expect(sendNotification).toHaveBeenCalledTimes(1);
@@ -118,7 +118,12 @@ test("request creation and status transitions deliver once, without expense deta
     expect.stringContaining("purchase was recorded"),
     expect.anything(),
   );
-  await mentor.user.mutation(api.expenses.reimburse, { id });
+  const accountId = await t.run((ctx) =>
+    ctx.db.insert("accounts", {
+      key: "school_account", openingBalance: 0, asOfDate: "2026-09-01", updatedAt: 1, updatedById: mentor.id,
+    }),
+  );
+  await mentor.user.mutation(api.expenses.reimburse, { id, accountId, date: "2026-12-24" });
   await flush();
   expect(sendNotification).toHaveBeenCalledTimes(4);
   expect(sendNotification).toHaveBeenLastCalledWith(

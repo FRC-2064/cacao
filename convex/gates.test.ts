@@ -441,7 +441,7 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
     { name: 'expenses.markDelivered', gate: 'writer', fn: api.expenses.markDelivered, args: { id: expenseId } },
     { name: 'expenses.approve', gate: 'admin', fn: api.expenses.approve, args: { id: expenseId } },
     { name: 'expenses.purchase', gate: 'writer', fn: api.expenses.purchase, args: { id: expenseId } },
-    { name: 'expenses.reimburse', gate: 'admin', fn: api.expenses.reimburse, args: { id: expenseId } },
+    { name: 'expenses.reimburse', gate: 'admin', fn: api.expenses.reimburse, args: { id: expenseId, accountId, date: '2026-12-24' } },
     { name: 'expenses.remove', gate: 'writer', fn: api.expenses.remove, args: { id: expenseId } },
 
     { name: 'income.add', gate: 'writer', fn: api.income.add, args: depositFields },
@@ -589,6 +589,7 @@ test('an admin passes every gate', async () => {
 test('the gated queries refuse the roles they are meant to', async () => {
   const gated: Array<{ name: string; gate: Gate; fn: AnyQuery; args: Record<string, unknown> }> = [
     { name: 'receipts.list', gate: 'admin', fn: api.receipts.list, args: {status:'pending', paginationOpts:{numItems:10, cursor:null}} },
+    { name: 'receipts.pendingCount', gate: 'admin', fn: api.receipts.pendingCount, args: {} },
     { name: 'receipts.detail', gate: 'admin', fn: api.receipts.detail, args: { id: receiptId } },
     { name: 'receiptSync.status', gate: 'admin', fn: api.receiptSync.status, args: {} },
     { name: 'users.listUsers', gate: 'actor', fn: api.users.listUsers, args: {} },

@@ -552,6 +552,32 @@ describe('the caller\'s own row, live', () => {
     expect(cacao.editRequests).toEqual([]);
   });
 
+  it('counts the receipt inbox for mentors only, and adds it to the Money badge', async () => {
+    const { navItems } = await import('../nav');
+    const feed = () => harness.subscriptions.find((s) => nameOf(s.query) === 'receipts:pendingCount');
+    const moneyBadge = () => navItems().find((item) => item.href === '/money')?.badge;
+
+    for (const role of ['viewer', 'student'] as const) {
+      pushMe({ _id: 'user_me', displayName: 'Ada L', role, requested: false });
+      expect(feed()).toBeUndefined();
+    }
+    pushMe({ _id: 'user_me', displayName: 'Ada L', role: 'admin', requested: false });
+    const before = moneyBadge() ?? 0;
+    feed()!.onRows(4);
+    expect(moneyBadge()).toBe(before + 4);
+
+    pushMe({ _id: 'user_me', displayName: 'Ada L', role: 'student', requested: false });
+    expect(feed()).toBeUndefined();
+    expect(cacao.pendingReceipts).toBe(0);
+    expect(moneyBadge()).toBeUndefined();
+
+    // Signing out closes it too.
+    pushMe({ _id: 'user_me', displayName: 'Ada L', role: 'admin', requested: false });
+    expect(feed()).toBeDefined();
+    pushMe(null);
+    expect(feed()).toBeUndefined();
+  });
+
   it('follows request pages and drops obsolete cursors after approval or demotion', () => {
     pushMe(ADMIN);
     const feeds = () => harness.subscriptions.filter((s) => nameOf(s.query) === 'users:listRequests');
@@ -843,5 +869,35 @@ describe('account transfers', () => {
     expect(await cacao.addAccountTransfer(input)).toBe(false);
     expect(cacao.accountTransfers).toEqual([EXISTING_TRANSFER]);
     expect(harness.calls).toHaveLength(0);
+  });
+});
+
+describe('paying back a claim', () => {
+  const claim: Expense = {
+    ...EXPENSE, status: 'approved', paymentMethod: 'personal_reimbursement', date: '2026-10-01'
+  };
+
+  it('sends the account and day the mentor chose', async () => {
+    cacao.expenses = [{ ...claim }];
+    expect(await cacao.reimburseExpense(claim._id, 'school_account', '2026-11-20')).toBe(true);
+    expect(argsOf(api.expenses.reimburse)).toEqual({
+      id: claim._id, accountId: 'account_school', date: '2026-11-20'
+    });
+    expect(cacao.expenses[0]).toMatchObject({
+      status: 'reimbursed', account: 'school_account', date: '2026-11-20'
+    });
+  });
+
+  it('refuses an account nobody has set up instead of dropping it', async () => {
+    cacao.expenses = [{ ...claim }];
+    expect(await cacao.reimburseExpense(claim._id, 'cash_box', '2026-11-20')).toBe(false);
+    expect(() => argsOf(api.expenses.reimburse)).toThrow('never called');
+    expect(cacao.expenses[0].status).toBe('approved');
+    expect(toasts.show).toHaveBeenLastCalledWith(expect.stringContaining('Cashbox'), 'error');
+
+    // The edit form reaches the same place by status.
+    const edited = { ...claim, status: 'reimbursed' as const, account: 'cash_box' as const };
+    expect(await cacao.updateExpense(edited)).toBe(false);
+    expect(() => argsOf(api.expenses.update)).toThrow('never called');
   });
 });

@@ -65,7 +65,14 @@ describe('mentor/admin-only expense approval', () => {
     });
 
     await expect(asStudent.mutation(api.expenses.approve, { id })).rejects.toThrow(/admin/i);
-    await expect(asStudent.mutation(api.expenses.reimburse, { id })).rejects.toThrow(/admin/i);
+    const accountId = await t.run((ctx) =>
+      ctx.db.insert('accounts', {
+        key: 'school_account', openingBalance: 0, asOfDate: '2026-09-01', updatedAt: 1, updatedById: adminId
+      })
+    );
+    await expect(
+      asStudent.mutation(api.expenses.reimburse, { id, accountId, date: '2026-12-24' })
+    ).rejects.toThrow(/admin/i);
   });
 
   test('student cannot self-approve via expenses.add or expenses.update', async () => {

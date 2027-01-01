@@ -8,6 +8,7 @@
   import type { Expense, PurchaseOrder } from '$lib/types';
   import AddExpenseModal from '../expenses/AddExpenseModal.svelte';
   import CheckoutModal from '../purchasing/CheckoutModal.svelte';
+  import PayBackModal from './PayBackModal.svelte';
 
   const admin = $derived(cacao.currentUser.role === 'admin');
   const viewer = $derived(cacao.currentUser.role === 'viewer');
@@ -24,17 +25,14 @@
 
   let adding = $state(false);
   let repaying = $state<PurchaseOrder>();
+  let repayingClaim = $state<Expense>();
 
   const orderHref = (e: Expense) => '/money?view=purchasing&order=' + e.purchaseOrderId;
   const hiddenName = 'Team member';
 
   function markPaidBack(e: Expense, order?: PurchaseOrder) {
-    if (order) {
-      repaying = order;
-      return;
-    }
-    const amount = formatUSD(expenseCents(e) / 100);
-    if (confirm(`Mark ${amount} as paid back to ${payerName(e) ?? 'them'}?`)) cacao.reimburseExpense(e._id);
+    if (order) repaying = order;
+    else repayingClaim = e;
   }
 </script>
 
@@ -136,4 +134,7 @@
     onclose={() => (repaying = undefined)}
     onsaved={() => (repaying = undefined)}
   />
+{/if}
+{#if repayingClaim && admin}
+  <PayBackModal expense={repayingClaim} onclose={() => (repayingClaim = undefined)} />
 {/if}
