@@ -105,11 +105,9 @@ test("recording an approved purchase confirms the account and preserves legacy r
 test("private original requires a mentor even when its receipt ID is known", async () => {
   const { t, mentor } = await setup();
   const file = await t.run((ctx) => ctx.storage.store(new Blob(["original"])));
-  const id = await t.mutation(internal.receipts.ingest, {
-    ...sample,
-    messageId: "file",
-    original: file,
-  });
+  const id = await t.run(ctx => ctx.db.insert("receipts", {
+    ...sample, source: "upload", status: "linked", messageId: "file", original: file
+  }));
   const student = t.withIdentity({ tokenIdentifier: "student" });
   const actor = await student.mutation(api.auth.ensureUser, {});
   await t.run((ctx) => ctx.db.patch("users", actor, { role: "student" }));
@@ -273,8 +271,12 @@ test("Gmail backfill, duplicate history events, label removal and cursor recover
     total: 16.02,
     orderNumber: "R123",
     vendor: "Robot Shop",
-    attachments: [{ index: 0, name: "invoice.pdf" }],
+    attachments: [],
   });
+  const imported = rows.find(r => r.messageId === "gmail1");
+  expect(imported).not.toHaveProperty("original");
+  expect(imported).not.toHaveProperty("excerpt");
+  expect(await t.run(ctx => ctx.db.system.query("_storage").collect())).toHaveLength(0);
   expect(rawReads).toBe(1);
   expect((await mentor.query(api.receiptSync.status, {})).lastSuccess).toBeTruthy();
 });
@@ -391,7 +393,7 @@ test("student uploads receipt atomically on reimbursement request; mentor can pr
   );
 
   // Writer can mint an upload URL.
-  const uploadUrl = await student.mutation(api.receipts.generateUploadUrl, {});
+  const uploadUrl = await student.mutation(api.receipts.generateUploadUrl, { reviewed: true });
   expect(uploadUrl).toContain("http");
 
   const storageId = await t.run((ctx) =>
@@ -457,7 +459,8 @@ test("student uploads receipt atomically on reimbursement request; mentor can pr
 
   const detail = await mentor.query(api.receipts.detail, { id: linked.page[0]._id });
   expect(detail.source).toBe("upload");
-  expect(detail.excerpt).toBe("");
+  expect(detail).not.toHaveProperty("excerpt");
+  expect(await t.run(ctx => ctx.db.get("receipts", linked.page[0]._id))).not.toHaveProperty("excerpt");
   expect(detail.gmailUrl).toBeUndefined();
   expect(detail.uploadedByName).toBe("Levi F");
   expect((detail as Record<string, unknown>).uploadedById).toBeUndefined();
@@ -654,18 +657,12 @@ test("gzipped uploads stream compressed to gzip-capable browsers, decompress for
   expect(await plainRes.text()).toBe(originalText);
 });
 
-test("a saved email is archived like other receipts but can never open inside the app", async () => {
+test("cannot attach a raw saved message to the inbox", async () => {
   const { t, mentor } = await setup();
-  const storageId = await t.run((ctx) =>
-    ctx.storage.store(new Blob(["Subject: Order\r\n\r\n<script>x</script>"], { type: "message/rfc822" })),
-  );
-  const saved = await mentor.mutation(api.receipts.uploadToInbox, {
-    upload: { storageId, filename: "order.eml", mimeType: "message/rfc822", total: 12 },
-  });
-  expect(saved).toMatchObject({ originalMimeType: "message/rfc822", total: 12 });
-  const res = await mentor.fetch("/receipts/original?disposition=inline&id=" + saved._id);
-  expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
-  expect(res.headers.get("Content-Disposition")).toBe('attachment; filename="order.eml"');
+  const storageId = await t.run(ctx => ctx.storage.store(new Blob(["private email"])));
+  await expect(mentor.mutation(api.receipts.uploadToInbox, {
+    upload: { storageId, filename: "order.eml", mimeType: "message/rfc822" },
+  })).rejects.toThrow(/reviewed/);
 });
 
 test("removing an expense returns every linked receipt to review", async () => {
@@ -790,6 +787,8 @@ test("team copies are separately approved, role checked on each request and revo
     expect((await runner.fetch(shared)).status).toBe(404);
   }
   expect(await student.query(api.receipts.teamCopies, {})).toEqual([{ _id: id, date: sample.date, total: sample.total }]);
+  expect(await (await mentor.fetch(url)).text()).toBe("reviewed");
+  expect(await t.run(ctx => ctx.db.system.get("_storage", original))).toBeNull();
   const response = await student.fetch(shared);
   expect(response.headers.get("Cache-Control")).toContain("no-store");
   expect(await response.text()).toBe("reviewed");
@@ -798,6 +797,8 @@ test("team copies are separately approved, role checked on each request and revo
   expect((await student.fetch(shared)).status).toBe(404);
   await mentor.mutation(api.receipts.setTeamCopy, { id, copy: null });
   expect((await mentor.fetch(shared)).status).toBe(404);
-  expect(await (await mentor.fetch(url)).text()).toBe("private");
-  expect(await t.run(ctx => ctx.db.system.get("_storage", copy))).toBeNull();
+  expect(await (await mentor.fetch(url)).text()).toBe("reviewed");
+  expect(await t.run(ctx => ctx.db.system.get("_storage", original))).toBeNull();
+  expect(await t.run(ctx => ctx.db.get("receipts", id))).not.toHaveProperty("excerpt");
+  expect(await t.run(ctx => ctx.db.system.get("_storage", copy))).not.toBeNull();
 });

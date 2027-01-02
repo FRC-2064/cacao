@@ -1,6 +1,5 @@
 "use node";
 
-import { gzipSync } from "node:zlib";
 import { internalAction } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -54,7 +53,7 @@ async function importMessage(ctx: ActionCtx, token: string, mailbox: string, lab
   let pdfText = "";
   let notice: string | undefined;
   let bytes: Uint8Array<ArrayBuffer> | undefined;
-  const attachments: { index: number; name: string }[] = [];
+  let pdfCount = 0;
   if (meta.sizeEstimate <= maxBytes) {
     const raw = await gmail<{ raw: string; labelIds?: string[] }>(token, path, {
       format: "raw",
@@ -71,13 +70,12 @@ async function importMessage(ctx: ActionCtx, token: string, mailbox: string, lab
       subject = email.subject || subject;
       vendor = email.from?.name || email.from?.address?.split("@")[1] || vendor;
       body = emailBodyText(email) || body;
-      for (const [index, part] of email.attachments.entries()) {
+      for (const part of email.attachments) {
         if (part.related || !/^(application\/pdf|image\/(png|jpeg|webp))$/.test(part.mimeType)) continue;
-        attachments.push({ index, name: (part.filename || `Attachment ${index + 1}`).slice(0, 180) });
         if (
           part.mimeType === "application/pdf" &&
           typeof part.content !== "string" &&
-          attachments.length <= 3
+          ++pdfCount <= 3
         ) {
           try {
             const result = await extractText(new Uint8Array(part.content), {
@@ -94,7 +92,7 @@ async function importMessage(ctx: ActionCtx, token: string, mailbox: string, lab
       notice = "Open the original email to review its contents.";
     }
   } else {
-    notice = "This email exceeds the archive limit. Open the original in Gmail.";
+    notice = "This email exceeds the processing limit. Open the original in Gmail.";
   }
   const text = body.slice(0, 32000) + pdfText;
   const { purchaseDate, ...suggestions } = extractReceipt(subject, text);
@@ -104,30 +102,15 @@ async function importMessage(ctx: ActionCtx, token: string, mailbox: string, lab
     month: "2-digit",
     day: "2-digit",
   }).format(new Date(Number(meta.internalDate)));
-  let original: Doc<"receipts">["original"];
-  let originalEncoding: Doc<"receipts">["originalEncoding"];
-  if (bytes) {
-    const compressed = gzipSync(bytes, { level: 9 });
-    const useGzip = compressed.byteLength < bytes.byteLength * 0.95;
-    original = await ctx.storage.store(
-      new Blob([useGzip ? new Uint8Array(compressed) : bytes], {
-        type: useGzip ? "application/gzip" : "message/rfc822",
-      }),
-    );
-    originalEncoding = useGzip ? "gzip" : undefined;
-  }
   await ctx.runMutation(internal.receipts.ingest, {
     mailbox,
     messageId: id,
     threadId: meta.threadId,
-    subject: subject.slice(0, 400),
+    subject: suggestions.shipping ? "Shipping notice" : "Email receipt",
     vendor: vendor.slice(0, 200),
     date: purchaseDate ?? received,
     ...suggestions,
-    excerpt: text.slice(0, 12000),
-    original,
-    originalEncoding,
-    attachments: attachments.slice(0, 50),
+    attachments: [],
     notice,
   });
 }

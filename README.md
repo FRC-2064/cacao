@@ -26,7 +26,7 @@ If you bought something with personal funds, choose **Money → Expenses → Rei
 
 A mentor can open a linked upload, choose **Review a copy for the team**, verify each page, then confirm sharing. Keep the merchant, date, items, taxes, total and payment evidence visible. Remove names, personal contact details, card digits and transaction codes. If a date or merchant is missing, get a clearer receipt before relying on it for reimbursement.
 
-Approved students and mentors can open the separate copy from **Money → Team receipts**. **Stop sharing** removes it without changing the private file. It cannot recall downloads. Sharing applies to linked uploads only and is off by default.
+Approved students and mentors can open the separate copy from **Money → Team receipts**. Sharing permanently replaces the private file with the reviewed version. **Stop sharing** keeps that same version for mentors only. It cannot recall downloads. Sharing applies to linked uploads only and is off by default.
 
 ### Before uploading a receipt
 
@@ -100,9 +100,9 @@ This is a one-time setup for whoever manages the team mailbox. The [connection s
 
 The script stores the grant in the selected deployment's private `RECEIPT_GMAIL_CREDENTIALS` variable. Cacao imports the existing label once, including read messages, then follows [Gmail changes](https://developers.google.com/workspace/gmail/api/guides/sync). If the history cursor expires it'll scan the label again. The mailbox and Gmail message ID keep the same email from being imported twice.
 
-Cacao archives the original message and attachments privately up to 12 MiB per message. Mentors can download the email or individual PDFs and images. Larger messages keep a link to Gmail. Only mentors can read the message contents and files in Cacao.
+Cacao parses the message and supported PDF attachments in memory for form suggestions. It keeps structured fields and a mentor-only Gmail link. The message, attachments and extracted text stay out of Cacao storage.
 
-To stop production imports, run `npx convex env remove RECEIPT_GMAIL_CREDENTIALS --deployment prod` and revoke the app in the mailbox's Google account. Mentors can still read archived receipts. Repeat the consent step to reconnect.
+To stop production imports, run `npx convex env remove RECEIPT_GMAIL_CREDENTIALS --deployment prod` and revoke the app in the mailbox's Google account. The original messages stay in Gmail. Repeat the consent step to reconnect.
 
 ## Releasing a version
 

@@ -20,7 +20,6 @@ const ALLOWED_UPLOAD_MIMES = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
-  "message/rfc822",
 ]);
 const ALLOWED_GZIP_MIMES = new Set([
   "application/gzip",
@@ -127,6 +126,7 @@ export async function insertUploadedReceipt(
   upload: ReceiptUploadInput,
   target: UploadTarget,
 ): Promise<Id<"receipts">> {
+  if (upload.mimeType === "message/rfc822") throw new ConvexError("Upload a reviewed PDF of the email.");
   const alreadyUsed = await ctx.db
     .query("receipts")
     .withIndex("by_original", (q) => q.eq("original", upload.storageId))
@@ -148,7 +148,7 @@ export async function insertUploadedReceipt(
     const allowed = upload.encoding === "gzip" ? ALLOWED_GZIP_MIMES : ALLOWED_UPLOAD_MIMES;
     if (!allowed.has(storedMime)) {
       await ctx.storage.delete(upload.storageId);
-      throw new ConvexError("Upload a PDF, a photo, or a saved email.");
+      throw new ConvexError("Upload a reviewed PDF or photo.");
     }
   }
 
@@ -200,7 +200,6 @@ export async function insertUploadedReceipt(
     subject,
     vendor,
     date,
-    excerpt: "",
     total: rawTotal ?? fallbackTotal,
     orderNumber,
     expectedDeliveryDate,
@@ -244,8 +243,9 @@ export async function detachReceipts(
     ? receipts.withIndex("by_expense", (q) => q.eq("expenseId", parent.expenseId))
     : receipts.withIndex("by_deposit", (q) => q.eq("depositId", parent.depositId));
   for (const receipt of await linked.collect()) {
-    if (receipt.teamCopy) await ctx.storage.delete(receipt.teamCopy);
+    if (receipt.teamCopy && receipt.original) await ctx.storage.delete(receipt.original);
     await ctx.db.patch("receipts", receipt._id, {
+      original: receipt.teamCopy ?? receipt.original,
       teamCopy: undefined,
       status: "pending",
       expenseId: undefined,
@@ -257,7 +257,8 @@ export async function detachReceipts(
 }
 
 export const generateUploadUrl = mutation({
-  args: {},
+  // Older clients may upload raw input. Require the reviewed-file workflow.
+  args: { reviewed: v.literal(true) },
   handler: async (ctx) => {
     await requireWriter(ctx);
     return await ctx.storage.generateUploadUrl();
@@ -385,12 +386,12 @@ export const ingest = internalMutation({
         q.eq("mailbox", receipt.mailbox).eq("messageId", receipt.messageId),
       )
       .unique();
-    if (existing) {
-      if (receipt.original && receipt.original !== existing.original)
-        await ctx.storage.delete(receipt.original);
-      return existing._id;
-    }
-    return await ctx.db.insert("receipts", { ...receipt, source: "gmail", status: "pending" });
+    if (existing) return existing._id;
+    const { mailbox, messageId, threadId, subject, vendor, date, total, orderNumber, shipping, notice } = receipt;
+    return await ctx.db.insert("receipts", {
+      mailbox, messageId, threadId, subject, vendor, date, total, orderNumber, shipping, notice,
+      source: "gmail", status: "pending", attachments: [],
+    });
   },
 });
 
@@ -487,9 +488,7 @@ export const detail = query({
     const names = r.uploadedById ? await resolveNames(ctx, [r.uploadedById]) : null;
     return {
       matches: matches.map((p) => ({ expenseId: p.expenseId, bankId: p.hcbTransactionId })),
-      excerpt: r.excerpt,
-      attachments: r.attachments,
-      archived: !!r.original,
+      archived: !!(r.original || r.teamCopy),
       shared: !!r.teamCopy,
       notice: r.notice,
       source,
@@ -506,13 +505,14 @@ export const detail = query({
   },
 });
 
-// A separate copy is approved explicitly. Never grant team access to an original.
+// Keep one reviewed file. A team approval replaces the private file.
+// Revocation moves the reviewed file back to mentor-only access.
 export const setTeamCopy = mutation({
   args: { id: v.id("receipts"), copy: v.union(v.id("_storage"), v.null()) },
   handler: async (ctx, { id, copy }) => {
     const actor = await requireAdmin(ctx);
     const r = await ctx.db.get("receipts", id);
-    if (!r || r.status !== "linked" || !r.original || r.source !== "upload")
+    if (!r || r.status !== "linked" || !(r.original || r.teamCopy) || r.source !== "upload")
       throw new ConvexError("Choose a linked upload.");
     if (copy) {
       const meta = await ctx.db.system.get("_storage", copy);
@@ -523,8 +523,17 @@ export const setTeamCopy = mutation({
           await ctx.db.query("receipts").withIndex("by_team_copy", q => q.eq("teamCopy", copy)).first())
         throw new ConvexError("Use a new, separately reviewed copy.");
     }
-    if (r.teamCopy) await ctx.storage.delete(r.teamCopy);
-    await ctx.db.patch("receipts", id, { teamCopy: copy ?? undefined });
+    const retained = copy ?? r.teamCopy ?? r.original!;
+    const mime = (await ctx.db.system.get("_storage", retained))?.contentType;
+    if (mime !== "application/pdf" && mime !== "image/jpeg") throw new ConvexError("Review the file first.");
+    for (const old of [r.original, r.teamCopy]) {
+      if (old && old !== retained) await ctx.storage.delete(old);
+    }
+    await ctx.db.patch("receipts", id, {
+      original: copy ? undefined : retained, teamCopy: copy ?? undefined,
+      originalName: "receipt" + EXTENSION_FOR_MIME[mime], originalMimeType: mime,
+      originalEncoding: undefined, excerpt: undefined, messageId: String(retained),
+    });
     await logAudit(ctx, actorFields(actor), {
       action: "update", entityType: "system", entityId: id,
       change: { field: "team receipt", from: r.teamCopy ? "shared" : "private", to: copy ? "shared" : "private" },
@@ -553,14 +562,15 @@ export const downloadFile = internalQuery({
     const key = ctx.db.normalizeId("receipts", id);
     if (!key) return null;
     const r = await ctx.db.get("receipts", key);
-    if (!r?.original) return null;
-    if (team) {
+    if (!r) return null;
+    if (team || r.teamCopy) {
       if (!r.teamCopy || r.teamCopy === r.original || r.status !== "linked" || r.source !== "upload") return null;
       const mimeType = (await ctx.db.system.get("_storage", r.teamCopy))?.contentType;
       if (mimeType !== "application/pdf" && mimeType !== "image/jpeg") return null;
       return { storageId: r.teamCopy, filename: "receipt" + EXTENSION_FOR_MIME[mimeType],
         mimeType, encoding: undefined, isUpload: true };
     }
+    if (!r.original) return null;
     const isUpload = (r.source ?? "gmail") === "upload";
     return {
       storageId: r.original,

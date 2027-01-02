@@ -362,7 +362,7 @@ function mutationTable(): Array<{ name: string; gate: Gate; fn: AnyMutation; arg
 
   return [
     { name: 'receipts.review', gate: 'admin', fn: api.receipts.review, args: { id: receiptId, decision: {kind:'dismiss'} } },
-    { name: 'receipts.generateUploadUrl', gate: 'writer', fn: api.receipts.generateUploadUrl, args: {} },
+    { name: 'receipts.generateUploadUrl', gate: 'writer', fn: api.receipts.generateUploadUrl, args: { reviewed: true } },
     { name: 'receipts.attachUpload', gate: 'writer', fn: api.receipts.attachUpload, args: { expenseId, upload: uploadPayload } },
     { name: 'receipts.uploadToInbox', gate: 'admin', fn: api.receipts.uploadToInbox, args: { upload: uploadPayload } },
     { name: 'receipts.setTeamCopy', gate: 'admin', fn: api.receipts.setTeamCopy, args: { id: uploadedReceiptId, copy: null } },

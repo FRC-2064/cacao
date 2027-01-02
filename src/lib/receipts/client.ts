@@ -57,7 +57,7 @@ export async function uploadReceiptToStorage(
     throw new Error('Review the receipt before uploading.');
   }
   const mimeType = file.type === 'image/jpeg' ? 'image/jpeg' : 'application/pdf';
-  const uploadUrl = await client.mutation(api.receipts.generateUploadUrl, {});
+  const uploadUrl = await client.mutation(api.receipts.generateUploadUrl, { reviewed: true });
   const res = await fetch(uploadUrl, {
     method: 'POST',
     headers: { 'Content-Type': mimeType },

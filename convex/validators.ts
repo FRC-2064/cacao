@@ -257,7 +257,7 @@ export const receiptFields = {
   subject: v.string(),
   vendor: v.string(),
   date: v.string(),
-  excerpt: v.string(),
+  excerpt: v.optional(v.string()),
   total: v.optional(v.number()),
   orderNumber: v.optional(v.string()),
   shipping: v.boolean(),

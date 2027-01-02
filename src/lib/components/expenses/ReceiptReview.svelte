@@ -275,8 +275,8 @@
   async function setTeamCopy(file: File | null) {
     reviewing = undefined;
     if (!client || !confirm(file
-      ? 'Share this reviewed copy with all approved students and mentors? They can save a copy.'
-      : 'Stop sharing this receipt? Previously saved copies cannot be recalled.')) return;
+      ? 'Replace the private file permanently with this reviewed copy and share it with approved students and mentors?'
+      : 'Keep this reviewed file for mentors only? Previously saved copies cannot be recalled.')) return;
     busy = true;
     error = '';
     try {
@@ -302,28 +302,11 @@
     }
   }
 
-  async function download(index?: number) {
+  async function download() {
     busy = true;
     error = '';
     try {
-      if (index === undefined) {
-        await downloadReceiptOriginal(id, detail?.originalName ?? r.originalName ?? 'receipt.eml');
-      } else {
-        const { blob } = await fetchReceiptOriginal(id);
-        const { default: PostalMime } = await import('postal-mime');
-        const part = (await PostalMime.parse(await blob.arrayBuffer())).attachments[index];
-        if (!part || typeof part.content === 'string') throw new Error();
-        const file = new Blob([Uint8Array.from(new Uint8Array(part.content))], {
-          type: 'application/octet-stream'
-        });
-        const name = part.filename || 'attachment';
-        const url = URL.createObjectURL(file);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = name;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      await downloadReceiptOriginal(id, detail?.originalName ?? r.originalName ?? 'receipt.pdf');
     } catch {
       error = 'Download failed. Check your connection and mentor access.';
     } finally {
@@ -502,39 +485,17 @@
 
     {#if detail}
       {#if detail.notice}<Banner tone="warning" title={detail.notice} />{/if}
-      {#if detail.excerpt}
-        <Card variant="recessed">
-          <p class="type-body type-num max-h-48 overflow-auto whitespace-pre-wrap break-words">
-            {detail.excerpt}
-          </p>
-        </Card>
-      {/if}
       <div class="flex flex-wrap gap-2">
         {#if isUpload && detail.archived}
           <button type="button" class="btn btn-tonal" disabled={busy} onclick={() => void viewOriginal()}>
             <Eye size={16} />
-            <span>View receipt</span>
+            <span>{detail.shared ? 'View team copy' : 'View receipt'}</span>
           </button>
           <button type="button" class="btn btn-secondary" disabled={busy} onclick={() => void download()}>
             <Download size={16} />
             <span>Download{detail.originalName ? ` (${detail.originalName})` : ''}</span>
           </button>
         {:else}
-          {#each detail.attachments as file (file.index)}
-            <button
-              type="button"
-              class="btn btn-tonal max-w-full"
-              disabled={busy}
-              onclick={() => void download(file.index)}
-            >
-              <span class="truncate">{file.name}</span>
-            </button>
-          {/each}
-          {#if detail.archived}
-            <button type="button" class="btn btn-text" disabled={busy} onclick={() => void download()}>
-              Download original email
-            </button>
-          {/if}
           {#if detail.gmailUrl}
             <a class="btn btn-text" target="_blank" rel="noreferrer" href={detail.gmailUrl}>
               Open in Gmail
@@ -550,10 +511,6 @@
       {:else}
         <div class="flex flex-wrap gap-2">
           {#if detail.shared}
-            <button type="button" class="btn btn-tonal btn-sm" disabled={busy}
-              onclick={() => openReceiptPreview(id, 'receipt', true).catch(() => error = 'Could not open the team copy.')}>
-              View team copy
-            </button>
             <button type="button" class="btn btn-text btn-sm" disabled={busy} onclick={() => setTeamCopy(null)}>
               Stop sharing
             </button>
